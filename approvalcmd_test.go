@@ -180,10 +180,15 @@ func TestUndeclaredCommandAsks(t *testing.T) {
 
 func TestApprovalQueue(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, t.TempDir())
-	a, err := approval.Describe(e.dir, []string{"queue", "5"}, "build", approvalCommands(), e.approvalTargets)
-	if err != nil || !strings.Contains(a.Prompt, "Action: bot-sessions queue\n") {
-		t.Fatalf("queue: %+v, %v, want a prompt", a, err)
+	e := newQueueEnv(t)
+	a, err := approval.Describe(e.dir, []string{"queue", "40", "61"}, "build", approvalCommands(), e.approvalTargets)
+	if want := "Issues: " + refs([]int{40, 61}); err != nil || !strings.Contains(a.Prompt, want) {
+		t.Fatalf("queue 40 61: %q, %v, want %q", a.Prompt, err, want)
+	}
+	for _, args := range [][]string{{"queue"}, {"queue", "--all"}, {"queue", "--refresh"}, {"queue", "--remove", "40"}} {
+		if _, err := approval.Describe(e.dir, args, "build", approvalCommands(), e.approvalTargets); err != nil {
+			t.Errorf("%v: %v", args, err)
+		}
 	}
 }
 

@@ -193,8 +193,7 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 		}
 		return e.listQueue(stdout, stderr)
 	}
-	s := selector{name: "queue", usage: queueUsage, ownAll: true}
-	sel, code, ok := e.selectIssues(s, opts.all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("queue", kindFlags{}), opts.all, args, stdout, stderr)
 	if !ok {
 		return code
 	}

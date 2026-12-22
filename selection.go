@@ -170,6 +170,8 @@ func selectorFor(name string, kinds kindFlags) (selector, bool) {
 		s = selector{name: "end", usage: endUsage, labels: true, kinds: kinds, recorded: true, candidates: (*env).endCandidates}
 	case "submit":
 		s = selector{name: "submit", usage: submitUsage, kinds: kinds, candidates: submitCandidates}
+	case "queue":
+		s = selector{name: "queue", usage: queueUsage, ownAll: true}
 	default:
 		return selector{}, false
 	}
