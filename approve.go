@@ -37,7 +37,7 @@ func newApproveCmd(e *env) *cobra.Command {
 
 const approveSynopsis = "bot-sessions approve (--all | N...)"
 
-const approveHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. A plan session writes each plan it shows to plans/N.draft.md in the main worktree. approve records the draft's hash in plans/N.approved. The next bot-sessions build or bot-sessions N saves the draft as plans/N.md, unless the draft changed after approval."
+const approveHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. A plan session writes its plan form to plans/N.json in the main worktree, and bot-sessions render-plan N renders it to plans/N.draft.md. approve refuses a draft that differs from the rendering of plans/N.json. It records the draft's hash in plans/N.approved. The next bot-sessions build or bot-sessions N saves the draft as plans/N.md, unless the draft changed after approval."
 
 const approveUsage = "usage: " + approveSynopsis
 
