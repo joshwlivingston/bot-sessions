@@ -137,6 +137,19 @@ func TestCheckDeniesUnshown(t *testing.T) {
 	}
 }
 
+func TestCheckDeniesUnshownPlanAndBody(t *testing.T) {
+	setWait(t, 0)
+	both := []Draft{drafts[0], plans[0]}
+	want := DenyUnshownPlan + " " + DenyUnshown + "\n\n" + missingBoth + "\n\n" + missingPlan
+	if got, deny := Check(transcript(t, "Filing it."), both, true, readTurn); got != want || !deny {
+		t.Errorf("Check = %q, %v, want %q, true", got, deny, want)
+	}
+	shown := "Title: Fix the approval hook\n\n```\nBody text.\n```\n\n# Plan for #14\n\n## 1. Do it"
+	if got, deny := Check(transcript(t, shown), both, true, readTurn); got != "" || deny {
+		t.Errorf("Check = %q, %v, want none", got, deny)
+	}
+}
+
 func TestCheckWaitsForLateText(t *testing.T) {
 	t.Run("late text", func(t *testing.T) {
 		setWait(t, 5*time.Second)
