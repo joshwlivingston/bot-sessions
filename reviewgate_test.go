@@ -118,13 +118,13 @@ func TestReviewGateKeepsFailedJobs(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	dir := gateRepo(t, e, "feat/x")
 	withRef := `{"id":4,"status":"failed","closed":false,"git_ref":"abc"}`
-	retry := "- Job 4 failed without a review. Run `roborev review abc`, then `roborev wait --job <id>` with the new job's id. If the new review fails too, run `bot-sessions review-gate --skip 4`, which asks the maintainer to approve the skip."
+	retry := "- Job 4 failed without a review. Run `roborev review abc`, then `roborev wait --job <id>` with the new job's id. If the new review fails too, run `bot-sessions review-gate --skip 4` with the run tool of the bot-sessions MCP server, which asks the maintainer to approve the skip."
 	for _, tc := range []struct{ name, failed, later, want string }{
 		{"later job on another ref", withRef, `{"id":5,"status":"done","closed":true,"git_ref":"def"}`, retry},
 		{"later job failed too", withRef, `{"id":5,"status":"failed","closed":true,"git_ref":"abc"}`, retry},
 		{"later job still running", withRef, `{"id":5,"status":"running","closed":false,"git_ref":"abc"}`, retry},
-		{"both jobs lack a ref", `{"id":4,"status":"failed","closed":false}`, `{"id":5,"status":"done","closed":true}`, "- Job 4 failed without a review. The job names no commit to review again, so run `bot-sessions review-gate --skip 4`, which asks the maintainer to approve the skip."},
-		{"failed pull request review", `{"id":4,"status":"failed","closed":false,"git_ref":"pr-review:abc"}`, `{"id":5,"status":"done","closed":true,"git_ref":"def"}`, "- Job 4 failed without a review. Run `bot-sessions review-branch`, then `roborev wait --job <id>` with the new job's id. If the new review fails too, or it reviews a different commit, run `bot-sessions review-gate --skip 4`, which asks the maintainer to approve the skip."},
+		{"both jobs lack a ref", `{"id":4,"status":"failed","closed":false}`, `{"id":5,"status":"done","closed":true}`, "- Job 4 failed without a review. The job names no commit to review again, so run `bot-sessions review-gate --skip 4` with the run tool of the bot-sessions MCP server, which asks the maintainer to approve the skip."},
+		{"failed pull request review", `{"id":4,"status":"failed","closed":false,"git_ref":"pr-review:abc"}`, `{"id":5,"status":"done","closed":true,"git_ref":"def"}`, "- Job 4 failed without a review. Run `bot-sessions review-branch`, then `roborev wait --job <id>` with the new job's id. If the new review fails too, or it reviews a different commit, run `bot-sessions review-gate --skip 4` with the run tool of the bot-sessions MCP server, which asks the maintainer to approve the skip."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stdout, _ := runGate(t, e, dir, "["+tc.later+","+tc.failed+"]")
@@ -260,7 +260,7 @@ func TestBranchGateReason(t *testing.T) {
 	ref, prRef := "branch-review:"+head, "pr-review:"+head
 	prDone := roborev.Job{ID: 20, Status: "done", Closed: true, GitRef: prRef}
 	fix := afterFix{draft: "plans/14.pr.md", submit: "SUBMIT", restart: "RESTART"}
-	afterFixText := "update `plans/14.pr.md` in the main worktree when the title or body changes, run `SUBMIT`, then show `RESTART` in a fenced code block and run it. If `bot-sessions submit` or `bot-sessions restart` fails, ask the maintainer"
+	afterFixText := "update `plans/14.pr.md` in the main worktree when the title or body changes, run `SUBMIT` with the run tool of the bot-sessions MCP server, then show `RESTART` in a fenced code block and run it with the run tool. If `bot-sessions submit` or `bot-sessions restart` fails, ask the maintainer"
 	for _, tc := range []struct {
 		name  string
 		jobs  []roborev.Job
@@ -348,7 +348,7 @@ func TestReviewGateBranchChecksPR(t *testing.T) {
 	}{
 		{name: "passing"},
 		{name: "head differs", change: func(h *gh.Head) { h.SHA = "0123abcdef" },
-			reason: []string{"- PR #20's head is 0123abc, and HEAD is HEADSHA. Run `bot-sessions -C MAIN submit 14` to push HEAD. If `bot-sessions submit` fails, ask the maintainer"}},
+			reason: []string{"- PR #20's head is 0123abc, and HEAD is HEADSHA. Run `bot-sessions -C MAIN submit 14` with the run tool of the bot-sessions MCP server to push HEAD. If `bot-sessions submit` fails, ask the maintainer"}},
 		{name: "running", change: func(h *gh.Head) {
 			h.Checks = append(h.Checks, gh.Check{Name: "check (ubuntu-latest)", Status: "IN_PROGRESS"})
 		}, reason: []string{"- CI checks on HEAD HEADSHA are still running: check (ubuntu-latest). Wait for them with `gh pr checks 20 --repo <owner>/<repo> --watch`."}},

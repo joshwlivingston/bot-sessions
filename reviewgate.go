@@ -138,7 +138,7 @@ func failedJobLine(j roborev.Job) string {
 	if e := strings.TrimSuffix(roborev.ErrorLine(j.Error), "."); e != "" {
 		line += ": " + e
 	}
-	skip := fmt.Sprintf("run `bot-sessions review-gate --skip %d`, which asks the maintainer to approve the skip.", j.ID)
+	skip := fmt.Sprintf("run `bot-sessions review-gate --skip %d` with "+runTool+", which asks the maintainer to approve the skip.", j.ID)
 	if j.GitRef == "" {
 		return line + ". The job names no commit to review again, so " + skip
 	}
@@ -302,7 +302,7 @@ func (e *env) prGateLines(dir string, issue int, head string) ([]string, error) 
 	}
 	fix := newAfterFix(root, issue)
 	if h.SHA != head {
-		return []string{fmt.Sprintf("PR #%d's head is %s, and HEAD is %s. Run `%s` to push HEAD. If `bot-sessions submit` fails, ask the maintainer with a question that keeps the turn going, as the shared rules define it.", pr, shortSHA(h.SHA), shortSHA(head), fix.submit)}, nil
+		return []string{fmt.Sprintf("PR #%d's head is %s, and HEAD is %s. Run `%s` with "+runTool+" to push HEAD. If `bot-sessions submit` fails, ask the maintainer with a question that keeps the turn going, as the shared rules define it.", pr, shortSHA(h.SHA), shortSHA(head), fix.submit)}, nil
 	}
 	repo := e.handoverRepo(root, remote)
 	var lines []string
@@ -356,7 +356,7 @@ type afterFix struct {
 
 // text tells the session to update and submit the draft, then restart.
 func (f afterFix) text() string {
-	return fmt.Sprintf("update `%s` in the main worktree when the title or body changes, run `%s`, then show `%s` in a fenced code block and run it. If `bot-sessions submit` or `bot-sessions restart` fails, ask the maintainer with a question that keeps the turn going, as the shared rules define it.", f.draft, f.submit, f.restart)
+	return fmt.Sprintf("update `%s` in the main worktree when the title or body changes, run `%s` with "+runTool+", then show `%s` in a fenced code block and run it with the run tool. If `bot-sessions submit` or `bot-sessions restart` fails, ask the maintainer with a question that keeps the turn going, as the shared rules define it.", f.draft, f.submit, f.restart)
 }
 
 // isBranchReview reports whether ref labels a review of the diff or of the
@@ -464,7 +464,7 @@ func branchJobLine(name string, newest *roborev.Job, skipped map[int]bool, short
 		if e := strings.TrimSuffix(roborev.ErrorLine(newest.Error), "."); e != "" {
 			failed += ": " + e
 		}
-		return failed + ". Run `bot-sessions review-branch` again. If the new review fails too, run `bot-sessions review-gate --skip <id>` with the new job's id, which asks the maintainer to approve the skip." + askOnFailure
+		return failed + ". Run `bot-sessions review-branch` again. If the new review fails too, run `bot-sessions review-gate --skip <id>` with the new job's id and " + runTool + ", which asks the maintainer to approve the skip." + askOnFailure
 	}
 	return fmt.Sprintf("%s job %d of HEAD %s ended with status %s. Run `bot-sessions review-branch` again."+askOnFailure, name, newest.ID, short, newest.Status)
 }
@@ -489,6 +489,10 @@ func (e *env) defaultBranch(dir string) string {
 	}
 	return "main"
 }
+
+// runTool names the tool that runs each protected bot-sessions command in a
+// session, where the shell refuses the command.
+const runTool = "the run tool of the bot-sessions MCP server"
 
 // askOnFailure ends each branch gate line that asks for a new branch review.
 const askOnFailure = " If `bot-sessions review-branch` fails, ask the maintainer with a question that keeps the turn going, as the shared rules define it."

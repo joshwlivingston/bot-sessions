@@ -43,7 +43,7 @@ Each session ends with the command that opens the next step. The session shows t
         bot-sessions -C C:\projects\app build 60
         ```
 
-    - `bot-sessions approve N` and `bot-sessions build N` are the only ways to approve a plan. When the maintainer replies "approved" or similar, show the command in a fenced code block again and run it. Don't save the plan. See [Implementation plans](#implementation-plans).
+    - `bot-sessions approve N` and `bot-sessions build N` are the only ways to approve a plan. When the maintainer replies "approved" or similar, show the command in a fenced code block again and run it with the [run tool](#the-run-tool). Don't save the plan. See [Implementation plans](#implementation-plans).
 4. The build step is a new session, started with `build N`.
     - Read `plans/N.md` in the main worktree and #N, as [Outside authors](#outside-authors) describes. If the plan file is missing, say so and stop. Don't plan in the build session.
     - Follow [Branch, commit, review, merge](#branch-commit-review-merge).
