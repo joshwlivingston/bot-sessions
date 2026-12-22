@@ -30,5 +30,5 @@ Before opening a PR:
 3. Review acceptance criteria. Reread the issue. Check the branch against each criterion.
     - Map each criterion to its code and its evidence. Behavior needs a test on the branch. The test passes in the CI run on `{baseBranch}` after the merge. Docs and config need a concrete check, such as the doc diff or a clean run. Count evidence and ignore intent.
     - Finish an unmet criterion now, or list it as a deviation with the reason.
-    - A functional change outside every criterion is scope creep. Move it to its own issue. Required formatting, generated files and fixes to earlier commits are exempt.
+    - A functional change outside every criterion is scope creep. Move it to its own issue, or list it as a deviation with the reason. Required formatting, generated files and fixes to earlier commits are exempt.
     - Report the mapping to the maintainer before writing the final PR body. Don't put it in the PR body.
