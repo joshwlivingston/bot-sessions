@@ -748,7 +748,10 @@ func (e *env) pollerWait(pid int) (time.Duration, error) {
 }
 
 // checkQueue runs bot-sessions N's next step for each queued issue whose
-// blockers and sub-issues have all closed, and returns the exit code. A
+// blockers and sub-issues have all closed, and returns the exit code. The
+// queue never merges: an issue whose pull request passed review gets a new
+// review session instead, because that review predates the change that its
+// blockers landed on main. A
 // GitHub error keeps every issue on the queue until the next check. With a
 // pid, checkQueue is the poller's check: it runs a step only for an issue
 // that is still queued while pid is still the recorded poller. With pid 0,
@@ -844,6 +847,12 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 	steps, ok := run.issueSteps(ready, nil, "", stderr)
 	if !ok {
 		return 1
+	}
+	for i, s := range steps {
+		if s.handOff == "" && len(s.args) > 0 && s.args[0] == "merge" {
+			steps[i] = modeStep(s.issue, "review", facts[s.issue])
+			steps[i].issue = s.issue
+		}
 	}
 	// Every question that a step asks reads no.
 	run.stdin = strings.NewReader("")
