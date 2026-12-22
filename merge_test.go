@@ -25,9 +25,9 @@ func setMerge(t *testing.T, targets map[int]gh.MergeTarget, failing ...int) (*en
 		return targets, nil
 	}
 	// Each pull request's head is a commit named after it, with both branch
-	// reviews done and closed.
+	// reviews done and closed, CI passed, and no conflicts.
 	e.fetchPRHead = func(_ *env, _, _ string, pr int) (gh.Head, error) {
-		return gh.Head{Branch: fmt.Sprintf("feat/%d", pr), SHA: fmt.Sprintf("sha%d", pr)}, nil
+		return passingHead(pr), nil
 	}
 	setBranchReviews(t, e, func(branch string) string {
 		pr := strings.TrimPrefix(branch, "feat/")
@@ -45,6 +45,18 @@ func setMerge(t *testing.T, targets map[int]gh.MergeTarget, failing ...int) (*en
 		return nil
 	}
 	return e, &merged
+}
+
+// passingHead is pull request pr's head at commit sha<pr>, with its CI
+// checks passed and its branch free of conflicts.
+func passingHead(pr int) gh.Head {
+	return gh.Head{
+		Branch:    fmt.Sprintf("feat/%d", pr),
+		SHA:       fmt.Sprintf("sha%d", pr),
+		Base:      "main",
+		Mergeable: "MERGEABLE",
+		Checks:    []gh.Check{{Name: "test", Status: "COMPLETED", Conclusion: "SUCCESS"}},
+	}
 }
 
 // passingReviews is roborev list's output with a done and closed diff review
@@ -185,6 +197,47 @@ func TestMergeChecksBranchReviews(t *testing.T) {
 				}
 				return passingReviews("sha20")
 			})
+			code, _, stderr := runMergeCode(e, "20", "21")
+			want := "bot-sessions merge: " + tc.stderr + "\nbot-sessions merge: merged nothing\n"
+			if code != 1 || stderr != want {
+				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+			}
+			if len(*merged) != 0 {
+				t.Errorf("merged = %v, want none", *merged)
+			}
+		})
+	}
+}
+
+func TestMergeChecksCIAndConflicts(t *testing.T) {
+	t.Parallel()
+	targets := map[int]gh.MergeTarget{
+		20: {IsPR: true, State: "OPEN"},
+		21: {IsPR: true, State: "OPEN"},
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(h *gh.Head)
+		stderr string
+	}{
+		{"running CI", func(h *gh.Head) {
+			h.Checks = append(h.Checks, gh.Check{Name: "check (ubuntu-latest)", Status: "IN_PROGRESS"})
+		}, "PR #21 at sha21 has CI checks that are still running: check (ubuntu-latest); run gh pr checks 21 --repo <owner>/<repo> --watch"},
+		{"failed CI", func(h *gh.Head) {
+			h.Checks = append(h.Checks, gh.Check{Name: "check (windows-latest)", Status: "COMPLETED", Conclusion: "FAILURE"})
+		}, "PR #21 at sha21 has failed CI checks: check (windows-latest)"},
+		{"conflict", func(h *gh.Head) { h.Base, h.Mergeable = "dev", "CONFLICTING" }, "PR #21 conflicts with dev"},
+		{"conflicts unknown", func(h *gh.Head) { h.Base, h.Mergeable = "dev", "UNKNOWN" }, "GitHub is still checking PR #21 for conflicts with dev; run the command again"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, merged := setMerge(t, targets)
+			e.fetchPRHead = func(_ *env, _, _ string, pr int) (gh.Head, error) {
+				h := passingHead(pr)
+				if pr == 21 {
+					tc.change(&h)
+				}
+				return h, nil
+			}
 			code, _, stderr := runMergeCode(e, "20", "21")
 			want := "bot-sessions merge: " + tc.stderr + "\nbot-sessions merge: merged nothing\n"
 			if code != 1 || stderr != want {

@@ -12,7 +12,9 @@ A review session checks the branch against #N and every issue that its PR closes
 4. Run `roborev close <id>` for each review.
 5. Run `roborev list --open`, and resolve or close everything on the branch. Run the [Before opening a PR](#checklists) checklist.
     - When a finding led to a fix commit or a change to the draft, restart the review as [Restart after a fix](#restart-after-a-fix) describes.
-    - When both reviews passed, or each finding was declined, the PR waits for the maintainer's `bot-sessions merge N`, as [Who does what](#who-does-what) describes.
+    - Wait for the PR's CI run on HEAD with `gh pr checks <pr> --repo {upstreamRepo} --watch`. Check that the PR merges into `{baseBranch}` without conflicts with `gh pr view <pr> --repo {upstreamRepo} --json mergeable`, which prints `MERGEABLE` when it does.
+    - On a failed CI run, read the failure with `gh run view <run id> --repo {upstreamRepo} --log-failed`, and fix it in new commits. On a conflict, run `git fetch {upstreamRemote}` and `git merge {upstreamRemote}/{baseBranch}`, and resolve each conflict in the merge commit. Then restart the review as [Restart after a fix](#restart-after-a-fix) describes, which runs `bot-sessions submit N`.
+    - When the PR's CI run on HEAD passed, the PR merges without conflicts, and both reviews passed or each finding was declined, the PR waits for the maintainer's `bot-sessions merge N`, as [Who does what](#who-does-what) describes.
 6. After the PR is merged, check with `gh pr view` and `gh issue view` that the PR is merged and each issue it closes is closed. Then send the session's last message:
     - The first line names the merged PR and each closed issue, e.g. `#17 is merged, and #16 is closed.`
     - After the first line comes the command that closes the session, in a fenced code block, such as `bot-sessions -C C:\projects\app end 16`, with the main worktree's full path.
@@ -20,7 +22,7 @@ A review session checks the branch against #N and every issue that its PR closes
     - Evidence, such as CI runs, comes after that list.
     - After the message, run the command that closes the session, as [Draft, plan, build, review](#draft-plan-build-review) describes.
 
-A Stop hook lets the turn end only after both branch reviews of HEAD, the diff review and the PR review, are done and closed. When one of them failed, the turn can also end after the maintainer approves `bot-sessions review-gate --skip <id>`. After `restart`, the turn ends without a branch review of HEAD.
+A Stop hook lets the turn end only after both branch reviews of HEAD, the diff review and the PR review, are done and closed, the PR's CI run on HEAD passed, and the PR merges without conflicts. When a review job ends with status `failed`, the maintainer's approved `bot-sessions review-gate --skip <id>` counts in place of that review. After `restart`, the turn ends without a branch review of HEAD.
 
 ### Restart after a fix
 
