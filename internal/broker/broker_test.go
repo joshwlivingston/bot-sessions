@@ -115,7 +115,7 @@ func TestBranchBuildTicket(t *testing.T) {
 	parent := runner.Process{PID: 17, Start: 231}
 	lineage := []runner.Process{{PID: 21, Start: 232, Name: branch}, parent}
 	invoke := Request{Role: "invoke", Dir: dir, Args: []string{"draft", "x"}}
-	redeem := func(program string, same bool) Response {
+	redeemArgs := func(invoke Request, program string, same bool) Response {
 		t.Helper()
 		run := b.register(Grant{call, []approval.Action{{Dir: dir, Args: invoke.Args, Program: program}}})
 		_, ref, _ := strings.Cut(run.Run, " approval run ")
@@ -123,6 +123,10 @@ func TestBranchBuildTicket(t *testing.T) {
 			t.Fatal("refused the runner")
 		}
 		return b.consume(invoke, lineage, same)
+	}
+	redeem := func(program string, same bool) Response {
+		t.Helper()
+		return redeemArgs(invoke, program, same)
 	}
 	if !b.consume(invoke, lineage, true).OK {
 		t.Fatal("the installed bot-sessions needs a ticket for draft in a build session")
@@ -140,6 +144,14 @@ func TestBranchBuildTicket(t *testing.T) {
 	}
 	if got := redeem(branch, false); got.Action == nil || got.Action.Program != branch || got.Mode != "build" {
 		t.Fatalf("branch build: %+v", got)
+	}
+	// plan is protected in a build session, so each program needs the ticket.
+	plan := Request{Role: "invoke", Dir: dir, Args: []string{"plan", "4"}}
+	if got := redeemArgs(plan, branch, true); got.OK {
+		t.Fatalf("the installed bot-sessions redeemed the branch build's plan ticket: %+v", got)
+	}
+	if got := redeemArgs(plan, branch, false); got.Action == nil || got.Action.Program != branch {
+		t.Fatalf("branch build plan: %+v", got)
 	}
 }
 
