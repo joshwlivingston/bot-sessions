@@ -1250,6 +1250,11 @@ func workflowStep(t *testing.T, e *env, tabs *[][]string, agent string, args ...
 	if i < 0 || recordedAgent(records[i].Agent) != agent {
 		t.Fatalf("%q: records = %+v, want a %s record for #14 with agent %s", args, records, args[0], agent)
 	}
+	// The fake runner starts no wrapper. An old start makes the session
+	// count as ended, so the next step can replace it.
+	if _, err := e.updateRecord(records[i].Worktree, func(r *session.Session) { r.Started = time.Now().Add(-time.Hour) }); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestCodexOnlyWorkflow(t *testing.T) {
