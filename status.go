@@ -31,7 +31,7 @@ func newStatusCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(statusUsage, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\n" + statusHelp + "\n\n" + autoHelp,
+		Long:        summary + "\n\n" + statusHelp,
 		Annotations: withoutApproval(toolsAnnotation("git", "gh")),
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
@@ -549,7 +549,6 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 	for _, it := range items {
 		it.failed = failed[it.Number]
 		it.queued = slices.Contains(q.Issues, it.Number)
-		it.auto, it.autoLevel, it.autoErr = e.autoCommands(filepath.FromSlash(root), it.Number)
 	}
 	return items, nil
 }
@@ -644,13 +643,6 @@ type item struct {
 	hiddenSubs int
 	// labeled is whether the issue has gh.ReadyLabel.
 	labeled bool
-	// auto holds the commands that run without a prompt for the issue, from
-	// autoLevel, or autoErr when that file has an error. showAutoPath adds
-	// the file's path to the note.
-	auto         []string
-	autoLevel    autoLevel
-	autoErr      error
-	showAutoPath bool
 }
 
 // classify sorts the issues into states. planSaved returns when the issue's
@@ -1050,49 +1042,16 @@ func arrange(rows []*item, byNum map[int]*item) []entry {
 	return entries
 }
 
-func (e entry) note() string { return e.noteWith(e.autoNote()) }
-
-// noteWith is the note with auto as its auto note, which Markdown escapes.
-func (e entry) noteWith(auto string) string {
-	var notes []string
-	if note := e.stateNote(); note != "" {
-		notes = append(notes, note)
-	}
-	if e.queued {
-		notes = append(notes, "queued")
-	}
-	if auto != "" {
-		notes = append(notes, auto)
-	}
-	return strings.Join(notes, ", ")
-}
-
-// showAutoPaths makes the notes name each auto file when f names issues.
-func showAutoPaths(items []*item, f statusFilter) {
-	for _, it := range items {
-		it.showAutoPath = len(f.numbers) > 0
-	}
-}
-
-// autoNote names the commands that run without a prompt for the issue, and
-// the level that set them. A parent heading leaves it out, as it leaves out
-// its state.
-func (e entry) autoNote() string {
-	where := e.autoLevel.name
-	if e.showAutoPath {
-		where += " " + e.autoLevel.path
-	}
+func (e entry) note() string {
+	note := e.stateNote()
 	switch {
-	case e.heading || e.autoLevel.name == "":
-		return ""
-	case e.autoErr != nil && e.showAutoPath:
-		return "auto error: " + e.autoErr.Error()
-	case e.autoErr != nil:
-		return "auto error (" + where + ")"
-	case len(e.auto) == 0:
-		return "auto: none (" + where + ")"
+	case !e.queued:
+	case note == "":
+		note = "queued"
+	default:
+		note += ", queued"
 	}
-	return "auto: " + strings.Join(e.auto, " ") + " (" + where + ")"
+	return note
 }
 
 // stateNote is the note without the queue's mark.
@@ -1190,7 +1149,6 @@ const wrapNoteWidth = 20
 // because some consoles add a blank line after a row that fills the last
 // column.
 func writeStatus(w io.Writer, items []*item, width int, f statusFilter) {
-	showAutoPaths(items, f)
 	gs := groups(filtered(items, f))
 	if emptyView(gs) {
 		fmt.Fprintln(w, emptyMessage(f))
@@ -1318,7 +1276,6 @@ func escapeTitle(title string) string {
 // writeMarkdown prints each group as a heading over a list, with sub-issues
 // nested under their parent. Each row shows the title, then the labels.
 func writeMarkdown(w io.Writer, items []*item, f statusFilter) {
-	showAutoPaths(items, f)
 	gs := groups(filtered(items, f))
 	if emptyView(gs) {
 		fmt.Fprintln(w, emptyMessage(f))
@@ -1351,7 +1308,7 @@ func writeMarkdown(w io.Writer, items []*item, f statusFilter) {
 				fmt.Fprintf(w, "- #%d %s\n", e.Number, title)
 				continue
 			}
-			fmt.Fprintf(w, "%s- #%d %s (%s)\n", indent, e.Number, title, e.noteWith(markdownEscaper.Replace(e.autoNote())))
+			fmt.Fprintf(w, "%s- #%d %s (%s)\n", indent, e.Number, title, e.note())
 		}
 	}
 }
