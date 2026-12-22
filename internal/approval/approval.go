@@ -1516,6 +1516,7 @@ func previewsNext(args []string) bool {
 
 // addHandOff says when a session that runs bot-sessions sub hands its tab
 // to the command. sub is "" for bot-sessions N, which always hands off.
+// bot-sessions end hands off only when it names the session.
 // Outside a session, the command runs at once.
 func addHandOff(p *promptLines, sub, mode string) {
 	if mode == "" {
