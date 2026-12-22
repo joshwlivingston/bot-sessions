@@ -416,6 +416,24 @@ func TestCodexSessionReadOnly(t *testing.T) {
 	}
 }
 
+func TestCodexReadOnlyPlanSessionNamesThePromptFile(t *testing.T) {
+	installCodexHelper(t)
+	e, wt := startedSession(t)
+	prompt := filepath.Join(t.TempDir(), "restart-14.md")
+	writeFile(t, prompt, "plan 14")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_ARGS", filepath.Join(t.TempDir(), "args"))
+	e.moveTo(wt)
+	var stderr strings.Builder
+	e.run([]string{"session", "--issue", "14", "--mode", "plan", "--prompt-file", prompt, "--", "codex", "-s", "read-only"}, io.Discard, &stderr)
+	if want := " restart 14; the first prompt stays in " + prompt + "\n"; !strings.HasSuffix(stderr.String(), want) {
+		t.Errorf("stderr %q, want it to end with %q", stderr.String(), want)
+	}
+	if got := readFile(t, prompt); got != "plan 14" {
+		t.Errorf("prompt file = %q, want it kept", got)
+	}
+}
+
 func TestCodexSession(t *testing.T) {
 	installCodexHelper(t)
 	for _, tc := range []struct {
