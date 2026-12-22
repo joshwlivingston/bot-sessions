@@ -133,7 +133,6 @@ func (e *env) runStatus(opts statusOptions, args []string, stdout, stderr io.Wri
 	if !reportMissing(stderr, items, opts.filter.typed) {
 		return 2
 	}
-
 	if opts.md {
 		writeMarkdown(stdout, items, opts.filter)
 	} else {

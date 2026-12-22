@@ -121,7 +121,6 @@ func (e *env) runNext(opts nextOptions, args []string, stdout, stderr io.Writer)
 	if !ok {
 		return code
 	}
-
 	if sel.all {
 		return e.nextAll(opts.yes, opts.dryRun, stdout, stderr)
 	}
