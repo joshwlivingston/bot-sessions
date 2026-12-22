@@ -140,9 +140,27 @@ func (Claude) ReadTurn(path string) (agent.Turn, error) {
 			if t := contentText(line.Message.Content); t != "" {
 				turn.Texts = append(turn.Texts, t)
 			}
+			turn.Summaries = append(turn.Summaries, summaries(line.Message.Content)...)
 		}
 	}
 	return turn, sc.Err()
+}
+
+// summaries returns the text of each thinking part in message content that
+// has text.
+func summaries(raw json.RawMessage) []string {
+	var parts []struct {
+		Type     string `json:"type"`
+		Thinking string `json:"thinking"`
+	}
+	_ = json.Unmarshal(raw, &parts)
+	var texts []string
+	for _, p := range parts {
+		if p.Type == "thinking" && strings.TrimSpace(p.Thinking) != "" {
+			texts = append(texts, p.Thinking)
+		}
+	}
+	return texts
 }
 
 // isPrompt reports whether a user message holds more than tool results.

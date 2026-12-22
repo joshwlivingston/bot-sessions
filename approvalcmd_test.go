@@ -44,8 +44,8 @@ func runApprovalCommandWith(t *testing.T, e *env, command, chat string) (int, st
 		t.Fatal(err)
 	}
 	tool, toolInput := "Bash", any(map[string]string{"command": command})
-	if args, ok := strings.CutPrefix(command, "bot-sessions "); ok {
-		tool, toolInput = claude.RunTool, approval.Call{Dir: e.dir, Args: strings.Fields(args)}
+	if strings.HasPrefix(command, "bot-sessions ") {
+		tool, toolInput = claude.RunTool, approval.Call{Dir: e.dir, Command: command}
 	}
 	input, _ := json.Marshal(map[string]any{
 		"hook_event_name": "PreToolUse",

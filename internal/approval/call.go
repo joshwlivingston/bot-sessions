@@ -8,22 +8,26 @@ import (
 	"path/filepath"
 
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
+	"github.com/joshwlivingston/bot-sessions/internal/words"
 )
 
 // Call is the input of the run tool of the bot-sessions MCP server.
 type Call struct {
 	// Dir is the absolute folder that the command runs in.
 	Dir string `json:"dir"`
-	// Args are the words after bot-sessions, such as ["merge", "157"].
-	Args []string `json:"args"`
+	// Command is the whole command line, such as
+	// bot-sessions -C C:/projects/app merge 157.
+	Command string `json:"command"`
+	// Args are the words after bot-sessions in Command. ReadCall sets them.
+	Args []string `json:"-"`
 	// Approval is the hash of the action that Claude Code's permission
 	// prompt showed. The approval hook sets it.
 	Approval string `json:"approval,omitempty"`
 }
 
-// Command is the folder and the arguments that the call runs, after the
+// Target is the folder and the arguments that the call runs, after the
 // -C options at the start of Args.
-func (c Call) Command() (dir string, args []string) {
+func (c Call) Target() (dir string, args []string) {
 	dir, args = c.Dir, c.Args
 	for len(args) > 1 && args[0] == "-C" {
 		if filepath.IsAbs(args[1]) {
@@ -56,11 +60,21 @@ func ReadCall(raw json.RawMessage) (Call, error) {
 		raw = json.RawMessage(text)
 	}
 	var c Call
-	if err := json.Unmarshal(raw, &c); err != nil || !filepath.IsAbs(c.Dir) || len(c.Args) == 0 {
-		return c, errors.New(`the run tool needs dir, the absolute folder that the command runs in, and args, the words after bot-sessions, such as ["merge", "157"]`)
+	if err := json.Unmarshal(raw, &c); err != nil || !filepath.IsAbs(c.Dir) {
+		return c, errors.New(callUsage)
 	}
+	fields, err := words.Split("command", c.Command)
+	if err != nil {
+		return c, fmt.Errorf("%v. %s", err, callUsage)
+	}
+	if len(fields) < 2 || fields[0] != "bot-sessions" {
+		return c, errors.New(callUsage)
+	}
+	c.Args = fields[1:]
 	return c, nil
 }
+
+const callUsage = "the run tool needs dir, the absolute folder that the command runs in, and command, the command line that starts with bot-sessions, such as bot-sessions -C C:/projects/app merge 157"
 
 // Unreadable returns the denial for an action whose title, body or file the
 // prompt can't show, or "".
@@ -84,7 +98,7 @@ func Unreadable(a Action) string {
 // DescribeCall describes the run tool's call c in mode, and refuses an
 // action whose title, body or file the prompt can't show.
 func DescribeCall(c Call, mode string, commands Commands, resolve Resolver) (Action, error) {
-	dir, args := c.Command()
+	dir, args := c.Target()
 	a, err := Describe(dir, args, mode, commands, resolve)
 	if err != nil {
 		return a, err

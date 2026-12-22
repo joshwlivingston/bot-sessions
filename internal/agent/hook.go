@@ -82,4 +82,8 @@ type Turn struct {
 	// each message on its own, so a code block can't span two of them.
 	// Thinking parts and tool inputs are left out.
 	Texts []string
+	// Summaries holds the text of each thinking part that has text. Claude
+	// Code saves the agent's thinking with empty text, so a thinking part
+	// with text is a summary that took the place of the agent's text.
+	Summaries []string
 }

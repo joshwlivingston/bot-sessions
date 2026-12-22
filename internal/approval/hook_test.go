@@ -3,6 +3,7 @@ package approval
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,8 @@ import (
 type hookOutput struct {
 	Decision, Reason string
 	Input            Call
+	// Fields are the updated input's JSON fields.
+	Fields map[string]any
 }
 
 // runHook runs the approval hook on a call of the run tool with args in
@@ -27,7 +30,7 @@ func runHook(t *testing.T, dir, transcript string, resolve Resolver, args ...str
 	input, err := json.Marshal(map[string]any{
 		"hook_event_name": "PreToolUse",
 		"tool_name":       claude.RunTool,
-		"tool_input":      Call{Dir: dir, Args: args},
+		"tool_input":      Call{Dir: dir, Command: commandLine(args)},
 		"cwd":             dir,
 		"transcript_path": transcript,
 	})
@@ -41,14 +44,35 @@ func runHook(t *testing.T, dir, transcript string, resolve Resolver, args ...str
 	var out struct {
 		HookSpecificOutput struct {
 			HookEventName, PermissionDecision, PermissionDecisionReason string
-			UpdatedInput                                                Call
+			UpdatedInput                                                json.RawMessage
 		}
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || out.HookSpecificOutput.HookEventName != "PreToolUse" {
 		t.Fatalf("stdout %q: %v", stdout.String(), err)
 	}
 	h := out.HookSpecificOutput
-	return hookOutput{h.PermissionDecision, h.PermissionDecisionReason, h.UpdatedInput}
+	got := hookOutput{Decision: h.PermissionDecision, Reason: h.PermissionDecisionReason}
+	if len(h.UpdatedInput) > 0 {
+		if err := json.Unmarshal(h.UpdatedInput, &got.Input); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(h.UpdatedInput, &got.Fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return got
+}
+
+// commandLine is the command line that runs bot-sessions with args.
+func commandLine(args []string) string {
+	line := "bot-sessions"
+	for _, a := range args {
+		if a == "" || strings.ContainsAny(a, " \t'\"") {
+			a = "'" + a + "'"
+		}
+		line += " " + a
+	}
+	return line
 }
 
 func TestHookAsks(t *testing.T) {
@@ -66,8 +90,8 @@ func TestHookAsks(t *testing.T) {
 	if got.Decision != "ask" || got.Reason != "Action: bot-sessions issue\nRepository: o/r\nTitle: Fix it\nLabels: bot-sessions\nBody (from body.md):\nBody text." {
 		t.Errorf("output = %+v, want an ask with the issue's prompt", got)
 	}
-	if want := (Call{Dir: dir, Args: args, Approval: Hash(a)}); got.Input.Approval != want.Approval || got.Input.Dir != dir || strings.Join(got.Input.Args, " ") != strings.Join(args, " ") {
-		t.Errorf("updated input = %+v, want %+v", got.Input, want)
+	if want := map[string]any{"dir": dir, "command": "bot-sessions issue --repo o/r --title 'Fix it' --body-file body.md", "approval": Hash(a)}; !maps.Equal(got.Fields, want) {
+		t.Errorf("updated input = %v, want %v", got.Fields, want)
 	}
 	writeFile(t, filepath.Join(dir, "body.md"), "Body text.\nMore.\n")
 	if again := runHook(t, dir, chatTranscript(t, "Title: Fix it\n\n```\nBody text.\nMore.\n```"), nil, args...); again.Input.Approval == got.Input.Approval {
