@@ -191,6 +191,23 @@ func TestChangedApprovalEffects(t *testing.T) {
 			t.Fatalf("lost session: %v, %v", records, err)
 		}
 	})
+	t.Run("prune deleted worktree", func(t *testing.T) {
+		dir := newStartRepo(t)
+		e := testEnv(t, dir)
+		setSessionsDir(t, e)
+		d := approval.Evaluate("bot-sessions prune", "", e.dir, "build", "", e.approvalTargets)
+		if len(d.Actions) != 1 {
+			t.Fatal(d)
+		}
+		e.approved = &d.Actions[0]
+		gone := deletedWorktree(t, e, dir)
+		if err := e.prune(io.Discard); err == nil || !strings.Contains(err.Error(), "fresh maintainer approval") {
+			t.Fatalf("changed entries: %v", err)
+		}
+		if entries, err := e.git.PrunableWorktrees(dir); err != nil || len(entries) != 1 || !e.samePath(filepath.FromSlash(entries[0]), gone) {
+			t.Fatalf("git's entries = %q, %v, want %s kept", entries, err, gone)
+		}
+	})
 	t.Run("merge", func(t *testing.T) {
 		targets := map[int]gh.MergeTarget{3: {OpenPRs: []int{5}}}
 		e, merged := setMerge(t, targets)
