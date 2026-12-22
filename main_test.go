@@ -582,6 +582,51 @@ func TestDashCErrors(t *testing.T) {
 	})
 }
 
+func TestHelpWrapsDescriptions(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	for _, c := range []struct {
+		args   []string
+		width  int
+		golden string
+	}{
+		{[]string{"-h"}, 60, "help-wrapped-root"},
+		{[]string{"rules", "-h"}, 60, "help-wrapped-rules"},
+		{[]string{"review", "-h"}, 60, "help-wrapped-review"},
+		{[]string{"-h"}, 200, "usage"},
+		{[]string{"rules", "-h"}, 200, "help-rules"},
+		{[]string{"review", "-h"}, 200, "help-review"},
+	} {
+		e.termWidth = func(io.Writer) int { return c.width }
+		var stdout, stderr bytes.Buffer
+		if code := e.run(c.args, &stdout, &stderr); code != 0 {
+			t.Fatalf("%v at width %d: exit code = %d, want 0", c.args, c.width, code)
+		}
+		assertGolden(t, c.golden, stdout.String())
+	}
+}
+
+func TestWrapFlags(t *testing.T) {
+	t.Parallel()
+	pad := strings.Repeat(" ", 16)
+	for _, c := range []struct {
+		name   string
+		width  int
+		usages string
+		want   string
+	}{
+		{"fits", 60, "  -h, --help   help for opt-in\n", "  -h, --help   help for opt-in\n"},
+		{"wraps -C", 40, "  -C DIR        run as if bot-sessions started in DIR\n", "  -C DIR        run as if bot-sessions\n" + pad + "started in DIR\n"},
+		{"wraps long name", 50, "      --reason string   say why the session restarts, in a sentence\n", "      --reason string   say why the session\n" + strings.Repeat(" ", 24) + "restarts, in a sentence\n"},
+		{"narrow column", 30, "  -C DIR        run as if bot-sessions started in DIR\n", "  -C DIR        run as if bot-sessions started in DIR\n"},
+		{"pipe", 0, "  -C DIR        run as if bot-sessions started in DIR\n", "  -C DIR        run as if bot-sessions started in DIR\n"},
+	} {
+		if got := wrapFlags(c.width, c.usages); got != c.want {
+			t.Errorf("%s: wrapFlags = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 func TestHelpAfterFlag(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
