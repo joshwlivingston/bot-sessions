@@ -216,7 +216,10 @@ func (e *env) planCurrent(root string, issues []int, stdout io.Writer) (planned,
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if err := checkRendered(root, n, planFile(n), data); err != nil {
+		var pathErr *fs.PathError
+		if err := checkRendered(root, n, planFile(n), data); errors.As(err, &pathErr) && !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, nil, err
+		} else if err != nil {
 			fmt.Fprintf(stdout, "#%d is still planning: %v\n", n, err)
 			refused[n] = true
 			continue

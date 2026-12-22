@@ -643,3 +643,25 @@ func TestRestartBuildRefusesHandWrittenPlan(t *testing.T) {
 		t.Errorf("tabs = %q, want none", tabs(*argvs))
 	}
 }
+
+func TestRestartBuildRefusesFormEditedAfterApproval(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, dir, 14, "plan", "feat/x")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
+	if code, _, stderr := runApproveCode(e, "14"); code != 0 {
+		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	writeFile(t, filepath.Join(dir, "plans", "14.json"), planForm("Other"))
+	code, stdout, stderr := runRestartCode(e, "--mode", "build", "14")
+	wantOut := "#14's approved plan stays unsaved: plans/14.draft.md differs from the rendering of plans/14.json; run bot-sessions render-plan 14\n"
+	wantErr := "bot-sessions restart: #14's approved plan stays unsaved in plans/14.draft.md\n"
+	if code != 1 || !strings.Contains(stdout, wantOut) || !strings.HasPrefix(stderr, wantErr) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, %q and %q", code, stdout, stderr, wantOut, wantErr)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("tabs = %q, want none", tabs(*argvs))
+	}
+}
