@@ -187,7 +187,7 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 				// takeStoppedNext clears this record before the nested command runs.
 				e.resolvedHandOffs = append(e.resolvedHandOffs, step.handOff)
 			}
-			if len(words) == 0 || words[0] != "merge" && !approvalCommands()[words[0]].HandOff {
+			if len(words) == 0 || words[0] != "merge" && !handOffCommand(words[0]) {
 				return t, errors.New("unrecognized next step")
 			}
 			targets, err := e.approvalTargets(root, words)
@@ -310,4 +310,15 @@ func (e *env) checkedFile(path string) ([]byte, error) {
 		}
 	}
 	return b, err
+}
+
+// handOffCommand reports whether a hand-off may start with word. A word
+// that names no command, such as the issue number in bot-sessions N, runs
+// the root command.
+func handOffCommand(word string) bool {
+	commands := approvalCommands()
+	if c, ok := commands[word]; ok {
+		return c.HandOff
+	}
+	return commands[""].HandOff
 }
