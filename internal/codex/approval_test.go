@@ -292,8 +292,8 @@ func TestDirectApproval(t *testing.T) {
 	if o := out.HookSpecificOutput; o.PermissionDecision != "deny" || o.PermissionDecisionReason != session.DenyIssueCreate("") || forms != 1 {
 		t.Errorf("issue: %s, %d forms, want the denial for a session without a mode and no form", got, forms)
 	}
-	// Without its broker, the server refuses each confirmed command.
-	check = connect(approvalServer("", "bash", "", nil, unbrokered, nil))
+	// Without its broker, the server refuses each protected command.
+	check = connect(approvalServer("", "bash", "", nil, nil, nil))
 	if got := check("Stop", ""); got != "{}" {
 		t.Errorf("Stop without a broker: %s, want {}", got)
 	}
@@ -301,7 +301,7 @@ func TestDirectApproval(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &out); err != nil {
 		t.Fatalf("plan without a broker: %s: %v", got, err)
 	}
-	if o := out.HookSpecificOutput; o.PermissionDecision != "deny" || o.PermissionDecisionReason != "The session couldn't authorize execution. Request fresh approval." || forms != 2 {
-		t.Errorf("plan without a broker: %s, %d forms, want a denial after the second form", got, forms)
+	if o := out.HookSpecificOutput; o.PermissionDecision != "deny" || o.PermissionDecisionReason != NoBroker || forms != 1 {
+		t.Errorf("plan without a broker: %s, %d forms, want the denial without a form", got, forms)
 	}
 }
