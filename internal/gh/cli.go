@@ -222,7 +222,7 @@ func parsePRHead(out []byte) (Head, error) {
 		} `json:"headRepository"`
 		BaseRefName string `json:"baseRefName"`
 		Mergeable   string `json:"mergeable"`
-		Checks    []struct {
+		Checks      []struct {
 			Typename   string `json:"__typename"`
 			Name       string `json:"name"`
 			Workflow   string `json:"workflowName"`
