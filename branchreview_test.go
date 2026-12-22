@@ -98,7 +98,7 @@ func TestBranchReviewPrompt(t *testing.T) {
 	comment.Author.Login = "octo"
 	withCriteria.Comments = []gh.Comment{comment}
 	withoutCriteria := gh.IssueThread{Number: 8, Title: "Fix a typo", Body: "The README spells receive as recieve."}
-	pr := gh.BranchPR{Number: 30, Title: "feat: export reports to CSV", Body: "`report --csv` prints CSV.\n\nCloses #7\n"}
+	pr := gh.BranchPR{Number: 30, Title: "feat: export reports to CSV", Body: "`report --csv` prints CSV.\n\n## Deviations\n\n- The CSV export also writes a header row, which the issue leaves out. Spreadsheets need it to name the columns.\n\nCloses #7\n"}
 	got := branchReviewPrompt(pr, "feat/csv", []gh.IssueThread{withCriteria, withoutCriteria}, "origin/main", "abc123", "diff --git a/a.md b/a.md\n+````go\n+x\n+````")
 	assertGolden(t, "branch-review-prompt", got)
 }
