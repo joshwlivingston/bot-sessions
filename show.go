@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const showHelp = "COMMAND and ARG are a protected command line without bot-sessions and its -C options, such as submit 12 or issue --title T --body-file body.md. show prints each title and body that the command sends, with its repository, labels, blockers, parent, issue and base branch, and the body in a fenced code block. It then marks each draft as shown. While the title, body and details stay as they are, the run tool lets the command run without checking the chat."
+const showHelp = "COMMAND and ARG are a protected command line without bot-sessions and its -C options, such as submit 12 or issue --title T --body-file body.md. show prints each title and body that the command sends, with its repository, labels, blockers, parent, issue and base branch, and the body in a fenced code block. It then marks each draft as shown. The agent copies the printed draft into its chat message, where Markdown renders. While the title, body and details stay as they are, the run tool lets the command run without checking the chat."
 
 func newShowCmd(e *env) *cobra.Command {
 	const summary = "show the title and body that a protected command sends, and mark them as shown"
