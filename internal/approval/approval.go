@@ -71,7 +71,7 @@ func Run(a agent.Agent, commands Commands, stdin io.Reader, stdout, stderr io.Wr
 	if reason == "" {
 		return 0
 	}
-	text, denied := chatcheck.Check(in.TranscriptPath, d.drafts, d.creates, a.ReadTurn)
+	text, denied := d.CheckChat(in.TranscriptPath, a.ReadTurn)
 	if denied {
 		return deny(a, in, text, stdout, stderr)
 	}
@@ -201,6 +201,13 @@ type Command struct {
 // skips such a word when the installed bot-sessions runs it, because that
 // program rejects the word before anything runs.
 type Commands map[string]Command
+
+// CheckChat checks that the current turn's chat in the transcript at path
+// shows each title and body that d's commands send, as chatcheck.Check
+// describes.
+func (d Decision) CheckChat(path string, read func(string) (agent.Turn, error)) (text string, denied bool) {
+	return chatcheck.Check(path, d.drafts, d.creates, read)
+}
 
 // Evaluate decides whether command needs the maintainer's approval. self is
 // the installed bot-sessions, and commands are its declarations. A command

@@ -156,10 +156,18 @@ func approvalServer(mode, shell, self string, commands approval.Commands, resolv
 				return decision(false, chatcheck.DenyUnknown), nil
 			}
 		}
+		text, denied := d.CheckChat(c.Transcript, Codex{}.ReadTurn)
+		if denied {
+			return decision(false, text), nil
+		}
+		request := d.Request
+		if text != "" {
+			request = text + "\n\n" + request
+		}
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
 		confirmation := "approve " + rand.Text()[:6]
-		form := &mcp.ElicitParams{Mode: "form", Message: fmt.Sprintf("Directory: %s\nShell: %s\nCommand:\n%s\n\n%s\n\nType %s to run this command once.", c.Cwd, c.Shell, c.Command, d.Request, confirmation),
+		form := &mcp.ElicitParams{Mode: "form", Message: fmt.Sprintf("Directory: %s\nShell: %s\nCommand:\n%s\n\n%s\n\nType %s to run this command once.", c.Cwd, c.Shell, c.Command, request, confirmation),
 			RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{"confirmation": map[string]string{"type": "string", "title": "Type " + confirmation}}, "required": []string{"confirmation"}}}
 		reply, err := req.Session.Elicit(ctx, form)
 		if err != nil || ctx.Err() != nil || reply == nil || reply.Action != "accept" || len(reply.Content) != 1 || reply.Content["confirmation"] != confirmation {
@@ -308,6 +316,9 @@ func approvalHandlers(name string, block bool) []handler {
 		}
 		if event == "PreToolUse" || event == "PermissionRequest" {
 			input = append(input, field{"command", "${tool_input.command}"}, field{"cwd", "${cwd}"})
+		}
+		if event == "PreToolUse" {
+			input = append(input, field{"transcript", "${transcript_path}"})
 		}
 		fields := []field{{"type", "mcp_tool"}, {"server", name}, {"tool", "check"}, {"input", input}}
 		if block && event == "PreToolUse" {
