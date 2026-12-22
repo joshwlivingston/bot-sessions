@@ -3,6 +3,7 @@ package session
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -369,10 +370,68 @@ func TestDenyIssueCreate(t *testing.T) {
 		t.Errorf("DenyIssueCreate(draft) = %q, want none", got)
 	}
 	want := `Only a session that bot-sessions draft opens can file an issue. Run bot-sessions draft "<the finding>", or bot-sessions draft --file <path>, and keep working.`
-	for _, mode := range []string{"plan", "build", "review", "setup", "", "unknown"} {
+	for _, mode := range []string{"plan", "build", "review", "release", "setup", "", "unknown"} {
 		if got := DenyIssueCreate(mode); got != want {
 			t.Errorf("DenyIssueCreate(%q) = %q, want %q", mode, got, want)
 		}
+	}
+}
+
+var update = flag.Bool("update", false, "rewrite testdata/*.golden")
+
+func TestRelease(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join("/r", "app")
+	s := NewRelease(root, "v1.2.0")
+	if want := filepath.Join(root, filepath.FromSlash(WorktreesFolder), "release-v1.2.0"); s.Worktree != want || s.Issue != 0 {
+		t.Errorf("NewRelease = %+v, want worktree %s", s, want)
+	}
+	st := s.Step()
+	if _, ok := st.(Release); !ok {
+		t.Fatalf("Step() = %T, want Release", st)
+	}
+	got := []any{st.HasIssue(), s.HasIssue(), st.Title("app"), s.Label(), st.Describe(), st.FirstPrompt(), st.StopHooks("p"), st.FilesIssues(), st.StartsOver(), st.Replaces("build"), st.Issues(), st.Dir(root, 7)}
+	want := []any{false, false, "app/release-v1.2.0 (release)", "release-v1.2.0", "the release session for v1.2.0", "", []string{"p review-gate"}, false, false, false, []int(nil), s.Worktree}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if reason, over := st.Over(fakeEnds{}); over || reason != "" {
+		t.Errorf("Over = %q, %v, want the session to stay", reason, over)
+	}
+	for _, tc := range []struct {
+		name string
+		f    fakeChecks
+		want bool
+	}{
+		{"detached", fakeChecks{reviewed: true}, false},
+		{"before its reviews", fakeChecks{branch: "chore/release-v1.2.0"}, false},
+		{"after its reviews", fakeChecks{branch: "chore/release-v1.2.0", reviewed: true}, true},
+	} {
+		if got, _ := st.Done(&tc.f); got != tc.want {
+			t.Errorf("release %s: Done = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if b := ReleaseBranch("v1.2.0"); b != "chore/release-v1.2.0" {
+		t.Errorf("ReleaseBranch = %q", b)
+	}
+}
+
+func TestTagPrompt(t *testing.T) {
+	t.Parallel()
+	got := Release{NewRelease("/r/app", "v1.2.0")}.TagPrompt("/r/app", "upstream", "o/app")
+	got = strings.ReplaceAll(got, ReleaseDir("/r/app", "v1.2.0"), "/r/app/.bot-sessions/worktrees/release-v1.2.0")
+	path := filepath.Join("testdata", "tag-prompt.golden")
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("%s mismatch\n--- got\n%s\n--- want\n%s", path, got, want)
 	}
 }
 

@@ -846,8 +846,8 @@ func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
 // setStartAll gives bot-sessions --all one issue for each step: #12 to plan,
 // #14 to merge, #16 to review and #20 to end, #41 that a ready draft
 // session filed, and #18 and #22, which have no step. draft-2 is ready and
-// filed an issue but names none, draft-3 is still working, and draft-4 is
-// ready and filed nothing.
+// filed an issue but names none, draft-3 is still working, and draft-4 and a
+// release session are ready and filed nothing.
 func setStartAll(t *testing.T, e *env, dir string) {
 	t.Helper()
 	setStages(t, e, map[int]gh.MergeTarget{
@@ -865,6 +865,7 @@ func setStartAll(t *testing.T, e *env, dir string) {
 	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-2")}, recordState{ready: true, filed: true}))
 	addRecord(t, e, session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-3")})
 	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-4")}, recordState{ready: true}))
+	addRecord(t, e, withState(session.Session{Mode: "release", Worktree: filepath.Join(dir, "release-v1.0.0")}, recordState{ready: true}))
 }
 
 const startAllList = "#18 is blocked by #12\n#22's build session is still in progress\n" +

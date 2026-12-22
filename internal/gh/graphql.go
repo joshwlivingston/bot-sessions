@@ -450,16 +450,17 @@ type ClosedIssue struct {
 	Labels []string
 }
 
-// ClosingIssues asks GitHub, for the repository that gh picks in the
-// current folder, for the repository's URL and the issues that the pull
-// requests prs close.
-func (g GH) ClosingIssues(prs []int) (string, []ClosedIssue, error) {
+// ClosingIssues asks GitHub for repo's URL and the issues that the pull
+// requests prs close. repo is in the HOST/OWNER/NAME form, and host is its
+// host. An empty host and repo leave the choice of repository to gh, in the
+// current folder.
+func (g GH) ClosingIssues(host, repo string, prs []int) (string, []ClosedIssue, error) {
 	var fields strings.Builder
 	fields.WriteString(" url")
 	for _, n := range prs {
 		fmt.Fprintf(&fields, " p%d: pullRequest(number: %d) { closingIssuesReferences(first: 50) { nodes { number title labels(first: 20) { nodes { name } } } } }", n, n)
 	}
-	out, err := g.Query(context.Background(), "", "", repositoryQuery(fields.String()), nil)
+	out, err := g.Query(context.Background(), host, repo, repositoryQuery(fields.String()), nil)
 	if err != nil {
 		return "", nil, err
 	}

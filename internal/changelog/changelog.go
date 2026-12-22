@@ -1,20 +1,15 @@
-// Command changelog builds and prints the sections of CHANGELOG.md.
+// Package changelog builds and prints the sections of CHANGELOG.md.
 //
-//	go run ./internal/cmd/changelog cut <heading> [<ref>]
-//	go run ./internal/cmd/changelog notes <tag>
-//
-// cut writes a section that lists the issues closed by the pull requests
-// merged since the previous tag. A release heading stops cut when the
-// previous tag lacks newer merged pull requests or when the tag fails to
-// follow the previous tag.
-// notes prints a section's body, which the
-// release workflow publishes as the release notes.
-package main
+// Cut writes a tag's section, which lists the issues closed by the pull
+// requests merged since the previous tag. Cut stops when the previous tag
+// lacks newer merged pull requests or when the tag fails to follow the
+// previous tag. Notes returns a section's body, which the release workflow
+// publishes as the release notes.
+package changelog
 
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,56 +22,33 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/release"
 )
 
-const changelogPath = "CHANGELOG.md"
+// Path is the changelog's path in the repository.
+const Path = "CHANGELOG.md"
 
-func main() {
-	os.Exit(run(".", (gh.GH{}).ClosingIssues, os.Args[1:], os.Stdout, os.Stderr))
-}
-
-// fetchFunc asks GitHub for the repository's URL and the issues that the pull
+// Fetch asks GitHub for the repository's URL and the issues that the pull
 // requests close.
-type fetchFunc func(prs []int) (string, []issue, error)
+type Fetch func(prs []int) (string, []gh.ClosedIssue, error)
 
-// run runs the command in the repository at dir. Tests pass their own fetch.
-func run(dir string, fetch fetchFunc, args []string, stdout, stderr io.Writer) int {
-	usage := "usage: changelog cut <heading> [<ref>] | changelog notes <tag>"
-	if len(args) == 0 {
-		fmt.Fprintln(stderr, usage)
-		return 2
+// Notes returns tag's section without its heading.
+func Notes(dir, tag string) (string, error) {
+	text, err := readChangelog(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
-	var err error
-	switch {
-	case args[0] == "cut" && (len(args) == 2 || len(args) == 3):
-		ref := "HEAD"
-		if len(args) == 3 {
-			ref = args[2]
-		}
-		err = cut(dir, fetch, args[1], ref)
-	case args[0] == "notes" && len(args) == 2:
-		err = notes(dir, args[1], stdout)
-	default:
-		fmt.Fprintln(stderr, usage)
-		return 2
-	}
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	return 0
+	return extractNotes(text, tag)
 }
 
-func cut(dir string, fetch fetchFunc, heading, ref string) error {
-	logRange := ref
+// Cut writes tag's section, from the pull requests merged before HEAD,
+// into the repository at dir.
+func Cut(dir string, fetch Fetch, tag string) error {
+	logRange := "HEAD"
 	// Without a previous tag, git describe fails and the range starts at
 	// the root commit.
-	prev, err := (git.Git{}).Output(dir, "describe", "--tags", "--abbrev=0", "--exclude", heading, ref)
+	prev, err := (git.Git{}).Output(dir, "describe", "--tags", "--abbrev=0", "--exclude", tag, "HEAD")
 	first := err != nil
 	if !first {
-		logRange = prev + ".." + ref
-	}
-	release := !first && heading != "Unreleased"
-	if release {
-		if err := nextVersion(prev, heading); err != nil {
+		logRange = prev + "..HEAD"
+		if err := nextVersion(prev, tag); err != nil {
 			return err
 		}
 	}
@@ -85,7 +57,7 @@ func cut(dir string, fetch fetchFunc, heading, ref string) error {
 		return err
 	}
 	prs := prNumbers(subjects)
-	if release && len(prs) == 0 {
+	if !first && len(prs) == 0 {
 		return fmt.Errorf("no pull requests merged since %s", prev)
 	}
 	repoURL, issues, err := fetch(prs)
@@ -99,8 +71,8 @@ func cut(dir string, fetch fetchFunc, heading, ref string) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	updated := insertSection(old, renderSection(heading, repoURL, issues))
-	return os.WriteFile(filepath.Join(dir, changelogPath), []byte(updated), 0o644)
+	updated := insertSection(old, renderSection(tag, repoURL, issues))
+	return os.WriteFile(filepath.Join(dir, Path), []byte(updated), 0o644)
 }
 
 // nextVersion accepts tag when it follows prev without skipping a version.
@@ -137,21 +109,8 @@ func nextVersion(prev, tag string) error {
 	return fmt.Errorf("%s skips a version after %s", tag, prev)
 }
 
-func notes(dir, tag string, stdout io.Writer) error {
-	text, err := readChangelog(dir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	body, err := extractNotes(text, tag)
-	if err != nil {
-		return err
-	}
-	_, err = io.WriteString(stdout, body)
-	return err
-}
-
 func readChangelog(dir string) (string, error) {
-	b, err := os.ReadFile(filepath.Join(dir, changelogPath))
+	b, err := os.ReadFile(filepath.Join(dir, Path))
 	return strings.ReplaceAll(string(b), "\r\n", "\n"), err
 }
 
@@ -289,8 +248,8 @@ func splitChangelog(text string) (string, []section) {
 	return preamble.String(), sections
 }
 
-// insertSection replaces the section with the same heading, or else the
-// Unreleased section, or else adds the section above the newest release.
+// insertSection replaces the section with the same heading, or else adds
+// the section above the newest release.
 func insertSection(changelog, sec string) string {
 	preamble, sections := splitChangelog(changelog)
 	if strings.TrimSpace(preamble) == "" {
@@ -302,14 +261,6 @@ func insertSection(changelog, sec string) string {
 		if s.heading == heading {
 			at = i
 			break
-		}
-	}
-	if at < 0 {
-		for i, s := range sections {
-			if s.heading == "Unreleased" {
-				at = i
-				break
-			}
 		}
 	}
 	if at >= 0 {
@@ -333,5 +284,5 @@ func extractNotes(changelog, tag string) (string, error) {
 			return strings.Trim(body, "\n") + "\n", nil
 		}
 	}
-	return "", fmt.Errorf("%s lacks a section for %s", changelogPath, tag)
+	return "", fmt.Errorf("%s lacks a section for %s", Path, tag)
 }

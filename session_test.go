@@ -1744,7 +1744,7 @@ func TestSessionRejectsExecuteMode(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	var stdout, stderr strings.Builder
 	code := e.run([]string{"session", "--issue", "14", "--mode", "execute", "--", "claude"}, &stdout, &stderr)
-	if want := "bot-sessions session: --mode is \"execute\"; use plan, build, review or draft\n"; code != 2 || stderr.String() != want {
+	if want := "bot-sessions session: --mode is \"execute\"; use plan, build, review, draft or release\n"; code != 2 || stderr.String() != want {
 		t.Errorf("exit code = %d, stderr = %q, want %q", code, stderr.String(), want)
 	}
 	if _, got, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", "build"}, func(*env, string) {}); got != "build" {
