@@ -29,6 +29,7 @@ func newPlanCmd(e *env) *cobra.Command {
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "plan every issue that is ready now, lacks a recorded session, and is unplanned or has a stale plan")
 	addKindFlags(cmd.Flags(), &kinds)
 	addAgentFlags(cmd, e)
+	addAutoFlag(cmd, e)
 	return cmd
 }
 
@@ -133,6 +134,9 @@ func (e *env) planSessions(issues []int, ask bool, stdout io.Writer) error {
 		return err
 	}
 	if err := e.resolveAgents(records, issues); err != nil {
+		return err
+	}
+	if err := e.writeAutoFiles(issues); err != nil {
 		return err
 	}
 	sessions := make([]opening, len(issues))

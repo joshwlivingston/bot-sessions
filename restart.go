@@ -35,6 +35,7 @@ func newRestartCmd(e *env) *cobra.Command {
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "restart every recorded plan, build and review session")
 	addKindFlags(cmd.Flags(), &kinds)
 	addAgentFlags(cmd, e)
+	addAutoFlag(cmd, e)
 	return cmd
 }
 
@@ -83,6 +84,9 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 	}
 	errs := []error{earlier}
 	if err := e.resolveAgents(records, issues); err != nil {
+		return errors.Join(earlier, err)
+	}
+	if err := e.writeAutoFiles(issues); err != nil {
 		return errors.Join(earlier, err)
 	}
 	var targets []session.Session

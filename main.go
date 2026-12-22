@@ -223,6 +223,10 @@ type env struct {
 	userRulesDir func() (string, error)
 	// userAutoFile is the user level's auto file.
 	userAutoFile func() (string, error)
+	// autoSet is whether the command has --auto, and autoList holds its
+	// commands.
+	autoSet  bool
+	autoList []string
 	// machineRulesDir is the machine level's rules folder.
 	machineRulesDir func() string
 	// testContext ends when the test command stops, on Ctrl+C or SIGTERM.

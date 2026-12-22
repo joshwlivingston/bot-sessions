@@ -31,6 +31,7 @@ func newReviewCmd(e *env) *cobra.Command {
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "review every issue whose recorded build session is ready")
 	addKindFlags(cmd.Flags(), &kinds)
 	addAgentFlags(cmd, e)
+	addAutoFlag(cmd, e)
 	return cmd
 }
 
@@ -119,6 +120,9 @@ func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Wri
 		return err
 	}
 	if err := e.resolveAgents(records, issues); err != nil {
+		return err
+	}
+	if err := e.writeAutoFiles(issues); err != nil {
 		return err
 	}
 	inside := os.Getenv(worktreeEnv)

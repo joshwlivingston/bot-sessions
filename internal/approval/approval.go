@@ -1546,7 +1546,7 @@ func botSessionsNextArgs(c shellCommand, dir string, posix bool) (botSessionsCal
 
 // rootValueFlags are the root command's flags that take a value in the next
 // word.
-var rootValueFlags = []string{"-C", "-m", "--mode", "--agent", "--agent-args"}
+var rootValueFlags = []string{"-C", "-m", "--mode", "--agent", "--agent-args", "--auto"}
 
 // runsRoot reports whether Cobra runs the root command for the words of c
 // from first on: whether the first word after the flags and their values is
@@ -1609,6 +1609,7 @@ func nextFlags() *pflag.FlagSet {
 	flags.Bool("prs-only", false, "")
 	flags.String("agent", "", "")
 	flags.String("agent-args", "", "")
+	flags.String("auto", "", "")
 	return flags
 }
 
@@ -1801,6 +1802,19 @@ func addArguments(p *promptLines, args []string) {
 		arguments = append(arguments, "none")
 	}
 	p.add("Arguments", strings.Join(arguments, ", "))
+	for i, a := range args {
+		list, ok := strings.CutPrefix(a, "--auto=")
+		if a == "--auto" && i+1 < len(args) {
+			list, ok = args[i+1], true
+		}
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(list) == "" {
+			list = "none; every command asks"
+		}
+		p.add("Auto", "for each issue, these commands run without a prompt: "+list)
+	}
 }
 
 // submitPrompt describes bot-sessions submit: the repository, and for each

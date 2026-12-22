@@ -20,6 +20,12 @@ Flags:
                             opus"
   -a, --all                 review every issue whose
                             recorded build session is ready
+      --auto string         write plans/N.auto for each
+                            issue: the comma-separated
+                            commands that run without a
+                            prompt for the issue, such as
+                            "submit,review,merge,end"; ""
+                            makes every command ask
   -h, --help                help for review
       --issues-only         leave pull requests out of the
                             numbers and ranges

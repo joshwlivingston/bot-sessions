@@ -790,6 +790,35 @@ func TestPlanAgentArgsUnclosedQuote(t *testing.T) {
 	}
 }
 
+func TestPlanAuto(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14", "--auto", "submit, review,merge"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	path := filepath.Join(e.dir, filepath.FromSlash(autoFile(14)))
+	if got, want := readFile(t, path), "submit\nreview\nmerge\n"; got != want {
+		t.Errorf("%s = %q, want %q", path, got, want)
+	}
+	if code, _, stderr := runPlanCode(e, "12", "--auto="); code != 0 {
+		t.Fatalf("--auto=: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got := readFile(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(12)))); got != "" {
+		t.Errorf("plans/12.auto = %q, want empty", got)
+	}
+	code, stdout, stderr := runPlanCode(e, "13", "--auto", "merge,status")
+	if want := `bot-sessions plan: --auto: "status" isn't a command that approval asks about; use one of approve, build,`; code != 2 || stdout != "" || !strings.HasPrefix(stderr, want) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2, empty and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, filepath.FromSlash(autoFile(13)))); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("plans/13.auto: %v, want it missing", err)
+	}
+	if len(*argvs) != 2 {
+		t.Errorf("commands = %q, want two", *argvs)
+	}
+}
+
 func TestPlanAgents(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))

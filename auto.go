@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
 // autoLevel is one place that an auto file can be: issue, repo or user.
@@ -101,16 +103,78 @@ func autoNames() []string {
 // skipped.
 func parseAuto(path string, data []byte) ([]string, error) {
 	names := []string{}
-	valid := autoNames()
 	for i, line := range strings.Split(withoutBOM(data), "\n") {
 		name := strings.TrimSpace(line)
 		if name == "" {
 			continue
 		}
-		if !slices.Contains(valid, name) {
-			return nil, fmt.Errorf("%s line %d: %q isn't a command that approval asks about; use one of %s", path, i+1, name, strings.Join(valid, ", "))
+		if err := checkAutoName(name); err != nil {
+			return nil, fmt.Errorf("%s line %d: %w", path, i+1, err)
 		}
 		names = append(names, name)
 	}
 	return names, nil
+}
+
+func checkAutoName(name string) error {
+	valid := autoNames()
+	if !slices.Contains(valid, name) {
+		return fmt.Errorf("%q isn't a command that approval asks about; use one of %s", name, strings.Join(valid, ", "))
+	}
+	return nil
+}
+
+// addAutoFlag adds --auto to a command that opens an issue's sessions. Add it
+// after addAgentFlags, whose PreRunE it wraps.
+func addAutoFlag(cmd *cobra.Command, e *env) {
+	f := cmd.Flags()
+	list := f.String("auto", "", `write plans/N.auto for each issue: the comma-separated commands that run without a prompt for the issue, such as "submit,review,merge,end"; "" makes every command ask`)
+	agentPreRun := cmd.PreRunE
+	cmd.PreRunE = func(c *cobra.Command, args []string) error {
+		if err := agentPreRun(c, args); err != nil {
+			return err
+		}
+		e.autoSet = f.Changed("auto")
+		e.autoList = nil
+		if !e.autoSet {
+			return nil
+		}
+		for _, name := range strings.Split(*list, ",") {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			if err := checkAutoName(name); err != nil {
+				return fmt.Errorf("--auto: %w", err)
+			}
+			e.autoList = append(e.autoList, name)
+		}
+		return nil
+	}
+}
+
+// writeAutoFiles writes plans/N.auto for each issue when the command has
+// --auto. The file stays until a later --auto replaces it.
+func (e *env) writeAutoFiles(issues []int) error {
+	if !e.autoSet || len(issues) == 0 {
+		return nil
+	}
+	root, err := e.startRoot()
+	if err != nil {
+		return err
+	}
+	text := ""
+	for _, name := range e.autoList {
+		text += name + "\n"
+	}
+	for _, n := range issues {
+		path := filepath.Join(root, filepath.FromSlash(autoFile(n)))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }

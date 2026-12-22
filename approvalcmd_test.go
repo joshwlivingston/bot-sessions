@@ -474,6 +474,9 @@ func TestApprovalTargetsAuto(t *testing.T) {
 	if !auto("plan", "7") {
 		t.Error("plan 7 with the user level: asks, want automatic")
 	}
+	if auto("plan", "7", "--auto", "plan") || auto("plan", "7", "--auto=plan") {
+		t.Error("plan 7 --auto plan runs automatically, want it to ask")
+	}
 	writeAuto(t, filepath.Join(e.dir, ".bot-sessions", "auto"), "review")
 	if auto("plan", "7") || !auto("review", "7") {
 		t.Error("the repo level didn't replace the user level")
