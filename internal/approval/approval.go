@@ -1405,8 +1405,10 @@ func isNextArg(word string) bool {
 
 // botSessionsNextArgs finds bot-sessions N in c, run from dir: a call whose
 // first word after any -C DIR pairs is a flag, an issue number, a range or a
-// draft label. botSessionsIssueArgs already asks when the shell expands that
-// word.
+// draft label, and whose first word after the flags is an issue number, a
+// range, a draft label or missing. Cobra runs a subcommand that follows the
+// root command's flags, such as bot-sessions --agent codex plan 14.
+// botSessionsIssueArgs already asks when the shell expands the first word.
 func botSessionsNextArgs(c shellCommand, dir string, posix bool) (botSessionsCall, bool) {
 	for i, w := range c.words {
 		if !isProgram(w, "bot-sessions") {
@@ -1414,12 +1416,37 @@ func botSessionsNextArgs(c shellCommand, dir string, posix bool) (botSessionsCal
 		}
 		call := botSessionsCall{botSessionsDir: botSessionsDir{dir: dir}}
 		j := call.skipDirs(c, i+1, posix)
-		if j < len(c.words) && !c.changes(j) && isNextArg(c.words[j]) {
+		if j < len(c.words) && !c.changes(j) && isNextArg(c.words[j]) && runsRoot(c, j) {
 			call.first = j
 			return call, true
 		}
 	}
 	return botSessionsCall{}, false
+}
+
+// rootValueFlags are the root command's flags that take a value in the next
+// word.
+var rootValueFlags = []string{"-C", "-m", "--mode", "--agent", "--agent-args"}
+
+// runsRoot reports whether Cobra runs the root command for the words of c
+// from first on: whether the first word after the flags and their values is
+// an issue number, a range, a draft label, or missing. A word that the shell
+// expands counts as an issue number, and the prompt warns about it.
+func runsRoot(c shellCommand, first int) bool {
+	for k := first; k < len(c.words); k++ {
+		w := c.words[k]
+		switch {
+		case c.changes(k):
+			return true
+		case w == "--":
+			return k+1 >= len(c.words) || c.changes(k+1) || issuerange.IsArg(c.words[k+1])
+		case slices.Contains(rootValueFlags, w):
+			k++
+		case !strings.HasPrefix(w, "-"):
+			return issuerange.IsArg(w)
+		}
+	}
+	return true
 }
 
 // nextPrompt describes bot-sessions N, which runs each issue's next

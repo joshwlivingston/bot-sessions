@@ -779,6 +779,7 @@ func TestSessionCommandPrompt(t *testing.T) {
 		{"draft label", "Bash", "bot-sessions draft-1", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: draft-1"},
 		{"next step with dash C", "Bash", "bot-sessions -C " + filepath.ToSlash(fork) + " 42", repo, "Action: bot-sessions N (the next workflow step)\nRepository: them/r (from the upstream remote)\nArguments: #42"},
 		{"next step for all", "Bash", "bot-sessions --all", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: --all"},
+		{"next step after a flag's value", "Bash", "bot-sessions --agent codex 42", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: --agent, codex, #42"},
 		{"next step in PowerShell", "PowerShell", "& 'C:/bin/bot-sessions.exe' 3", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: #3"},
 		{"unparsed next step", "Bash", "cat <<EOF\n$(bot-sessions 42)\nEOF", repo, "bot-sessions approval doesn't read the commands that the shell expands in this text"},
 		{"unparsed next step for all", "Bash", "cat <<EOF\n$(bot-sessions --yes --all)\nEOF", repo, "bot-sessions approval doesn't read the commands that the shell expands in this text"},
@@ -831,6 +832,8 @@ func TestSessionCommandPrompt(t *testing.T) {
 		"bot-sessions -C " + filepath.ToSlash(fork) + " merge --help",
 		"bot-sessions -C " + filepath.ToSlash(fork) + " end -h",
 		"bot-sessions -C " + filepath.ToSlash(fork) + " status",
+		"bot-sessions --agent codex status",
+		"bot-sessions --dry-run -- status",
 	} {
 		t.Run(command, func(t *testing.T) {
 			if _, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", command, repo)); stdout != "" {

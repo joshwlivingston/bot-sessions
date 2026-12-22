@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +115,20 @@ func TestApprovalStoppedNextStep(t *testing.T) {
 	got := approval.Evaluate("bot-sessions 14", "", e.dir, "build", "", e.approvalTargets)
 	if got.Denial != "" || !strings.Contains(got.Request, "bot-sessions 14") || len(recordedNext(t, e)) == 0 {
 		t.Fatalf("hand-off changed or missing: %+v", got)
+	}
+}
+
+func TestApprovalFlagBeforeSubcommand(t *testing.T) {
+	t.Parallel()
+	e, _ := handOffPlan(t, false)
+	for _, command := range []string{"bot-sessions --agent codex queue 14", "bot-sessions --agent codex plan 14"} {
+		if d := approval.Evaluate(command, "", e.dir, "build", "", e.approvalTargets); len(d.Actions) != 0 || strings.Contains(d.Request, "next workflow step") {
+			t.Errorf("%s: %+v, want no bot-sessions N action", command, d)
+		}
+	}
+	d := approval.Evaluate("bot-sessions --agent claude 14", "", e.dir, "build", "", e.approvalTargets)
+	if d.Denial != "" || len(d.Actions) != 1 || !slices.Equal(d.Actions[0].Args, []string{"--agent", "claude", "14"}) {
+		t.Fatalf("bot-sessions --agent claude 14: %+v", d)
 	}
 }
 
