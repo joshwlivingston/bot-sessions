@@ -41,6 +41,9 @@ type opening struct {
 	// fresh is the commit that the wrapper recreates a replaced session's
 	// worktree from, after it deletes the issue's plan files.
 	fresh string
+	// messageNamed is true when the wrapper's error already names the file
+	// that keeps a failed draft's message.
+	messageNamed bool
 }
 
 // title is the tab's name, under root, the main worktree.

@@ -1419,32 +1419,60 @@ func TestIssueSessionPassesThePromptFileLast(t *testing.T) {
 	}
 }
 
+// keepDraftsIn points the temp folder at a new folder, where a failed
+// draft session keeps its message.
+func keepDraftsIn(t *testing.T) string {
+	t.Helper()
+	temp := t.TempDir()
+	for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(name, temp)
+	}
+	return temp
+}
+
+// checkKeptDraft checks that the message moved from file to one kept file
+// in temp, and that stderr ends by naming it.
+func checkKeptDraft(t *testing.T, temp, file, stderr string) {
+	t.Helper()
+	kept, err := filepath.Glob(filepath.Join(temp, "bot-sessions-draft-*.md"))
+	if err != nil || len(kept) != 1 || readFile(t, kept[0]) != "the message" {
+		t.Fatalf("kept messages %q, %v, want one that holds the message", kept, err)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Errorf("prompt file stays: %v", err)
+	}
+	if suffix := "; the first prompt stays in " + kept[0] + "\n"; !strings.HasSuffix(stderr, suffix) {
+		t.Errorf("stderr = %q, want it to end with %q", stderr, suffix)
+	}
+}
+
 func TestDraftSessionKeepsThePromptWhenClaudeFailsToStart(t *testing.T) {
 	e, wt := startedSession(t)
+	temp := keepDraftsIn(t)
 	e.moveTo(wt)
 	e.stdin = strings.NewReader("\n")
 	file := filepath.Join(t.TempDir(), "draft-1.md")
 	writeFile(t, file, "the message")
 	var stdout, stderr strings.Builder
 	argv := []string{"session", "--mode", "draft", "--prompt-file", file, "--", filepath.Join(t.TempDir(), "missing-claude")}
-	if code := e.run(argv, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "; the first prompt stays in "+file+"\n") {
-		t.Errorf("exit code = %d, stderr = %q, want the prompt file named", code, stderr.String())
+	if code := e.run(argv, &stdout, &stderr); code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
 	}
-	if got := readFile(t, file); got != "the message" {
-		t.Errorf("prompt file = %q, want it kept", got)
-	}
+	checkKeptDraft(t, temp, file, stderr.String())
 }
 
 func TestDraftSessionOutsideARepositoryNamesThePrompt(t *testing.T) {
 	e := testEnv(t, t.TempDir())
+	temp := keepDraftsIn(t)
 	e.moveTo(t.TempDir())
 	e.stdin = strings.NewReader("\n")
 	file := filepath.Join(t.TempDir(), "draft-1.md")
 	writeFile(t, file, "the message")
 	var stdout, stderr strings.Builder
-	if code := e.run([]string{"session", "--mode", "draft", "--prompt-file", file, "--", "claude"}, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; the first prompt stays in "+file+"\n") {
-		t.Errorf("exit code = %d, stderr = %q, want the prompt file named", code, stderr.String())
+	if code := e.run([]string{"session", "--mode", "draft", "--prompt-file", file, "--", "claude"}, &stdout, &stderr); code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
 	}
+	checkKeptDraft(t, temp, file, stderr.String())
 }
 
 func TestDraftSessionRunsApprovalAndRulesWithoutReviewGate(t *testing.T) {
