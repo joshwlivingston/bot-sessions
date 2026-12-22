@@ -37,7 +37,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
     - Good: "Rows without a date import, and reports leave them out." Then "- The import accepts a blank date." and "- Reports skip rows without a date."
 - Write from these rules. Never copy the last PR's body.
 - Leave out test, check and lint results, and file names. Describe behavior and functions. Report the checks you ran to the maintainer until hosted CI reports them.
-- Measure deviations against the issue, never the plan. Each names the criterion, what differs and why.
+- Measure deviations against the issue, never the plan. Each names the criterion or the change outside the criteria, what differs and why.
 - Don't list what the PR doesn't do, unless someone would obviously ask.
 
 ### Commits
