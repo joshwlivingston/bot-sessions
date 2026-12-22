@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -148,9 +149,12 @@ var projectServer = map[string]any{"type": "stdio", "command": "bot-sessions", "
 // server. A current server leaves old as it is.
 func mergeServer(old []byte) (data []byte, changed bool, err error) {
 	config := map[string]any{}
-	if len(old) > 0 {
+	if len(bytes.TrimSpace(old)) > 0 {
 		if err := json.Unmarshal(old, &config); err != nil {
 			return nil, false, fmt.Errorf("%s: %v", MCPFile, err)
+		}
+		if config == nil {
+			return nil, false, fmt.Errorf("%s: the file holds null instead of an object", MCPFile)
 		}
 	}
 	servers, ok := config["mcpServers"].(map[string]any)

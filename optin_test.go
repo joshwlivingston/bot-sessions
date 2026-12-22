@@ -303,9 +303,15 @@ func TestOptInKeepsOtherMCPServers(t *testing.T) {
 	if got.MCPServers["other"]["command"] != "other" || got.MCPServers["bot-sessions"]["command"] != "bot-sessions" {
 		t.Errorf(".mcp.json servers = %v, want other kept and bot-sessions current", got.MCPServers)
 	}
-	writeFile(t, path, `{"mcpServers": [`)
-	if code, _, stderr := runOptInCode(t, e); code != 1 || !strings.HasPrefix(stderr, "bot-sessions opt-in: .mcp.json: ") {
-		t.Errorf("broken .mcp.json: exit code = %d, stderr = %q", code, stderr)
+	for _, broken := range []string{`{"mcpServers": [`, "null", `{"mcpServers": []}`} {
+		writeFile(t, path, broken)
+		if code, _, stderr := runOptInCode(t, e); code != 1 || !strings.HasPrefix(stderr, "bot-sessions opt-in: .mcp.json: ") {
+			t.Errorf(".mcp.json %s: exit code = %d, stderr = %q", broken, code, stderr)
+		}
+	}
+	writeFile(t, path, " \n")
+	if code, _, stderr := runOptInCode(t, e); code != 0 || !strings.Contains(readFile(t, path), `"bot-sessions"`) {
+		t.Errorf("blank .mcp.json: exit code = %d, stderr = %q, want a new file", code, stderr)
 	}
 }
 
