@@ -79,6 +79,19 @@ func TestOneUse(t *testing.T) {
 	}
 }
 
+func TestDryRunWithoutTicket(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	b := &Broker{agent: helped, shell: "bash", mode: "build", tickets: map[string]*ticket{}}
+	peer := []runner.Process{{PID: 21, Start: 232}}
+	if got := b.consume(Request{Role: "invoke", Dir: dir, Args: []string{"--dry-run", "42"}}, peer, true); !got.OK || got.Action != nil {
+		t.Errorf("dry run = %+v, want OK without an action", got)
+	}
+	if b.consume(Request{Role: "invoke", Dir: dir, Args: []string{"42"}}, peer, true).OK {
+		t.Error("accepted bot-sessions 42 without a ticket")
+	}
+}
+
 func TestBranchBuildTicket(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

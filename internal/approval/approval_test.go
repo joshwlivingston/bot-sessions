@@ -781,6 +781,9 @@ func TestSessionCommandPrompt(t *testing.T) {
 		{"next step for all", "Bash", "bot-sessions --all", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: --all"},
 		{"next step after a flag's value", "Bash", "bot-sessions --agent codex 42", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: --agent, codex, #42"},
 		{"next step in PowerShell", "PowerShell", "& 'C:/bin/bot-sessions.exe' 3", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: #3"},
+		{"next step without a dry run", "Bash", "bot-sessions --dry-run=false 42", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: --dry-run=false, #42"},
+		{"expanded dry run", "Bash", "bot-sessions --dry-run $N", repo, "Warning: the shell expands some of the arguments"},
+		{"dry run with an unknown flag", "Bash", "bot-sessions --dry-run --frob 42", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: --dry-run, --frob, #42"},
 		{"unparsed next step", "Bash", "cat <<EOF\n$(bot-sessions 42)\nEOF", repo, "bot-sessions approval doesn't read the commands that the shell expands in this text"},
 		{"unparsed next step for all", "Bash", "cat <<EOF\n$(bot-sessions --yes --all)\nEOF", repo, "bot-sessions approval doesn't read the commands that the shell expands in this text"},
 		{"unparsed short flags", "Bash", "cat <<EOF\n$(bot-sessions -ny 42)\nEOF", repo, "bot-sessions approval doesn't read the commands that the shell expands in this text"},
@@ -834,12 +837,46 @@ func TestSessionCommandPrompt(t *testing.T) {
 		"bot-sessions -C " + filepath.ToSlash(fork) + " status",
 		"bot-sessions --agent codex status",
 		"bot-sessions --dry-run -- status",
+		"bot-sessions --dry-run 42",
+		"bot-sessions -n 42",
+		"bot-sessions --dry-run --all",
+		"bot-sessions -n --all",
+		"bot-sessions -ny 42",
+		"bot-sessions -C " + filepath.ToSlash(fork) + " --dry-run 42",
 	} {
 		t.Run(command, func(t *testing.T) {
 			if _, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", command, repo)); stdout != "" {
 				t.Errorf("stdout = %q, want no prompt", stdout)
 			}
 		})
+	}
+}
+
+func TestDryRunInCompoundCommand(t *testing.T) {
+	repo := branchRepo(t, "main")
+	_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions --dry-run 41 && bot-sessions 42", repo))
+	reason := askReason(t, stdout)
+	if !strings.Contains(reason, "Arguments: #42") || strings.Contains(reason, "#41") {
+		t.Errorf("reason = %q, want a prompt for #42 only", reason)
+	}
+}
+
+func TestProtected(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"--dry-run", "42"}, false},
+		{[]string{"-n", "--all"}, false},
+		{[]string{"--dry-run", "--all"}, false},
+		{[]string{"42"}, true},
+		{[]string{"--dry-run=false", "42"}, true},
+		{[]string{"--dry-run", "plan", "14"}, true},
+		{[]string{"--dry-run", "--frob", "42"}, true},
+	} {
+		if got := Protected(tc.args[0], tc.args, "build", false); got != tc.want {
+			t.Errorf("Protected(%q) = %v, want %v", tc.args, got, tc.want)
+		}
 	}
 }
 

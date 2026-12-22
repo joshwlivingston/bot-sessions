@@ -251,7 +251,7 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 		}
 	}
 	skip := cmd.Flags().Changed("skip")
-	if name != "session" && !approval.Protected(name, "setup", skip) {
+	if name != "session" && !approval.Protected(name, e.runArgs, "setup", skip) {
 		return nil
 	}
 	// A stopped session's hand-off re-enters Cobra in the same process.
