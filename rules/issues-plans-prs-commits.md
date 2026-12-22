@@ -69,7 +69,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 4. After the last commit review is closed, submit the PR:
     - Run the [Before opening a PR](#checklists) checklist.
     - Write the PR's final title and body from [Pull requests](#pull-requests). Save them in `plans/N.pr.md` in the main worktree: the title on the first line, a blank line, then the body.
-    - Show the draft in chat with the items that [Who does what](#who-does-what) lists, with the base branch `{baseBranch}`.
+    - Show the draft with `bot-sessions show submit N`, as [Drafts and writes](#drafts-and-writes) describes.
     - Show the command that pushes the branch and opens the PR, and run it with the [run tool](#the-run-tool), as [Draft, plan, build, review](#draft-plan-build-review) describes, such as `bot-sessions -C C:\projects\app submit 60`, with the main worktree's full path.
     - Then show the command that reviews the branch, and run it with the run tool, such as `bot-sessions -C C:\projects\app review 60`, with the main worktree's full path.
 5. Review with roborev and by hand. [Who does what](#who-does-what) names who merges the PR. The issue closes itself.
