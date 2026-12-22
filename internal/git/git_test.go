@@ -166,7 +166,10 @@ func TestPruneWorktrees(t *testing.T) {
 		t.Fatalf("PruneWorktrees = %v", err)
 	}
 	paths, err := (Git{}).AllWorktreePaths(dir)
-	if err != nil || len(paths) != 3 || !samePath(paths[1], live) || !samePath(paths[2], locked) {
+	has := func(want string) bool {
+		return slices.ContainsFunc(paths, func(p string) bool { return samePath(p, want) })
+	}
+	if err != nil || len(paths) != 3 || !has(live) || !has(locked) {
 		t.Errorf("worktrees after PruneWorktrees = %q, %v, want the main, %q and %q", paths, err, live, locked)
 	}
 	if got, err := (Git{}).PrunableWorktrees(dir); err != nil || got != nil {
