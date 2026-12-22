@@ -2,4 +2,3 @@
 command = "bot-sessions"
 args = ["approval", "serve"]
 startup_readiness = "connection"
-omit_tools_from = ["direct", "deferred", "code_mode"]

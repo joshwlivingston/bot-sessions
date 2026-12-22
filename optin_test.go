@@ -29,12 +29,13 @@ func TestOptInWritesHooks(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
-	if want := "wrote .claude/settings.json; review and commit it\n"; stdout != want {
-		t.Errorf("stdout = %q, want %q", stdout, want)
+	if stdout != claudeWrote {
+		t.Errorf("stdout = %q, want %q", stdout, claudeWrote)
 	}
 	assertGolden(t, "opt-in-settings.json", readFile(t, filepath.Join(dir, ".claude", "settings.json")))
-	if got := mustGit(t, dir, "status", "--porcelain"); got != "?? .claude/\n" {
-		t.Errorf("git status = %q, want the folder untracked", got)
+	assertGolden(t, "opt-in-mcp.json", readFile(t, filepath.Join(dir, ".mcp.json")))
+	if got := mustGit(t, dir, "status", "--porcelain"); got != "?? .claude/\n?? .mcp.json\n" {
+		t.Errorf("git status = %q, want the folder and .mcp.json untracked", got)
 	}
 }
 
@@ -43,7 +44,7 @@ func TestOptInAgentClaudeWritesTheDefaultFile(t *testing.T) {
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	code, stdout, stderr := runOptInCode(t, e, "--agent", "claude")
-	if code != 0 || stdout != "wrote .claude/settings.json; review and commit it\n" {
+	if code != 0 || stdout != claudeWrote {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 	assertGolden(t, "opt-in-settings.json", readFile(t, filepath.Join(dir, ".claude", "settings.json")))
@@ -107,7 +108,7 @@ func TestOptInKeepsOtherSettingsAndReplacesOldHooks(t *testing.T) {
 	if string(gotJSON) != string(wantJSON) {
 		t.Errorf("settings =\n%s\nwant\n%s", gotJSON, wantJSON)
 	}
-	if got := mustGit(t, dir, "status", "--porcelain"); got != " M .claude/settings.json\n" {
+	if got := mustGit(t, dir, "status", "--porcelain"); got != " M .claude/settings.json\n?? .mcp.json\n" {
 		t.Errorf("git status = %q, want the file modified and unstaged", got)
 	}
 }
@@ -120,7 +121,7 @@ func TestOptInTwiceChangesNothing(t *testing.T) {
 	path := filepath.Join(dir, ".claude", "settings.json")
 	first := readFile(t, path)
 	code, stdout, _ := runOptInCode(t, e)
-	if code != 0 || stdout != ".claude/settings.json already holds the current hooks; nothing changed\n" {
+	if code != 0 || stdout != ".claude/settings.json and .mcp.json already hold the current hooks; nothing changed\n" {
 		t.Errorf("second run: exit code = %d, stdout = %q", code, stdout)
 	}
 	if got := readFile(t, path); got != first {
@@ -142,7 +143,7 @@ func TestOptInKeepsCurrentHooksBeforeOtherGroups(t *testing.T) {
 	data, _ := json.Marshal(settings)
 	writeFile(t, path, string(data))
 	code, stdout, _ := runOptInCode(t, e)
-	if code != 0 || stdout != ".claude/settings.json already holds the current hooks; nothing changed\n" {
+	if code != 0 || stdout != ".claude/settings.json and .mcp.json already hold the current hooks; nothing changed\n" {
 		t.Errorf("exit code = %d, stdout = %q, want nothing changed", code, stdout)
 	}
 	if got := readFile(t, path); got != string(data) {
@@ -277,6 +278,37 @@ func TestRepoHooksFindsOptInHooks(t *testing.T) {
 	}
 }
 
+// claudeWrote is what opt-in prints when it writes both of Claude Code's
+// files.
+const claudeWrote = `wrote .claude/settings.json; review and commit it
+wrote .mcp.json; review and commit it
+Before Claude Code starts the bot-sessions MCP server:
+  1. Approve the bot-sessions server from .mcp.json when Claude Code asks at its next start, or in /mcp.
+  2. Keep bot-sessions on PATH.
+`
+
+func TestOptInKeepsOtherMCPServers(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	path := filepath.Join(dir, ".mcp.json")
+	writeFile(t, path, `{"mcpServers": {"other": {"command": "other"}, "bot-sessions": {"command": "old"}}}`)
+	if code, _, stderr := runOptInCode(t, e); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+	}
+	var got struct{ MCPServers map[string]map[string]any }
+	if err := json.Unmarshal([]byte(readFile(t, path)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.MCPServers["other"]["command"] != "other" || got.MCPServers["bot-sessions"]["command"] != "bot-sessions" {
+		t.Errorf(".mcp.json servers = %v, want other kept and bot-sessions current", got.MCPServers)
+	}
+	writeFile(t, path, `{"mcpServers": [`)
+	if code, _, stderr := runOptInCode(t, e); code != 1 || !strings.HasPrefix(stderr, "bot-sessions opt-in: .mcp.json: ") {
+		t.Errorf("broken .mcp.json: exit code = %d, stderr = %q", code, stderr)
+	}
+}
+
 const codexTrustSteps = `Before Codex runs these hooks:
   1. Trust this project in Codex.
   2. Open /hooks in Codex and trust each bot-sessions hook. Trust them again after each change to .codex/hooks.json.
@@ -388,4 +420,21 @@ func TestOptInCodexRefusesBrokenFiles(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOptInCodexReplacesShellHooks(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"hooks": {"PermissionRequest": [{"matcher": "\\ABash\\z", "hooks": [{"type": "mcp_tool", "server": "bot_sessions", "tool": "check", "input": {"event": "PermissionRequest"}}]}]}}`
+	writeFile(t, filepath.Join(dir, ".codex", "hooks.json"), old)
+	writeFile(t, filepath.Join(dir, ".codex", "config.toml"), "[mcp_servers.bot_sessions]\ncommand = \"bot-sessions\"\nargs = [\"approval\", \"serve\"]\nstartup_readiness = \"connection\"\nomit_tools_from = [\"direct\", \"deferred\", \"code_mode\"]\n")
+	if code, _, stderr := runOptInCode(t, e, "--agent", "codex"); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+	}
+	assertGolden(t, "opt-in-codex-hooks.json", readFile(t, filepath.Join(dir, ".codex", "hooks.json")))
+	assertGolden(t, "opt-in-codex-config.toml", readFile(t, filepath.Join(dir, ".codex", "config.toml")))
 }

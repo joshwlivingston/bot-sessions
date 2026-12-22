@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -102,29 +103,92 @@ func owned(identify func(command string) []string) func(map[string]any) bool {
 	}
 }
 
-// OptIn returns .claude/settings.json with the opt-in hooks, and keeps every
-// other setting in the file.
+// OptIn returns .claude/settings.json with the opt-in hooks and .mcp.json
+// with the bot-sessions MCP server, and keeps every other setting and server
+// in the files.
 func (Claude) OptIn(root string, calls []string, identify func(string) []string) ([]agent.File, error) {
-	old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(SettingsFile)))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+	read := func(file string) ([]byte, error) {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return data, err
 	}
-	data, changed, err := hookfile.Merge(SettingsFile, old, OptInHooks(calls).events(), owned(identify))
+	oldSettings, err := read(SettingsFile)
 	if err != nil {
 		return nil, err
 	}
-	return []agent.File{{Path: SettingsFile, Data: data, Changed: changed}}, nil
+	oldServers, err := read(MCPFile)
+	if err != nil {
+		return nil, err
+	}
+	settings, settingsChanged, err := hookfile.Merge(SettingsFile, oldSettings, OptInHooks(calls).events(), owned(identify))
+	if err != nil {
+		return nil, err
+	}
+	servers, serversChanged, err := mergeServer(oldServers)
+	if err != nil {
+		return nil, err
+	}
+	return []agent.File{
+		{Path: SettingsFile, Data: settings, Changed: settingsChanged},
+		{Path: MCPFile, Data: servers, Changed: serversChanged},
+	}, nil
+}
+
+// MCPFile is Claude Code's project MCP config, relative to the repository's
+// root.
+const MCPFile = ".mcp.json"
+
+// projectServer is the bot-sessions MCP server in .mcp.json, which runs the
+// bot-sessions on PATH.
+var projectServer = map[string]any{"type": "stdio", "command": "bot-sessions", "args": []any{"approval", "serve"}}
+
+// mergeServer returns old, the text of .mcp.json, with the bot-sessions
+// server. A current server leaves old as it is.
+func mergeServer(old []byte) (data []byte, changed bool, err error) {
+	config := map[string]any{}
+	if len(old) > 0 {
+		if err := json.Unmarshal(old, &config); err != nil {
+			return nil, false, fmt.Errorf("%s: %v", MCPFile, err)
+		}
+	}
+	servers, ok := config["mcpServers"].(map[string]any)
+	if config["mcpServers"] != nil && !ok {
+		return nil, false, fmt.Errorf("%s: mcpServers isn't an object; fix it and run opt-in again", MCPFile)
+	}
+	if servers == nil {
+		servers = map[string]any{}
+	}
+	if reflect.DeepEqual(servers[ServerName], projectServer) {
+		return old, false, nil
+	}
+	servers[ServerName] = projectServer
+	config["mcpServers"] = servers
+	return hookfile.IndentJSON(config), true, nil
 }
 
 // OptedIn reports whether .claude/settings.json holds any bot-sessions hook,
-// as hookfile.HasOwned reads it.
+// as hookfile.HasOwned reads it, or .mcp.json names the bot-sessions server.
 func (Claude) OptedIn(root string, identify func(string) []string) bool {
-	return hookfile.HasOwned(filepath.Join(root, filepath.FromSlash(SettingsFile)), owned(identify))
+	if hookfile.HasOwned(filepath.Join(root, filepath.FromSlash(SettingsFile)), owned(identify)) {
+		return true
+	}
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(MCPFile)))
+	var config struct {
+		MCPServers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	return err == nil && json.Unmarshal(data, &config) == nil && config.MCPServers[ServerName] != nil
 }
 
-// TrustSteps is empty, because Claude Code runs the project's hooks without
-// a step.
-func (Claude) TrustSteps() string { return "" }
+// TrustSteps lists what the maintainer does before Claude Code starts the
+// project's bot-sessions server. Claude Code runs the project's hooks
+// without a step.
+func (Claude) TrustSteps() string {
+	return `Before Claude Code starts the bot-sessions MCP server:
+  1. Approve the bot-sessions server from ` + MCPFile + ` when Claude Code asks at its next start, or in /mcp.
+  2. Keep bot-sessions on PATH.`
+}
 
 // HelperPrograms names Claude Code, which starts the bot-sessions MCP
 // server itself.

@@ -1,6 +1,6 @@
-show a bot-sessions command in the permission prompt
+show a call of the bot-sessions MCP server's run tool in the permission prompt
 
-Claude Code runs this command as a PreToolUse hook. It reads the hook's JSON from standard input.
+Claude Code runs this command as a PreToolUse hook before each call of the run tool. It reads the hook's JSON from standard input.
 
 Usage:
   bot-sessions approval

@@ -36,6 +36,29 @@ func TestMerge(t *testing.T) {
 	}
 }
 
+func TestMergeDropsRetiredEvents(t *testing.T) {
+	t.Parallel()
+	owned := func(h map[string]any) bool { c, _ := h["command"].(string); return strings.HasSuffix(c, " approval") }
+	events := map[string][]any{"PreToolUse": []any{map[string]any{"hooks": []any{map[string]any{"command": "new approval"}}}}}
+	old := `{"hooks": {
+		"PreSkillShellCommand": [{"hooks": [{"command": "old approval"}]}],
+		"Stop": [{"hooks": [{"command": "gate"}, {"command": "old approval"}]}],
+		"Notification": [{"hooks": [{"command": "bell"}]}]
+	}}`
+	got, changed, err := Merge("settings.json", []byte(old), events, owned)
+	want := `{"hooks": {
+		"PreToolUse": [{"hooks": [{"command": "new approval"}]}],
+		"Stop": [{"hooks": [{"command": "gate"}]}],
+		"Notification": [{"hooks": [{"command": "bell"}]}]
+	}}`
+	if err != nil || !changed || !SameJSON(got, []byte(want)) {
+		t.Errorf("Merge = %s, changed %v, error %v, want\n%s", got, changed, err, want)
+	}
+	if _, changed, err := Merge("settings.json", got, events, owned); err != nil || changed {
+		t.Errorf("second merge: changed %v, error %v, want no change", changed, err)
+	}
+}
+
 func TestHasOwned(t *testing.T) {
 	t.Parallel()
 	owned := func(h map[string]any) bool { c, _ := h["command"].(string); return strings.Contains(c, "mine") }

@@ -1,77 +1,19 @@
 {
   "hooks": {
-    "Interrupt": [
-      {
-        "hooks": [
-          {
-            "input": {
-              "event": "Interrupt",
-              "session": "${session_id}",
-              "turn": "${turn_id}"
-            },
-            "server": "bot_sessions",
-            "tool": "check",
-            "type": "mcp_tool"
-          }
-        ]
-      }
-    ],
-    "PermissionRequest": [
-      {
-        "hooks": [
-          {
-            "input": {
-              "command": "${tool_input.command}",
-              "cwd": "${cwd}",
-              "event": "PermissionRequest",
-              "session": "${session_id}",
-              "turn": "${turn_id}"
-            },
-            "server": "bot_sessions",
-            "tool": "check",
-            "type": "mcp_tool"
-          }
-        ],
-        "matcher": "\\ABash\\z"
-      }
-    ],
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "input": {
-              "event": "PostToolUse",
-              "id": "${tool_use_id}",
-              "session": "${session_id}",
-              "turn": "${turn_id}"
-            },
-            "server": "bot_sessions",
-            "tool": "check",
-            "type": "mcp_tool"
-          }
-        ],
-        "matcher": "\\ABash\\z"
-      }
-    ],
     "PreToolUse": [
       {
         "hooks": [
           {
             "input": {
-              "command": "${tool_input.command}",
-              "cwd": "${cwd}",
-              "event": "PreToolUse",
-              "id": "${tool_use_id}",
-              "session": "${session_id}",
-              "transcript": "${transcript_path}",
-              "turn": "${turn_id}"
+              "input": "${tool_input}",
+              "transcript": "${transcript_path}"
             },
             "server": "bot_sessions",
             "tool": "check",
             "type": "mcp_tool"
           }
         ],
-        "matcher": "\\ABash\\z"
+        "matcher": "\\Amcp__bot_sessions__run\\z"
       }
     ],
     "SessionStart": [
@@ -196,22 +138,6 @@
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 10; fi",
             "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules added 10 }",
             "type": "command"
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "input": {
-              "event": "Stop",
-              "session": "${session_id}",
-              "turn": "${turn_id}"
-            },
-            "server": "bot_sessions",
-            "tool": "check",
-            "type": "mcp_tool"
           }
         ]
       }
