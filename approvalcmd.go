@@ -104,8 +104,7 @@ func (e env) approvalTargets(dir string, args []string) (approval.Targets, error
 			var autoErr error
 			if name == "restart" {
 				mode, _ := flags.GetString("mode")
-				fresh, _ := flags.GetBool("fresh")
-				t.Auto, autoErr = e.restartRunsAuto(root, t.Issues, mode, fresh)
+				t.Auto, autoErr = e.restartRunsAuto(root, t.Issues, mode)
 			} else {
 				t.Auto, autoErr = e.runsAuto(root, name, t.Issues)
 			}

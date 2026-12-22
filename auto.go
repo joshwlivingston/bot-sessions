@@ -21,7 +21,7 @@ const autoHelp = `Auto mode: an auto file lists the bot-sessions commands that r
   repo   .bot-sessions/auto in the repository
   user   bot-sessions/auto in the account's config folder, such as %AppData% on Windows and ~/.config on Linux
 
-An empty file makes every command ask. Without any file, every command asks. A name that approval never asks about makes every command ask until the file is fixed. bot-sessions restart also runs without a prompt when the file lists the mode of each session that it opens, such as plan for restart N --mode plan. restart --fresh runs without a prompt only when the file lists restart. A command line with --auto always asks.`
+An empty file makes every command ask. Without any file, every command asks. A name that approval never asks about makes every command ask until the file is fixed. bot-sessions restart also runs without a prompt when the file lists the mode of each session that it opens, such as plan for restart N --mode plan. A command line with --auto always asks.`
 
 // autoLevel is one place that an auto file can be: issue, repo or user.
 type autoLevel struct {
@@ -101,9 +101,8 @@ func (e *env) runsAuto(root, name string, issues []int) (bool, error) {
 // for each issue in issues. An issue's auto file lets restart run when it
 // lists restart, or lists the step that restart opens: mode when it is set,
 // or else the mode of each recorded session of the issue. An issue without
-// such a session asks. With fresh, restart deletes the plan files and
-// recreates the worktree, so only restart in the file lets it run. Errors are returned as runsAuto returns them.
-func (e *env) restartRunsAuto(root string, issues []int, mode string, fresh bool) (bool, error) {
+// such a session asks. Errors are returned as runsAuto returns them.
+func (e *env) restartRunsAuto(root string, issues []int, mode string) (bool, error) {
 	if len(issues) == 0 {
 		return false, nil
 	}
@@ -121,9 +120,6 @@ func (e *env) restartRunsAuto(root string, issues []int, mode string, fresh bool
 		}
 		if slices.Contains(names, "restart") {
 			continue
-		}
-		if fresh {
-			return false, nil
 		}
 		if mode != "" {
 			if !slices.Contains(names, mode) {

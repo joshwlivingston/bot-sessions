@@ -29,8 +29,8 @@ import (
 // Describe records the bytes of each file that the prompt shows in
 // Targets.Files, so the command refuses a file that changed after the
 // prompt. It returns an error for a command that runs without approval,
-// for help, for bot-sessions issue outside a draft session, and for targets
-// that resolve can't find.
+// for help, for bot-sessions issue outside a draft session, for
+// bot-sessions restart --fresh, and for targets that resolve can't find.
 func Describe(dir string, args []string, mode string, commands Commands, resolve Resolver) (Action, error) {
 	name := CommandName(args)
 	if len(args) == 0 || !commands[name].Protected(name, args, mode, name == "review-gate" && hasFlag(args[1:], "--skip")) {
@@ -41,6 +41,9 @@ func Describe(dir string, args []string, mode string, commands Commands, resolve
 			return Action{}, errors.New(denial)
 		}
 	}
+	if name == "restart" && hasFlag(args[1:], "--fresh") {
+		return Action{}, errors.New(DenyFresh)
+	}
 	if name == "" && commandAfterFlags(args) {
 		return Action{}, fmt.Errorf("bot-sessions %s names a command after flags, which bot-sessions refuses; name the command first", strings.Join(args, " "))
 	}
@@ -50,6 +53,11 @@ func Describe(dir string, args []string, mode string, commands Commands, resolve
 	}
 	return a, err
 }
+
+// DenyFresh refuses bot-sessions restart --fresh in a session. --fresh
+// deletes the issue's plan files and discards the worktree's uncommitted
+// files, so only the maintainer runs it, in a terminal.
+const DenyFresh = "Only the maintainer runs bot-sessions restart --fresh, in a terminal. Run bot-sessions restart N --mode plan --reason \"<text>\" instead, or ask the maintainer to start over."
 
 // CommandName is the top-level command that args run: the first word, or
 // "" for the root command, which a flag or an issue before any command word

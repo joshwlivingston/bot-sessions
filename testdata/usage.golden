@@ -30,7 +30,7 @@ Auto mode: an auto file lists the bot-sessions commands that run without the app
   repo   .bot-sessions/auto in the repository
   user   bot-sessions/auto in the account's config folder, such as %AppData% on Windows and ~/.config on Linux
 
-An empty file makes every command ask. Without any file, every command asks. A name that approval never asks about makes every command ask until the file is fixed. bot-sessions restart also runs without a prompt when the file lists the mode of each session that it opens, such as plan for restart N --mode plan. restart --fresh runs without a prompt only when the file lists restart. A command line with --auto always asks.
+An empty file makes every command ask. Without any file, every command asks. A name that approval never asks about makes every command ask until the file is fixed. bot-sessions restart also runs without a prompt when the file lists the mode of each session that it opens, such as plan for restart N --mode plan. A command line with --auto always asks.
 
 Usage:
   bot-sessions [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)

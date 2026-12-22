@@ -96,6 +96,8 @@ func TestHookDenies(t *testing.T) {
 		{"unshown body", "draft", chatTranscript(t, "Filing it now."), issue, chatcheck.DenyUnshown},
 		{"unreadable body", "draft", shown, []string{"issue", "--repo", "o/r", "--title", "Fix it", "--body-file", "missing.md"}, chatcheck.DenyUnknown},
 		{"unprotected command", "build", shown, []string{"status"}, "bot-sessions status runs without approval"},
+		{"restart --fresh", "build", shown, []string{"restart", "7", "--mode", "plan", "--fresh"}, DenyFresh},
+		{"restart --fresh=true", "review", shown, []string{"restart", "--fresh=true", "--mode", "plan", "7"}, DenyFresh},
 		{"missing arguments", "build", shown, nil, "the run tool needs dir"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
