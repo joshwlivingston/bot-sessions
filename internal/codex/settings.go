@@ -246,13 +246,22 @@ func (r RequiredHook) diff(h hook) string {
 	return ""
 }
 
-// missing explains why no hook in hooks matches r, from the first hook
-// that the session flags added for the same event and handler type.
+// missing explains why no hook in hooks matches r, from the hook that the
+// session flags added for the same event and handler type. The rules hooks
+// share both, so a hook with r's status message, server and tool comes
+// first.
 func (r RequiredHook) missing(hooks []hook) error {
-	for _, h := range hooks {
-		if h.Source == "sessionFlags" && strings.EqualFold(h.EventName, r.Event) && h.HandlerType == r.handlerType() {
-			return fmt.Errorf("couldn't enable the required Codex %s hook: %s", r.Event, r.diff(h))
-		}
+	same := func(h hook) bool {
+		return h.Source == "sessionFlags" && strings.EqualFold(h.EventName, r.Event) && h.HandlerType == r.handlerType()
+	}
+	i := slices.IndexFunc(hooks, func(h hook) bool {
+		return same(h) && h.StatusMessage == r.Status && h.Server == r.Server && h.Tool == r.Tool
+	})
+	if i < 0 {
+		i = slices.IndexFunc(hooks, same)
+	}
+	if i >= 0 {
+		return fmt.Errorf("couldn't enable the required Codex %s hook: %s", r.Event, r.diff(hooks[i]))
 	}
 	return fmt.Errorf("couldn't enable the required Codex %s hook: Codex lists no %s %s hook from the session flags", r.Event, r.Event, r.handlerType())
 }
@@ -396,19 +405,58 @@ func commandHook(event, matcher, command string) RequiredHook {
 // token, and shows a truncated preview of longer text.
 const mcpContextLimit = 10000
 
-// rulesHook loads the text of call, such as "rules tests", through the
-// approval server's rules tool. A failure stops the session's start. Each
-// rule call gets its own hook, as in Claude Code sessions, which keeps each
-// hook under Codex's limit.
-func rulesHook(server, call, text string) (RequiredHook, error) {
-	if len(text) > 4*mcpContextLimit {
-		return RequiredHook{}, fmt.Errorf("bot-sessions %s prints %d bytes, and a Codex hook loads at most %d bytes whole; shorten the rule", call, len(text), 4*mcpContextLimit)
-	}
+// rulesSeparator joins the texts of the rule calls that one hook loads.
+const rulesSeparator = "\n\n"
+
+// rulesHook loads the texts of calls, such as "rules tests", through the
+// approval server's rules tool, as part of parts. A failure stops the
+// session's start.
+func rulesHook(server string, part, parts int, calls, texts []string) RequiredHook {
 	limit := mcpContextLimit
-	status := "Loading bot-sessions " + call
-	input := `{cwd="${cwd}",call=` + quote(call) + `,hash=` + quote(ruleHash(text)) + "}"
+	// Codex lists an MCP hook without its input, so each part needs its own
+	// status message.
+	status := "Loading bot-sessions rules"
+	if parts > 1 {
+		status = fmt.Sprintf("Loading bot-sessions rules, part %d of %d", part, parts)
+	}
+	quoted := make([]string, len(calls))
+	for i, call := range calls {
+		quoted[i] = quote(call)
+	}
+	input := `{cwd="${cwd}",calls=[` + strings.Join(quoted, ",") + `],hash=` + quote(ruleHash(strings.Join(texts, rulesSeparator))) + "}"
 	return RequiredHook{Event: "SessionStart", Matcher: startupMatcher, Server: server, Tool: "rules", Status: status, ContextLimit: &limit,
-		Definition: fmt.Sprintf(`{type="mcp_tool",server=%s,tool="rules",input=%s,statusMessage=%s,additionalContextLimit=%d,onFailure="block"}`, quote(server), input, quote(status), limit)}, nil
+		Definition: fmt.Sprintf(`{type="mcp_tool",server=%s,tool="rules",input=%s,statusMessage=%s,additionalContextLimit=%d,onFailure="block"}`, quote(server), input, quote(status), limit)}
+}
+
+// rulesHooks loads the text of each call in missing, in calls order, through
+// as few hooks as Codex loads whole. Each hook adds two long flags to every
+// Codex command line, which cmd.exe limits to 8191 characters.
+func rulesHooks(server string, calls []string, missing map[string]string) ([]RequiredHook, error) {
+	type pack struct{ calls, texts []string }
+	var packs []pack
+	size := 0
+	for _, call := range calls {
+		text := missing[call]
+		if text == "" {
+			continue
+		}
+		if len(text) > 4*mcpContextLimit {
+			return nil, fmt.Errorf("bot-sessions %s prints %d bytes, and a Codex hook loads at most %d bytes whole; shorten the rule", call, len(text), 4*mcpContextLimit)
+		}
+		if len(packs) == 0 || size+len(rulesSeparator)+len(text) > 4*mcpContextLimit {
+			packs = append(packs, pack{})
+			size = len(text)
+		} else {
+			size += len(rulesSeparator) + len(text)
+		}
+		p := &packs[len(packs)-1]
+		p.calls, p.texts = append(p.calls, call), append(p.texts, text)
+	}
+	hooks := make([]RequiredHook, len(packs))
+	for i, p := range packs {
+		hooks[i] = rulesHook(server, i+1, len(packs), p.calls, p.texts)
+	}
+	return hooks, nil
 }
 
 // Settings adds the session's hooks, rules and approval server to l.Argv,
@@ -766,15 +814,11 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 	if turn != "" {
 		required = append(required, commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
 	}
-	for _, call := range calls {
-		if text := missing[call]; text != "" {
-			r, err := rulesHook(name, call, text)
-			if err != nil {
-				return nil, err
-			}
-			required = append(required, r)
-		}
+	rulesRequired, err := rulesHooks(name, calls, missing)
+	if err != nil {
+		return nil, err
 	}
+	required = append(required, rulesRequired...)
 	flags, err = configure(dir, flags, state, required, inspect, func(final settings) error {
 		if err := checkReviewer(final.Config.Reviewer); err != nil {
 			return err

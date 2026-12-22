@@ -56,7 +56,7 @@ func (e *env) runSetup(stdout, stderr io.Writer) int {
 	}
 	argv := a.Args("", setupPrompt, e.extra)
 	opts := opening{Session: &session.Session{Mode: session.SetupMode}}
-	if err := e.wrapSession(opts, argv, stdout, stderr); err != nil {
+	if err := e.wrapSession(&opts, argv, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions setup: %v\n", err)
 		return 1
 	}

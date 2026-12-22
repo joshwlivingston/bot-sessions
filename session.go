@@ -86,7 +86,7 @@ func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) 
 	if prev, err := os.Getwd(); err == nil {
 		defer func() { _ = os.Chdir(prev) }()
 	}
-	if err := e.wrapSession(opts, args, stdout, stderr); err != nil {
+	if err := e.wrapSession(&opts, args, stdout, stderr); err != nil {
 		if _, serr := os.Stat(e.path(opts.promptFile)); opts.promptFile != "" && serr == nil {
 			err = fmt.Errorf("%v; the first prompt stays in %s", err, opts.promptFile)
 		}
@@ -96,8 +96,24 @@ func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) 
 	return 0
 }
 
-func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer) (err error) {
+// wrapSession runs opts's session. After a failed start, opts names the
+// file that holds a draft's message.
+func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer) (err error) {
 	worktree := e.dir
+	var message []byte
+	// named reports whether the error already names the kept message.
+	moved, named := false, false
+	// launch removes a failed draft's worktree and prompt file. The message
+	// moves out first, so draft --file can start it again.
+	keepMessage := func() {
+		if opts.Mode != "draft" || message == nil {
+			return
+		}
+		if kept, err := keepDraftMessage(message); err == nil {
+			_ = os.Remove(e.path(opts.promptFile))
+			opts.promptFile, message, moved = kept, nil, true
+		}
+	}
 	// A wrapper that fails before the agent starts waits for Enter. Its
 	// record shows the error, and its claim would otherwise block the next
 	// command in the worktree until then.
@@ -111,7 +127,13 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		case opts.InPlace():
 			_ = e.dropOwnRecord(worktree, os.Getpid())
 		default:
-			_ = e.failRecord(worktree, os.Getpid(), err.Error())
+			keepMessage()
+			reason := err.Error()
+			// launch prints the recorded error, and the tab may be hidden.
+			if moved && !named {
+				reason += "; the first prompt stays in " + opts.promptFile
+			}
+			_ = e.failRecord(worktree, os.Getpid(), reason)
 		}
 	}()
 	if opts.promptFile != "" {
@@ -119,6 +141,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		if err != nil {
 			return err
 		}
+		message = data
 		prompt := string(data)
 		// A draft's prompt file holds the message alone, so draft --file
 		// can start it again.
@@ -203,7 +226,9 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		DraftFolders: draftFolders(root, opts.Mode),
 	})
 	if errors.Is(err, agent.ErrAccess) {
-		return fmt.Errorf("%w\n  Retry:  %s", err, quoteWords(e.retryStart(root, opts)))
+		keepMessage()
+		named = true
+		return fmt.Errorf("%w\n  Retry:  %s", err, quoteWords(e.retryStart(root, *opts)))
 	}
 	if err != nil {
 		return err
@@ -285,9 +310,27 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	return nil
 }
 
+// keepDraftMessage writes a failed draft's message to a new file in the
+// system's temporary folder, and returns the file's path.
+func keepDraftMessage(message []byte) (string, error) {
+	f, err := os.CreateTemp("", "bot-sessions-draft-*.md")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(message)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
 // retryStart is the command that starts opts's session again after a
 // failed start, with root as the main worktree. A draft session reads its
-// kept prompt file.
+// message from the file that keepDraftMessage wrote.
 func (e *env) retryStart(root string, opts opening) []string {
 	if opts.Mode == "draft" {
 		return []string{"bot-sessions", "-C", root, "draft", "--file", e.path(opts.promptFile)}

@@ -52,16 +52,31 @@ func ruleHash(text string) string {
 // tool's error text, where a command hook shows only its exit code.
 func rulesTool(rules Rules) mcp.ToolHandler {
 	return func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		var in struct{ Cwd, Call, Hash string }
-		var text string
-		err := json.Unmarshal(req.Params.Arguments, &in)
-		if err != nil || !filepath.IsAbs(in.Cwd) {
-			err = errors.New("the rules hook lacks the session's absolute directory")
-		} else if text, err = rules(in.Cwd, in.Call); err == nil && ruleHash(text) != in.Hash {
-			err = errors.New("session rules changed during startup, restart the session")
+		var in struct {
+			Cwd   string
+			Calls []string
+			Hash  string
 		}
-		if err != nil {
+		failed := func(err error) (*mcp.CallToolResult, error) {
 			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil
+		}
+		if err := json.Unmarshal(req.Params.Arguments, &in); err != nil || !filepath.IsAbs(in.Cwd) {
+			return failed(errors.New("the rules hook lacks the session's absolute directory"))
+		}
+		if len(in.Calls) == 0 {
+			return failed(errors.New("the rules hook lacks its rule calls"))
+		}
+		texts := make([]string, len(in.Calls))
+		for i, call := range in.Calls {
+			text, err := rules(in.Cwd, call)
+			if err != nil {
+				return failed(err)
+			}
+			texts[i] = text
+		}
+		text := strings.Join(texts, rulesSeparator)
+		if ruleHash(text) != in.Hash {
+			return failed(errors.New("session rules changed during startup, restart the session"))
 		}
 		return result(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "SessionStart", "additionalContext": text}}), nil
 	}
