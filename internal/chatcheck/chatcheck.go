@@ -24,6 +24,11 @@ const UnshownWarning = "Warning: the chat in this turn lacks this write's exact 
 // permission prompt, but it sees a denial.
 const DenyUnshown = "bot-sessions approval blocked this write, because the chat in this turn lacks its exact title or body. Show the draft in chat, with the body in a fenced code block, then call the run tool again with the same arguments."
 
+// DenySummary takes the place of DenyUnshown when the turn holds a summary.
+// Claude Code can save a one-sentence summary in place of the text that the
+// agent writes before a tool call, and the chat shows only that summary.
+const DenySummary = "bot-sessions approval blocked this write, because the chat in this turn lacks its exact title or body. Claude Code saved a summary in place of the message that showed the draft. Show the draft again in a message without a tool call, with the body in a fenced code block, then call the run tool again with the same arguments."
+
 // DenyUnshownPlan starts the hook's denial on every run while the turn's chat
 // lacks a plan that a command approves. A tool result stays hidden from the
 // maintainer, who reads the plan only in chat.
@@ -65,11 +70,11 @@ func Check(path string, drafts []Draft, deny bool, read func(path string) (agent
 	case r.plan:
 		msg := DenyUnshownPlan
 		if deny && r.text {
-			msg += " " + DenyUnshown
+			msg += " " + r.denyUnshown()
 		}
 		return msg + "\n\n" + r.missing, true
 	case r.missing != "" && deny:
-		return DenyUnshown + "\n\n" + r.missing, true
+		return r.denyUnshown() + "\n\n" + r.missing, true
 	case r.missing != "":
 		return UnshownWarning + "\n\n" + r.missing, false
 	}
@@ -93,6 +98,7 @@ func chatMissing(path string, drafts []Draft, wait time.Duration, read func(path
 			return gaps{}, err
 		}
 		r := unshown(drafts, turn.Texts)
+		r.summary = len(turn.Summaries) > 0
 		if r.missing == "" || r.unknown || !time.Now().Before(deadline) {
 			return r, nil
 		}
@@ -131,10 +137,19 @@ type Text struct {
 // unknown reports whether the hook couldn't read a title or body, and unread
 // whether the shell, standard input or a missing file is the cause. plan
 // reports whether the chat lacks a plan, and text whether it lacks a title or
-// body.
+// body. summary reports whether the turn holds a summary in place of the
+// agent's text.
 type gaps struct {
-	missing                     string
-	unread, unknown, plan, text bool
+	missing                              string
+	unread, unknown, plan, text, summary bool
+}
+
+// denyUnshown returns the denial for a title or body that the chat lacks.
+func (r gaps) denyUnshown() string {
+	if r.summary {
+		return DenySummary
+	}
+	return DenyUnshown
 }
 
 // unshown compares drafts with chat's messages. A title or a plan counts
