@@ -57,6 +57,6 @@ For several writes, give each write its own section, and repeat the repository i
 
 A draft for a close names the issue and the reason. A draft for setting a blocker or a parent, moving an issue to the top level, or reopening an issue names both issues.
 
-When the maintainer denies the prompt for `bot-sessions issue`, ask what to change with a [question that keeps the turn going](#questions-that-keep-the-turn-going). Then update the draft with their changes, and show it again as [Drafts and writes](#drafts-and-writes) describes.
+When the maintainer denies the prompt for `bot-sessions issue`, ask what to change with a [question that keeps the turn going](#questions-that-keep-the-turn-going). Then update the draft with their changes, and run `bot-sessions show` again, or show the draft in chat when `bot-sessions show` refuses it.
 
 Run GitHub writes as plain `gh` commands in the agent's shell tool, and `bot-sessions issue` with the run tool. Don't write to GitHub from a script. When a command with several writes fails, read each target back with `gh issue view` or `gh pr view`, and report which writes ran and which were skipped.
