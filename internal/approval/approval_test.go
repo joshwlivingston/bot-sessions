@@ -794,7 +794,7 @@ func TestSessionCommandPrompt(t *testing.T) {
 	for _, sub := range []string{"approve", "build", "end", "merge", "plan", "prune", "review"} {
 		for _, tc := range []struct{ tool, command string }{
 			{"Bash", "bot-sessions " + sub + " 3"},
-			{"PowerShell", "& 'C:/bin/bot-sessions.exe' " + sub + " 3"},
+			{"PowerShell", "bot-sessions.exe " + sub + " 3"},
 		} {
 			t.Run(tc.tool+" "+sub, func(t *testing.T) {
 				_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", tc.tool, tc.command, repo))
@@ -815,7 +815,7 @@ func TestSessionCommandPrompt(t *testing.T) {
 		{"next step with dash C", "Bash", "bot-sessions -C " + filepath.ToSlash(fork) + " 42", repo, "Action: bot-sessions N (the next workflow step)\nRepository: them/r (from the upstream remote)\nArguments: #42"},
 		{"next step for all", "Bash", "bot-sessions --all", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: --all"},
 		{"next step after a flag's value", "Bash", "bot-sessions --agent codex 42", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: --agent, codex, #42"},
-		{"next step in PowerShell", "PowerShell", "& 'C:/bin/bot-sessions.exe' 3", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: #3"},
+		{"next step in PowerShell", "PowerShell", "bot-sessions.exe 3", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: #3"},
 		{"next step without a dry run", "Bash", "bot-sessions --dry-run=false 42", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: --dry-run=false, #42"},
 		{"expanded dry run", "Bash", "bot-sessions --dry-run $N", repo, "Warning: the shell expands some of the arguments"},
 		{"dry run with an unknown flag", "Bash", "bot-sessions --dry-run --frob 42", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: --dry-run, --frob, #42"},
