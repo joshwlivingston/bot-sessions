@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // BranchPR is an open pull request whose head is a branch, with its title,
@@ -83,9 +84,7 @@ func (h Head) CI() (running, failed []Check) {
 	newest := map[key]Check{}
 	for _, c := range h.Checks {
 		k := key{c.Workflow, c.Name}
-		// A queued rerun has yet to start, and replaces every earlier run.
-		queued := c.StartedAt == "" && c.Status != "" && c.Status != "COMPLETED"
-		if old, ok := newest[k]; !ok || queued || c.StartedAt > old.StartedAt {
+		if old, ok := newest[k]; !ok || c.newerThan(old) {
 			newest[k] = c
 		}
 	}
@@ -103,6 +102,26 @@ func (h Head) CI() (running, failed []Check) {
 	slices.SortFunc(running, byName)
 	slices.SortFunc(failed, byName)
 	return running, failed
+}
+
+// newerThan reports whether c ran after old. A queued rerun has yet to
+// start, and is newer than every run that started.
+func (c Check) newerThan(old Check) bool {
+	if cq, oq := c.queued(), old.queued(); cq != oq {
+		return cq
+	}
+	return c.started().After(old.started())
+}
+
+func (c Check) queued() bool {
+	return c.Status != "" && c.Status != "COMPLETED" && c.started().IsZero()
+}
+
+// started is when the check started. gh prints a check that has yet to
+// start with an empty or a zero time.
+func (c Check) started() time.Time {
+	t, _ := time.Parse(time.RFC3339, c.StartedAt)
+	return t
 }
 
 // CheckNames is each check's name, joined with commas.

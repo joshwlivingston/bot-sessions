@@ -348,7 +348,9 @@ func TestParsePRHead(t *testing.T) {
 		{"__typename":"CheckRun","name":"lint","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-01-01T00:00:00Z"},
 		{"__typename":"CheckRun","name":"lint","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-01-02T00:00:00Z"},
 		{"__typename":"CheckRun","name":"vet","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-01-01T00:00:00Z"},
-		{"__typename":"CheckRun","name":"vet","workflowName":"CI","status":"QUEUED","conclusion":"","startedAt":""},
+		{"__typename":"CheckRun","name":"vet","workflowName":"CI","status":"QUEUED","conclusion":"","startedAt":"0001-01-01T00:00:00Z"},
+		{"__typename":"CheckRun","name":"build","workflowName":"CI","status":"QUEUED","conclusion":"","startedAt":""},
+		{"__typename":"CheckRun","name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-01-01T00:00:00Z"},
 		{"__typename":"CheckRun","name":"docs","status":"COMPLETED","conclusion":"SKIPPED"},
 		{"__typename":"CheckRun","name":"test (ubuntu)","status":"IN_PROGRESS","conclusion":""},
 		{"__typename":"StatusContext","context":"ci/external","state":"ERROR","targetUrl":"https://ci.example/1"},
@@ -362,8 +364,8 @@ func TestParsePRHead(t *testing.T) {
 		t.Errorf("head = %+v, want feat/x at abc in me/r into dev, CONFLICTING", h)
 	}
 	running, failed := h.CI()
-	if got := CheckNames(running); got != "ci/pending, test (ubuntu), vet" {
-		t.Errorf("running = %q, want \"ci/pending, test (ubuntu), vet\"", got)
+	if got := CheckNames(running); got != "build, ci/pending, test (ubuntu), vet" {
+		t.Errorf("running = %q, want \"build, ci/pending, test (ubuntu), vet\"", got)
 	}
 	if got := CheckNames(failed); got != "ci/external, test (windows)" {
 		t.Errorf("failed = %q, want \"ci/external, test (windows)\"", got)
