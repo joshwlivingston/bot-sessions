@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 type hook struct {
@@ -736,9 +738,23 @@ func probe(dir string, flags, own []string, profile string, folders []string, fi
 		cmd := exec.CommandContext(ctx, Program, args...)
 		cmd.Dir = dir
 		cmd.WaitDelay = time.Second
-		out, err := cmd.CombinedOutput()
+		var out bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &out
+		tree, err := runner.StartTree(cmd)
+		if err == nil {
+			err = cmd.Wait()
+			// A refused probe can leave Codex's sandbox setup helper
+			// running in dir, which keeps the worktree from being removed.
+			// A passing probe's processes finish the setup that the
+			// session uses.
+			if err != nil {
+				_ = tree.End()
+			} else {
+				tree.Close()
+			}
+		}
 		if err != nil {
-			output := strings.TrimSpace(string(out))
+			output := strings.TrimSpace(out.String())
 			if output == "" {
 				output = err.Error()
 			}
