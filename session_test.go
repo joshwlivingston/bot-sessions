@@ -2250,6 +2250,8 @@ func TestHandOff(t *testing.T) {
 		{"next command recorded", wt, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true, next: []string{"plan", "50"}}), false, []string{"plan", "50"}, ""},
 		{"step unfinished", wt, session.Session{Mode: session.SetupMode, Worktree: wt}, false, nil, ""},
 		{"session without a mode", wt, session.Session{Worktree: wt}, false, nil, ""},
+		{"unfiled draft session", wt, session.Session{Mode: "draft", Worktree: wt}, true, []string{"plan", "51"},
+			"the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 51 runs in its tab\n"},
 		{"filed draft session", wt, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}), true, []string{"plan", "51"},
 			"the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 51 runs in its tab\n"},
 	} {
