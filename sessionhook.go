@@ -143,9 +143,9 @@ func handOffBlocks(last string) []string {
 // botSessionsArgs returns the words after bot-sessions and its -C folders on
 // line, and whether line names bot-sessions.
 func botSessionsArgs(line string) ([]string, bool) {
-	words := strings.Fields(line)
+	words := shellWords(line)
 	for i, w := range words {
-		if executableName(strings.Trim(w, `"'&`)) != "bot-sessions" {
+		if executableName(w) != "bot-sessions" {
 			continue
 		}
 		args := words[i+1:]
@@ -155,6 +155,38 @@ func botSessionsArgs(line string) ([]string, bool) {
 		return args, len(args) > 0
 	}
 	return nil, false
+}
+
+// shellWords splits line at blanks, and keeps the text between a pair of
+// quotes in one word, such as a -C folder that holds a space.
+func shellWords(line string) []string {
+	var words []string
+	var word strings.Builder
+	var quote rune
+	inWord := false
+	for _, r := range line {
+		switch {
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote != 0:
+			word.WriteRune(r)
+		case r == '"' || r == '\'':
+			quote, inWord = r, true
+		case r == ' ' || r == '\t':
+			if inWord {
+				words = append(words, word.String())
+				word.Reset()
+				inWord = false
+			}
+		default:
+			word.WriteRune(r)
+			inWord = true
+		}
+	}
+	if inWord {
+		words = append(words, word.String())
+	}
+	return words
 }
 
 // handOffReason tells the agent to run the hand-off commands in blocks.

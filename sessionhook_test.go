@@ -510,6 +510,8 @@ func TestHandOffBlocks(t *testing.T) {
 		want        bool
 	}{
 		{"build with -C", `bot-sessions -C C:\projects\app build 60`, true},
+		{"quoted -C with a space", `bot-sessions -C "C:\Program Files\app" build 60`, true},
+		{"quoted program with a space", `& 'C:\Program Files\bot-sessions\bot-sessions.exe' end 16`, true},
 		{"next step", "bot-sessions 60", true},
 		{"end after another line", "cd x\nbot-sessions end 16", true},
 		{"git -C", "git -C C:/projects/bot-sessions log --oneline -3", false},
