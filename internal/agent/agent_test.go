@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -22,5 +23,20 @@ func TestAccessError(t *testing.T) {
 	}
 	if got := (&AccessError{Cause: "c"}).Error(); got != "the session can't save its drafts\n  Cause:  c" {
 		t.Errorf("without File and Fix: %q", got)
+	}
+	if got := (&AccessError{Cause: "c"}).Details(); got != nil {
+		t.Errorf("Details() without File, Fix and Output = %q", got)
+	}
+}
+
+func TestAccessErrorDetails(t *testing.T) {
+	e := &AccessError{Cause: "c", File: "/home/a/.codex/config.toml", Fix: "Add these lines:\n  [windows]", Output: "denied"}
+	want := []string{
+		"File:   /home/a/.codex/config.toml",
+		"Fix:    Add these lines:\n          [windows]",
+		"Output: denied",
+	}
+	if got := e.Details(); !slices.Equal(got, want) {
+		t.Errorf("Details() = %q, want %q", got, want)
 	}
 }

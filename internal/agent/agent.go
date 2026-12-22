@@ -102,12 +102,32 @@ type AccessError struct {
 func (e *AccessError) Error() string {
 	var b strings.Builder
 	b.WriteString(ErrAccess.Error())
-	for _, f := range []struct{ label, value string }{{"Cause:", e.Cause}, {"File:", e.File}, {"Fix:", e.Fix}, {"Output:", e.Output}} {
-		if f.value != "" {
-			fmt.Fprintf(&b, "\n  %-7s %s", f.label, strings.ReplaceAll(f.value, "\n", "\n          "))
+	for _, line := range append([]string{labeled("Cause:", e.Cause)}, e.Details()...) {
+		if line != "" {
+			b.WriteString("\n  " + strings.ReplaceAll(line, "\n", "\n  "))
 		}
 	}
 	return b.String()
+}
+
+// Details returns the labeled File, Fix and Output lines, one for each
+// field that is set. A value's later lines line up under its first line.
+func (e *AccessError) Details() []string {
+	var lines []string
+	for _, f := range []struct{ label, value string }{{"File:", e.File}, {"Fix:", e.Fix}, {"Output:", e.Output}} {
+		if f.value != "" {
+			lines = append(lines, labeled(f.label, f.value))
+		}
+	}
+	return lines
+}
+
+// labeled returns value after label, or "" when value is empty.
+func labeled(label, value string) string {
+	if value == "" {
+		return ""
+	}
+	return fmt.Sprintf("%-7s %s", label, strings.ReplaceAll(value, "\n", "\n        "))
 }
 
 func (e *AccessError) Is(target error) bool { return target == ErrAccess }

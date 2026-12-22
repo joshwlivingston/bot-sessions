@@ -474,13 +474,8 @@ func (Codex) Settings(l agent.Launch) ([]string, error) {
 	// The wrapper process runs one session, and the probe and Codex inherit
 	// its environment, so both see the changed TEMP and TMP. The user and
 	// machine variables stay as they are.
-	folders := slices.Clone(l.DraftFolders)
-	for name, folder := range sessionTemp(os.Getenv, CanGrant, userTemp) {
-		for i, f := range folders {
-			if samePath(f, os.Getenv(name), runtime.GOOS) {
-				folders[i] = folder
-			}
-		}
+	folders, changed := tempFolders(l.DraftFolders)
+	for name, folder := range changed {
 		if err := os.Setenv(name, folder); err != nil {
 			return nil, err
 		}
@@ -493,6 +488,62 @@ func (Codex) Settings(l agent.Launch) ([]string, error) {
 		return nil, fmt.Errorf("loading Codex session hooks: %w", err)
 	}
 	return argv, nil
+}
+
+// tempFolders returns folders with each folder that TEMP or TMP names
+// replaced by the folder that sessionTemp picks for that variable, and the
+// variables that a session changes. It leaves the environment as it is.
+func tempFolders(folders []string) ([]string, map[string]string) {
+	folders = slices.Clone(folders)
+	changed := sessionTemp(os.Getenv, CanGrant, userTemp)
+	for name, folder := range changed {
+		for i, f := range folders {
+			if samePath(f, os.Getenv(name), runtime.GOOS) {
+				folders[i] = folder
+			}
+		}
+	}
+	return folders, changed
+}
+
+// CheckSandbox runs the checks that a session in dir, with root as the main
+// worktree, runs before it writes its drafts to folders, without starting
+// the session. It reads Codex's settings through the app server and writes
+// no config file. An error that keeps the session from saving its drafts is
+// an *agent.AccessError.
+func CheckSandbox(dir, root string, folders []string) error {
+	mapped, _ := tempFolders(folders)
+	return checkSandbox(dir, root, mapped, runtime.GOOS, inspect, probe)
+}
+
+func checkSandbox(dir, root string, folders []string, goos string, read func(string, []string) (settings, error), probe func(dir string, flags, own []string, profile string, folders []string, file string) error) error {
+	current, err := read(dir, nil)
+	if err != nil {
+		return err
+	}
+	layers, err := sandboxLayers(current.Layers, "")
+	if err != nil {
+		return err
+	}
+	b, err := sandboxBase(layers, "", dir, root, goos)
+	if err != nil {
+		return err
+	}
+	if b.access != nil {
+		return b.access
+	}
+	const name = "bot_sessions_check"
+	flags, profile := permissionFlags(name, b, folders)
+	if len(flags) > 0 {
+		final, err := read(dir, flags)
+		if err != nil {
+			return err
+		}
+		if final.Config.Permissions != name {
+			return replaced(final.Layers, name)
+		}
+	}
+	return probe(dir, flags, nil, profile, folders, userFile(layers))
 }
 
 // base is the sandbox that Codex would run the session with, before the
