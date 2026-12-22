@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -29,20 +28,6 @@ func writeRendered(t *testing.T, dir string, n int, rel, title string) string {
 	rendered := renderedForm(n, title)
 	writeFile(t, filepath.Join(dir, filepath.FromSlash(rel)), rendered)
 	return rendered
-}
-
-// renderPlan writes form as issue n's plan form in dir, the main worktree,
-// and renders it as the draft with bot-sessions render-plan.
-func renderPlan(t *testing.T, e *env, dir string, n int, form string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(dir, "plans", strconv.Itoa(n)+".json"), form)
-	var stdout, stderr bytes.Buffer
-	if code := e.run([]string{"render-plan", strconv.Itoa(n)}, &stdout, &stderr); code != 0 {
-		t.Fatalf("render-plan %d: exit code = %d, stderr:\n%s", n, code, stderr.String())
-	}
 }
 
 func TestRenderPlan(t *testing.T) {
