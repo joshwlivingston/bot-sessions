@@ -65,7 +65,7 @@ func showAction(dir string, args []string, mode string, commands Commands, resol
 	return Action{Dir: dir, Args: args, Prompt: ShowText(drafts), Targets: Targets{Auto: true}}, nil
 }
 
-// ShowText is the markdown of each of drafts, which the hook's message and
+// ShowText is the markdown of each of drafts, which Codex's check tool and
 // bot-sessions show both print.
 func ShowText(drafts []chatcheck.Draft) string {
 	var texts []string

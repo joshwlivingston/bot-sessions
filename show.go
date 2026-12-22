@@ -39,10 +39,10 @@ func (e *env) runShow(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	text := approval.ShowText(drafts)
-	// A draft that changed after the hook showed it would be marked as shown
-	// unseen.
+	// A draft that changed after the run tool approved the call would be
+	// marked as shown unseen.
 	if e.approved != nil && e.approved.Prompt != text {
-		fmt.Fprintln(stderr, "bot-sessions show: the drafts changed after the hook showed them in chat, so show didn't mark them as shown; call the run tool again")
+		fmt.Fprintln(stderr, "bot-sessions show: the drafts changed after the run tool approved the call, so show didn't mark them as shown; call the run tool again")
 		return 1
 	}
 	fmt.Fprint(stdout, text)

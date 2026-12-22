@@ -79,7 +79,7 @@ func TestShowRefusesADraftThatChangedAfterTheHookShowedIt(t *testing.T) {
 	args := []string{"issue", "--repo", "o/r", "--title", "Fix it", "--body-file", body}
 	e.approved = &approval.Action{Prompt: "Title: Fix it\n\n```\nOld body.\n```\n"}
 	var stdout, stderr bytes.Buffer
-	if code := e.runShow(args, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "the drafts changed after the hook showed them in chat") {
+	if code := e.runShow(args, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "the drafts changed after the run tool approved the call") {
 		t.Errorf("show = %d, %q, %q; want 1 and the changed error", code, stdout.String(), stderr.String())
 	}
 	drafts, err := approval.ShowDrafts(dir, args, "", approvalCommands(), e.approvalTargets)
