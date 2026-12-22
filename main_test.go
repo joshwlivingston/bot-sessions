@@ -399,7 +399,7 @@ func TestDashCApproveThenNext(t *testing.T) {
 			e, dir, pids, argvs := buildPlans(t, []int{14}, nil)
 			setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 			draft := filepath.Join(dir, "plans", "14.draft.md")
-			writeFile(t, draft, "# Plan\n")
+			writeRendered(t, dir, 14, draftFile(14), "Plan")
 			other := t.TempDir()
 			code, stdout, stderr := runFrom(t, e, other, "-C", dir, "approve", "14")
 			if code != 0 {
@@ -494,7 +494,7 @@ func TestSelfCommand(t *testing.T) {
 func TestDashCApproveFromFolderWithSpace(t *testing.T) {
 	t.Parallel()
 	e, dir, _, _ := buildPlans(t, []int{14}, nil)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	if err := os.Mkdir(filepath.Join(dir, "sub dir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +522,7 @@ func TestDashCBuildSkipsPlanSessionElsewhere(t *testing.T) {
 func TestDashCBuild(t *testing.T) {
 	t.Parallel()
 	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	if code, _, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "build", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}

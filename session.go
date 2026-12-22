@@ -520,7 +520,7 @@ func (e *env) takeOver(worktree string) error {
 // repository. The old session's record is gone by then, so an error after
 // the worktree goes names the command that starts the issue again.
 func (e *env) startOver(root string, n int, mode, chosenAgent, worktree, base string, stdout io.Writer) error {
-	for _, rel := range []string{planFile(n), draftFile(n), approvalFile(n)} {
+	for _, rel := range []string{planFile(n), draftFile(n), approvalFile(n), planFormFile(n)} {
 		if err := os.Remove(filepath.Join(root, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

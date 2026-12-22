@@ -22,7 +22,7 @@ func newReviewCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(reviewSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\n" + reviewHelp + " " + reviewInsideHelp,
+		Long:        summary + "\n\n" + reviewHelp + " " + reviewInsideHelp + "\n\n" + autoHelp,
 		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "wt", "tmux")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runReview(all, kinds, args, stdout, stderr)
@@ -31,6 +31,7 @@ func newReviewCmd(e *env) *cobra.Command {
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "review every issue whose recorded build session is ready")
 	addKindFlags(cmd.Flags(), &kinds)
 	addAgentFlags(cmd, e)
+	addAutoFlag(cmd, e)
 	return cmd
 }
 
@@ -223,6 +224,9 @@ func (e *env) prepareWorktree(root string, issue, pr int, head gh.Head, dir stri
 		if ok, err := e.handOff(stdout); ok || err != nil {
 			return ok, err
 		}
+	}
+	if err := e.writeAutoFiles([]int{issue}); err != nil {
+		return false, err
 	}
 	records, err := e.loadSessions()
 	if err != nil {

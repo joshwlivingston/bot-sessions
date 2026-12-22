@@ -465,6 +465,13 @@ func draftFile(n int) string {
 	return planDir + "/" + strconv.Itoa(n) + ".draft.md"
 }
 
+// planFormFile is the plan form that issue n's plan session writes,
+// relative to the main worktree. bot-sessions render-plan renders it as the
+// draft.
+func planFormFile(n int) string {
+	return planDir + "/" + strconv.Itoa(n) + ".json"
+}
+
 // prDraftFile is the pull request draft that issue n's build or review
 // session showed last, relative to the main worktree.
 func prDraftFile(n int) string {

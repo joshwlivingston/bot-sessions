@@ -24,6 +24,14 @@ With --all, bot-sessions finds the next step for every open issue, every issue w
 
 bot-sessions prints each command before it runs it. With --dry-run, bot-sessions prints the commands and runs none of them.
 
+Auto mode: an auto file lists the bot-sessions commands that run without the approval prompt, one command name per line, such as merge. A file at one of three levels sets them. The first level that holds a file wins whole, and the levels never merge:
+
+  issue  plans/N.auto in the main worktree, which --auto writes for issue N
+  repo   .bot-sessions/auto in the repository
+  user   bot-sessions/auto in the account's config folder, such as %AppData% on Windows and ~/.config on Linux
+
+An empty file makes every command ask. Without any file, every command asks. A name that approval never asks about makes every command ask until the file is fixed, and bot-sessions status N shows the error. A command line with --auto always asks. bot-sessions status shows each issue's auto commands and their level.
+
 Usage:
   bot-sessions [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)
   bot-sessions [command]
@@ -42,6 +50,7 @@ Available Commands:
   plan          open a plan session for each issue, or for the issues a pull request closes
   prune         close each closed issue's sessions, remove their worktrees, and drop git's entries for deleted worktrees
   queue         keep a list of blocked issues, and run each one's next step when its blockers close
+  render-plan   check issue N's plan form and render it as the plan draft
   restart       open a new session in each issue's worktree and mode, and close the old one
   review        open a review session that checks each issue's branch against the issue
   rules         print one topic of the shared rules, filled in for the current repository
@@ -57,6 +66,7 @@ Flags:
       --agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
       --agent-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
   -a, --all                 run the next step for every open issue, every issue with a recorded session and every ready draft session
+      --auto string         write plans/N.auto for each issue: the comma-separated commands that run without a prompt for the issue, such as "submit,review,merge,end"; "" makes every command ask
   -n, --dry-run             print the commands that bot-sessions would run, and run none of them
   -h, --help                help for bot-sessions
       --issues-only         leave pull requests out of the numbers and ranges

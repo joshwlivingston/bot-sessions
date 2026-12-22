@@ -24,7 +24,7 @@ import (
 func addNextFlags(root *cobra.Command, e *env) {
 	var opts nextOptions
 	root.Use = nextSynopsis
-	root.Long = root.Short + "\n\n" + nextHelp
+	root.Long = root.Short + "\n\n" + nextHelp + "\n\n" + autoHelp
 	root.Annotations = withHandOff(toolsAnnotation("git", "gh", "roborev", "wt", "tmux"))
 	root.Args = func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 || issuerange.IsArg(args[0]) {
@@ -56,6 +56,7 @@ func addNextFlags(root *cobra.Command, e *env) {
 	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that bot-sessions would run, and run none of them")
 	addKindFlags(flags, &opts.kinds)
 	addAgentFlags(root, e)
+	addAutoFlag(root, e)
 }
 
 const nextHelp = selectionArgsHelp + " " + prClosesHelp + ` N may also be a draft session's label, such as draft-1. A hand-off command is the command that a session records to run in its tab after its turn ends. For each issue, bot-sessions N uses the first rule that matches:
@@ -113,6 +114,8 @@ func (e *env) runNext(opts nextOptions, args []string, stdout, stderr io.Writer)
 		return usage("--yes needs --all")
 	case opts.mode != "" && slices.ContainsFunc(args, issuerange.IsDraftLabel):
 		return usage("--mode can't be used with a draft label")
+	case e.autoSet && opts.all:
+		return usage("--all can't be used with --auto")
 	}
 	sel, code, ok := e.selectIssues(actionSelector("", opts.kinds), opts.all, args, stdout, stderr)
 	if !ok {
@@ -135,6 +138,12 @@ func (e *env) runNext(opts nextOptions, args []string, stdout, stderr io.Writer)
 		if commands > 0 && !newConfirm(e.stdin, stdout)(fmt.Sprintf("Continue %d sessions?", commands)) {
 			fmt.Fprintln(stdout, "ran no command")
 			return 0
+		}
+	}
+	if !opts.dryRun {
+		if err := e.writeAutoFiles(sel.issues); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
+			return 1
 		}
 	}
 	return e.runSteps(steps, opts.dryRun, true, stdout, stderr)

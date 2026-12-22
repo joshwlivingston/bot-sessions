@@ -59,6 +59,8 @@ Available Commands:
                 deleted worktrees
   queue         keep a list of blocked issues, and run each
                 one's next step when its blockers close
+  render-plan   check issue N's plan form and render it as
+                the plan draft
   restart       open a new session in each issue's worktree
                 and mode, and close the old one
   review        open a review session that checks each

@@ -4,7 +4,7 @@ All work goes through GitHub issues and pull requests. Each issue passes through
 
 N is the issue's number on GitHub.
 
-Each session ends with the command that opens the next step. The session shows the command in a fenced code block and runs it in the same turn. `bot-sessions approval` asks the maintainer before the command runs. When the maintainer denies the prompt for this command, the turn ends with the command in a fenced code block. When a turn's last message shows a hand-off command in a code block, and bot-sessions lacks a record of it, a Stop hook keeps the turn going once.
+Each session ends with the command that opens the next step. The session shows the command in a fenced code block and runs it in the same turn. `bot-sessions approval` asks the maintainer before the command runs, unless the command runs automatically. When the maintainer denies the prompt for this command, the turn ends with the command in a fenced code block. When a turn's last message shows a hand-off command in a code block, and bot-sessions lacks a record of it, a Stop hook keeps the turn going once.
 
 1. The capture step happens during other work. A finding outside the task goes to `bot-sessions draft`, which opens a new session that drafts an issue, or a set of linked issues, and files them after [approval](#who-does-what). See [Incidental findings](#incidental-findings). The work continues. The session that sends the finding doesn't plan or start the issues that the draft session files.
 2. The draft step is a new session, started with `draft an issue`. The text after `Message:` is the finding. The session drafts and files one issue, or one set of issues that blockers or parent links join.
@@ -23,14 +23,15 @@ Each session ends with the command that opens the next step. The session shows t
         - Don't plan the issues.
 3. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers, as [Outside authors](#outside-authors) describes. Read the repository's rules.
-    - If `plans/N.md` already exists, compare it with #N as it is now, and revise it.
-    - A plan session that `restart` opened has a reason in its first prompt. It revises `plans/N.md` for that reason, in `plans/N.draft.md`. After `restart --fresh`, `plans/N.md` is gone, and the session writes a new plan.
+    - If `plans/N.md` already exists, compare it with #N as it is now, and revise `plans/N.json`.
+    - A plan session that `restart` opened has a reason in its first prompt. It revises `plans/N.json` for that reason. After `restart --fresh`, `plans/N.md` and `plans/N.json` are gone, and the session writes a new plan.
     - If [Choosing the next issue](#checklists) would skip #N, name the dependency. If the dependency isn't recorded as a blocker, show the blocker's draft and add it, as [Drafts and writes](#drafts-and-writes) describes. Then stop.
     - If an answer would change the plan, ask and wait.
-    - Show the whole plan in chat as formatted markdown. Don't use the tool's plan mode.
-    - Each time you show a plan, write it to `plans/N.draft.md` in the main worktree: the first folder that `git worktree list` prints, or in a bare repository the worktree on the default branch. A session in a linked worktree writes it there too.
+    - Write the plan as a form in `plans/N.json` in the main worktree: the first folder that `git worktree list` prints, or in a bare repository the worktree on the default branch. A session in a linked worktree writes it there too. `bot-sessions render-plan -h` shows the form's fields.
+    - Each time you write the form, run `bot-sessions render-plan N`. It writes `plans/N.draft.md` and prints the plan. Show its output in chat as printed. Don't use the tool's plan mode.
+    - When `render-plan` names a field, fix that field in `plans/N.json` and run `render-plan` again.
     - The plan refers to #N. It never rewrites #N.
-    - Change nothing in the repository. Don't create a worktree, branch or commit, and don't edit code or docs. In the repository, `plans/N.draft.md` is the only file written. A plan session never writes `plans/N.md`.
+    - Change nothing in the repository. Don't create a worktree, branch or commit, and don't edit code or docs. In the repository, `plans/N.json` is the only file that the session writes. Only `render-plan` writes `plans/N.draft.md`. A plan session never writes `plans/N.md`.
     - Send a new issue to `bot-sessions draft`, as [Incidental findings](#incidental-findings) describes. Run each other GitHub change, such as an edit to another issue, as [Drafts and writes](#drafts-and-writes) describes. Don't create a new label.
     - End each plan you show with one command in a fenced code block, never in prose, and run it, as [Draft, plan, build, review](#draft-plan-build-review) describes. The command approves the plan and opens the build session. It names the main worktree's full path with `-C`, such as:
 
