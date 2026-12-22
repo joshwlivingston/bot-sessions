@@ -99,7 +99,7 @@ func TestProbeSkipsCmd(t *testing.T) {
 	script := npmNode(t, true)
 	args := fakeNodeArgs(t)
 	dir := t.TempDir()
-	if err := probe(dir, nil, nil, "check", []string{dir}, "config.toml"); err != nil {
+	if err := probe(dir, nil, nil, "check", []string{dir}, "config.toml", nil); err != nil {
 		t.Fatalf("probe = %v", err)
 	}
 	got := args()

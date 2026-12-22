@@ -153,6 +153,8 @@ func testEnv(t *testing.T, dir string) *env {
 	}
 	// A test that checks Codex's hooks sets its own check.
 	e.codexHooks = func(*env, string) ([]string, []string, error) { return nil, nil, nil }
+	// A test that checks Codex's sandbox sets its own check.
+	e.codexSandbox = func(*env, string) ([]string, error) { return nil, nil }
 	// A test that names a Codex thread sets its own rename.
 	e.renameThread = func(string, string, string) error { return errors.New("tests rename no Codex thread") }
 	// A test that queues an issue sets its own poller.

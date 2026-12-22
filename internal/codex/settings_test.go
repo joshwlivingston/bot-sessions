@@ -441,6 +441,99 @@ func TestSandboxBase(t *testing.T) {
 	}
 }
 
+func TestCheckSandbox(t *testing.T) {
+	t.Parallel()
+	text := func(v string) *string { return &v }
+	const dir, root, file = "/repo", "/repo", "/home/a/.codex/config.toml"
+	folders := []string{"/tmp", "/repo/plans"}
+	user := func(edit func(*sandboxLayer)) layer {
+		l := layer{Name: layerName{Type: "user", File: file}}
+		l.Config.Projects = map[string]struct {
+			Trust *string `json:"trust_level" toml:"trust_level"`
+		}{root: {Trust: text("trusted")}}
+		l.Config.Windows.Sandbox = text("elevated")
+		if edit != nil {
+			edit(&l.Config)
+		}
+		return l
+	}
+	managed := layer{Name: layerName{Type: "legacyManagedConfigTomlFromFile", File: "/etc/codex/managed_config.toml"}, Config: sandboxLayer{Permissions: text(":workspace")}}
+	refused := &agent.AccessError{Cause: "Codex's sandbox refused a test file in /tmp.", File: file, Fix: "Check the [permissions] tables in the file, then retry.", Output: "denied"}
+	for _, c := range []struct {
+		name   string
+		layers []layer
+		goos   string
+		// final lists the layers with the check's flags, or nil for the
+		// same layers with the check's profile.
+		final []layer
+		probe error
+		want  error
+	}{
+		{"untrusted project", []layer{user(func(l *sandboxLayer) { l.Projects = nil })}, "linux", nil, nil,
+			&agent.AccessError{Cause: "Codex runs an untrusted project read-only.", File: file, Fix: "Add these lines:\n  [projects.'/repo']\n  trust_level = \"trusted\""}},
+		{"read-only sandbox_mode", []layer{user(func(l *sandboxLayer) { l.Sandbox = text("read-only") })}, "linux", nil, nil,
+			&agent.AccessError{Cause: "Codex starts the session read-only because of sandbox_mode.", File: file, Fix: `Set sandbox_mode = "workspace-write".`}},
+		{"Windows without windows.sandbox", []layer{user(func(l *sandboxLayer) { l.Windows.Sandbox = nil })}, "windows", nil, nil,
+			&agent.AccessError{Cause: "Codex runs this project read-only on Windows until windows.sandbox is set.", File: file, Fix: "Add these lines:\n  [windows]\n  sandbox = \"elevated\""}},
+		{"managed default_permissions", []layer{user(nil)}, "linux", []layer{managed, user(nil)}, nil,
+			&agent.AccessError{Cause: "A managed config replaces the session's permissions profile.", File: "/etc/codex/managed_config.toml", Fix: "Remove default_permissions from the file, or ask the administrator who manages it."}},
+		{"refused probe", []layer{user(nil)}, "linux", nil, refused, refused},
+	} {
+		read := func(_ string, flags []string) (settings, error) {
+			var s settings
+			s.Layers = c.layers
+			if len(flags) > 0 {
+				s.Config.Permissions = "bot_sessions_check"
+				if c.final != nil {
+					s.Layers, s.Config.Permissions = c.final, ":workspace"
+				}
+			}
+			return s, nil
+		}
+		probe := func(string, []string, []string, string, []string, string) error { return c.probe }
+		if got := checkSandbox(dir, root, folders, c.goos, read, probe); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+
+	var gotProfile string
+	var gotFolders []string
+	read := func(_ string, flags []string) (settings, error) {
+		var s settings
+		s.Layers = []layer{user(nil)}
+		if len(flags) > 0 {
+			s.Config.Permissions = "bot_sessions_check"
+		}
+		return s, nil
+	}
+	probe := func(_ string, _, _ []string, profile string, folders []string, _ string) error {
+		gotProfile, gotFolders = profile, folders
+		return nil
+	}
+	if err := checkSandbox(dir, root, folders, "windows", read, probe); err != nil {
+		t.Errorf("trusted project: %v", err)
+	}
+	if gotProfile != "bot_sessions_check" || !slices.Equal(gotFolders, folders) {
+		t.Errorf("probe got profile %q and folders %q, want bot_sessions_check and %q", gotProfile, gotFolders, folders)
+	}
+
+	reads := 0
+	full := func(_ string, flags []string) (settings, error) {
+		reads++
+		var s settings
+		s.Layers = []layer{user(func(l *sandboxLayer) { l.Sandbox = text("danger-full-access") })}
+		return s, nil
+	}
+	var gotFlags []string
+	probe = func(_ string, flags, _ []string, profile string, _ []string, _ string) error {
+		gotFlags, gotProfile = flags, profile
+		return nil
+	}
+	if err := checkSandbox(dir, root, folders, "linux", full, probe); err != nil || reads != 1 || gotFlags != nil || gotProfile != ":danger-full-access" {
+		t.Errorf("full access: %v, %d reads, flags %q, profile %q, want one read and the profile :danger-full-access without flags", err, reads, gotFlags, gotProfile)
+	}
+}
+
 func TestReplacedPermissions(t *testing.T) {
 	t.Parallel()
 	text := func(v string) *string { return &v }

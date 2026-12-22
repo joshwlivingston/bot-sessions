@@ -115,6 +115,10 @@ type env struct {
 	// codexHooks loads the hooks that a Codex session in the repository at
 	// root needs, as codex.CheckHooks does.
 	codexHooks func(e *env, root string) (problems, untrusted []string, err error)
+	// codexSandbox runs the checks that a Codex session in the repository at
+	// root runs before it writes its drafts, as codex.CheckSandbox does, and
+	// returns the draft folders that it checked.
+	codexSandbox func(e *env, root string) (folders []string, err error)
 	// newRunner opens, finds and ends sessions.
 	newRunner func(e *env) runner.Runner
 	// interrupt sends Ctrl+C to a process's console. It is nil outside
@@ -270,6 +274,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		toolVersion:        defaultToolVersion,
 		ghAuth:             defaultGhAuth,
 		codexHooks:         defaultCodexHooks,
+		codexSandbox:       defaultCodexSandbox,
 		newRunner:          defaultNewRunner,
 		interrupt:          systemInterrupt(),
 		killWait:           runner.DefaultKillWait,

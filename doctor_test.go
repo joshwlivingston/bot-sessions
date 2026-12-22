@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -197,10 +198,130 @@ func TestDoctorCodexHooks(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.codexHooks = func(*env, string) ([]string, []string, error) { return tt.problems, tt.untrusted, nil }
+			e.codexSandbox = func(*env, string) ([]string, error) { return []string{"temp"}, nil }
 			var stdout, stderr bytes.Buffer
 			code := e.run([]string{"doctor", "--agent", "codex"}, &stdout, &stderr)
-			if out := stdout.String(); code != tt.code || !strings.Contains(out, "ok   codex: codex-cli 0.176.0\n"+tt.want) {
-				t.Errorf("exit code = %d, stdout = %q, want %d and %q after the codex line", code, out, tt.code, tt.want)
+			want := "ok   codex: codex-cli 0.176.0\n" + tt.want + "ok   codex sandbox: sessions can save their drafts in temp\n"
+			if out := stdout.String(); code != tt.code || !strings.Contains(out, want) {
+				t.Errorf("exit code = %d, stdout = %q, want %d and %q", code, out, tt.code, want)
+			}
+		})
+	}
+}
+
+func TestDoctorCodexSandbox(t *testing.T) {
+	installCodexHelper(t)
+	config := filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")
+	fix := "Check the [permissions] tables in the file, then retry."
+	if runtime.GOOS == "windows" {
+		fix = "Check windows.sandbox and the [permissions] tables in the file, then retry."
+	}
+	for _, tt := range []struct {
+		name, user, failure string
+		code                int
+		// prefix and suffix are the start and end of the codex sandbox
+		// lines, and golden names their snapshot instead.
+		prefix, suffix, golden string
+	}{
+		{"trusted", "", "", 0, "ok   codex sandbox: sessions can save their drafts in ", "\n", ""},
+		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", 1, "", "", "doctor-codex-sandbox-untrusted"},
+		{"managed", "", "permissions", 1, "fail codex sandbox: A device policy replaces the session's permissions profile.\n     -> Fix:    Ask the administrator who manages it.\n", "", ""},
+		{"denied", "", "denied", 1, "fail codex sandbox: Codex's sandbox refused a test file in ", ".\n     -> File:   " + config + "\n     -> Fix:    " + fix + "\n     -> Output: Access is denied.\n", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			e := testEnv(t, dir)
+			fakeStart(t, e, "linux")
+			e.codexSandbox = defaultCodexSandbox
+			temp := t.TempDir()
+			for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+				t.Setenv(name, temp)
+			}
+			plans := filepath.Join(dir, "plans")
+			if err := os.MkdirAll(plans, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, config, "model = \"test\"\n")
+			t.Setenv("BOT_SESSIONS_FAKE_CODEX_USER", tt.user)
+			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", tt.failure)
+			var stdout, stderr bytes.Buffer
+			code := e.run([]string{"doctor", "--agent", "codex"}, &stdout, &stderr)
+			out := stdout.String()
+			start := strings.Index(out, "codex sandbox:")
+			if start < 0 {
+				t.Fatalf("stdout = %q, want a codex sandbox line", out)
+			}
+			start = strings.LastIndex(out[:start], "\n") + 1
+			lines := out[start:]
+			end := strings.Index(lines, "\n") + 1
+			for strings.HasPrefix(lines[end:], "     ") {
+				end += strings.Index(lines[end:], "\n") + 1
+			}
+			lines = lines[:end]
+			if tt.golden != "" {
+				lines = strings.ReplaceAll(lines, config, "<codex-home>/config.toml")
+				assertGolden(t, tt.golden, withoutRepo(t, e, lines))
+			} else if !strings.HasPrefix(lines, tt.prefix) || !strings.HasSuffix(lines, tt.suffix) {
+				t.Errorf("codex sandbox lines = %q, want %q and %q", lines, tt.prefix, tt.suffix)
+			}
+			if code != tt.code {
+				t.Errorf("exit code = %d, want %d; stdout = %q", code, tt.code, out)
+			}
+			if want := filepath.Join("<repo>", "plans"); tt.name == "trusted" && !strings.Contains(withoutRepo(t, e, lines), want) {
+				t.Errorf("codex sandbox line = %q, want the plan folder %s", lines, want)
+			}
+			if got := readFile(t, config); got != "model = \"test\"\n" {
+				t.Errorf("config.toml changed: %q", got)
+			}
+			if left, err := os.ReadDir(plans); err != nil || len(left) != 0 {
+				t.Errorf("plan folder holds %v, %v, want it empty", left, err)
+			}
+		})
+	}
+}
+
+func TestDoctorCodexSandboxTemp(t *testing.T) {
+	installCodexHelper(t)
+	for _, refused := range []bool{false, true} {
+		t.Run(fmt.Sprintf("refused=%t", refused), func(t *testing.T) {
+			dir := newRepo(t)
+			e := testEnv(t, dir)
+			fakeStart(t, e, "linux")
+			e.codexSandbox = defaultCodexSandbox
+			temp := t.TempDir()
+			for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+				t.Setenv(name, temp)
+			}
+			cache := t.TempDir()
+			t.Setenv("LOCALAPPDATA", cache)
+			t.Setenv("XDG_CACHE_HOME", cache)
+			if runtime.GOOS == "darwin" {
+				// macOS keeps the cache folder in HOME.
+				t.Setenv("HOME", cache)
+			}
+			grant := codex.CanGrant
+			t.Cleanup(func() { codex.CanGrant = grant })
+			codex.CanGrant = func(folder string) bool { return !refused || !e.samePath(folder, temp) }
+			want := temp
+			if refused {
+				cacheDir, err := os.UserCacheDir()
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = filepath.Join(cacheDir, "Temp")
+			}
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			var stdout, stderr bytes.Buffer
+			e.run([]string{"doctor", "--agent", "codex"}, &stdout, &stderr)
+			if line := "ok   codex sandbox: sessions can save their drafts in " + want + "\n"; !strings.Contains(stdout.String(), line) {
+				t.Fatalf("stdout = %q, want %q", stdout.String(), line)
+			}
+			if got, vars := readFile(t, file+".probe-temp"), "TEMP="+want+" TMP="+want; got != vars {
+				t.Errorf("test file's command got %q, want %q", got, vars)
+			}
+			if got := os.Getenv("TEMP"); got != temp {
+				t.Errorf("doctor changed TEMP to %q, want %q", got, temp)
 			}
 		})
 	}
