@@ -28,6 +28,8 @@ type Targets struct {
 	// Auto is set when the maintainer's auto files let the command run
 	// without a prompt.
 	Auto bool
+	// AutoProblem is the error in an auto file that makes the command ask.
+	AutoProblem string
 }
 
 // Resolver resolves the targets of the bot-sessions command args in dir.

@@ -9,3 +9,4 @@ warn token: BOT_SESSIONS_GH_TOKEN is set, but git signs in to the origin and for
 ok   session token: the gh login can't write to ghe.example.com/o/r or me/r
 ok   bot token: BOT_SESSIONS_GH_TOKEN has read and write access to contents, issues and pull requests, and write access to workflows, on ghe.example.com/o/r and me/r
 ok   opt-in: .claude/settings.json in <repo> is current
+ok   auto: no auto file exists

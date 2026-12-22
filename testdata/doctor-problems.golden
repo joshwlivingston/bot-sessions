@@ -7,3 +7,4 @@ fail claude: claude is not installed
      -> curl -fsSL https://claude.ai/install.sh | bash
 ok   tmux: tmux 3.4
 ok   token: BOT_SESSIONS_GH_TOKEN is unset, and bot-sessions uses the session's credentials
+ok   auto: no auto file exists

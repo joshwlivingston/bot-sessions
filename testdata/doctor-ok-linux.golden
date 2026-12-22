@@ -5,3 +5,4 @@ ok   claude: 2.1.332 (Claude Code)
 ok   tmux: tmux 3.4
 ok   token: BOT_SESSIONS_GH_TOKEN is unset, and bot-sessions uses the session's credentials
 ok   opt-in: .claude/settings.json in <repo> is current
+ok   auto: no auto file exists

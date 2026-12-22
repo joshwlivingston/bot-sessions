@@ -6,5 +6,6 @@ ok   tmux: tmux 3.4
 ok   token: BOT_SESSIONS_GH_TOKEN is unset, and bot-sessions uses the session's credentials
 warn opt-in: bot-sessions hooks not found in .claude/settings.json in <repo>
      -> bot-sessions opt-in
+ok   auto: no auto file exists
 warn bot-sessions: 2 binaries on PATH, and /home/me/go/bin/bot-sessions runs
      -> rm '/home/me/.local/bin/bot-sessions'
