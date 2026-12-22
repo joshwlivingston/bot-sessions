@@ -56,7 +56,7 @@ func TestExpandRanges(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	eleven := []int{20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30}
-	note := "bot-sessions continue: 20:30 covers 11 issues and pull requests in every state, from #20 to #30. continue acts only on each issue with a next step.\n"
+	note := "bot-sessions plan: 20:30 names 11 numbers, #20 to #30\n"
 	for _, tc := range []struct {
 		name        string
 		sel         string
@@ -81,16 +81,16 @@ func TestExpandRanges(t *testing.T) {
 			want: selection{issues: []int{3}, labels: []string{"draft-1"}}, ok: true},
 		{name: "no issue", args: []string{"20:30"}, issues: []int{5},
 			code: 1, stderr: "bot-sessions continue: \"20:30\" names no issue or pull request\n", wantLookups: [][2]int{{20, 30}}},
-		{name: "large range without a terminal", args: []string{"20:30"}, issues: eleven,
+		{name: "large range for continue", args: []string{"20:30"}, issues: eleven, answer: "n",
+			want: selection{issues: eleven, large: true}, ok: true, wantLookups: [][2]int{{20, 30}}},
+		{name: "large range of issues only for continue", kinds: kindFlags{issuesOnly: true}, args: []string{"20:30"}, issues: eleven,
+			want: selection{issues: eleven, large: true}, ok: true, wantLookups: [][2]int{{20, 30}}},
+		{name: "large range for plan without a terminal", sel: "plan", args: []string{"20:30"}, issues: eleven,
 			want: selection{issues: eleven}, ok: true, stderr: note, wantLookups: [][2]int{{20, 30}}},
-		{name: "large range declined", args: []string{"20:30"}, issues: eleven, answer: "n",
+		{name: "large range for plan declined", sel: "plan", args: []string{"20:30"}, issues: eleven, answer: "n",
 			stdout: "Continue? [y/N] ran no command\n", stderr: note, wantLookups: [][2]int{{20, 30}}},
-		{name: "large range accepted", args: []string{"20:30"}, issues: eleven, answer: "y",
+		{name: "large range for plan accepted", sel: "plan", args: []string{"20:30"}, issues: eleven, answer: "y",
 			want: selection{issues: eleven}, ok: true, stdout: "Continue? [y/N] ", stderr: note, wantLookups: [][2]int{{20, 30}}},
-		{name: "large range of issues only", kinds: kindFlags{issuesOnly: true}, args: []string{"20:30"}, issues: eleven,
-			want: selection{issues: eleven}, ok: true, stderr: "bot-sessions continue: 20:30 covers 11 issues in every state, from #20 to #30. continue acts only on each issue with a next step.\n", wantLookups: [][2]int{{20, 30}}},
-		{name: "large range for plan", sel: "plan", args: []string{"20:30"}, issues: eleven,
-			want: selection{issues: eleven}, ok: true, stderr: "bot-sessions plan: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
 		{name: "ten issues", args: []string{"20:29"}, issues: eleven, answer: "n",
 			want: selection{issues: eleven[:10]}, ok: true, wantLookups: [][2]int{{20, 29}}},
 	} {
@@ -104,7 +104,7 @@ func TestExpandRanges(t *testing.T) {
 			}
 			var stdout, stderr bytes.Buffer
 			got, code, ok := e.expandRanges(s, items, &stdout, &stderr)
-			if !slices.Equal(got.issues, tc.want.issues) || !slices.Equal(got.labels, tc.want.labels) || code != tc.code || ok != tc.ok {
+			if !slices.Equal(got.issues, tc.want.issues) || !slices.Equal(got.labels, tc.want.labels) || got.large != tc.want.large || code != tc.code || ok != tc.ok {
 				t.Errorf("expandRanges(%q) = %v, %d, %v; want %v, %d, %v", tc.args, got, code, ok, tc.want, tc.code, tc.ok)
 			}
 			if stdout.String() != tc.stdout || stderr.String() != tc.stderr {

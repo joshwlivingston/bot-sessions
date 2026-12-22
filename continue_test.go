@@ -376,6 +376,51 @@ func TestContinueRange(t *testing.T) {
 	}
 }
 
+func TestContinueLargeRange(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	targets := map[int]gh.MergeTarget{20: openIssue, 21: openIssue}
+	var numbers []int
+	done := ""
+	for n := 20; n <= 32; n++ {
+		numbers = append(numbers, n)
+		if n > 21 {
+			targets[n] = closedIssue
+		}
+		if n > 21 && n <= 30 {
+			done += fmt.Sprintf("#%d is done\n", n)
+		}
+	}
+	setStages(t, e, targets, []gh.Issue{issue(20), issue(21)})
+	setRangeIssues(t, e, numbers...)
+	commands := "bot-sessions plan 20\nbot-sessions plan 21\n"
+	for _, tt := range []struct {
+		name, arg, answer, stdout string
+		ran                       []string
+	}{
+		{"accepted", "20:30", "y", "Continue 2 sessions? [y/N] " + commands + done, []string{"plan 20", "plan 21"}},
+		{"declined", "20:30", "n", "Continue 2 sessions? [y/N] ran no command\n", nil},
+		{"without a terminal", "20:30", "", commands + done, []string{"plan 20", "plan 21"}},
+		{"every issue done", "22:32", "y", done + "#31 is done\n#32 is done\n", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ran := recordCommands(t, e)
+			setRangeAnswer(t, e, tt.answer)
+			code, stdout, stderr := runContinueCode(e, tt.arg)
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if stdout != tt.stdout {
+				t.Errorf("stdout = %q, want %q", stdout, tt.stdout)
+			}
+			if !slices.Equal(*ran, tt.ran) {
+				t.Errorf("commands = %q, want %q", *ran, tt.ran)
+			}
+		})
+	}
+}
+
 func TestContinueRejectsNumbersThatArentIssues(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
