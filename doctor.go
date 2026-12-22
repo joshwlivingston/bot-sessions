@@ -11,20 +11,27 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/spf13/cobra"
 )
 
 func newDoctorCmd(e *env) *cobra.Command {
 	const summary = "check the tools that bot-sessions needs, and how to fix them"
-	return &cobra.Command{
-		Use:         "doctor",
-		Short:       summary,
-		Long:        summary + "\n\n" + tokenHelp,
-		RunE:        runE(e.runDoctor),
+	var name string
+	cmd := &cobra.Command{
+		Use:   "doctor",
+		Short: summary,
+		Long:  summary + "\n\n" + tokenHelp,
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			return e.runDoctor(name, args, stdout, stderr)
+		}),
 		Annotations: withoutApproval(nil),
 	}
+	cmd.Flags().StringVar(&name, "agent", "", "check only this agent: claude or codex (default claude, or codex when claude is missing and codex is on PATH)")
+	return cmd
 }
 
 // tokenHelp describes the recommended GitHub tokens for bot-sessions and
@@ -37,10 +44,18 @@ bot-sessions runs its own gh commands, and its git commands that reach github.co
 
 An agent that runs as the same OS user as bot-sessions can read ` + gh.TokenEnv + `. The machine's security configuration, such as a separate OS user for the agent, keeps the token from such an agent.`
 
-func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
+func (e *env) runDoctor(name string, args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions doctor: unexpected argument %q\n", args[0])
 		return 2
+	}
+	a := e.doctorAgent()
+	if name != "" {
+		var err error
+		if a, err = agentIn(agentList(e.claude), name); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions doctor: unknown agent %q; choose %s\n", name, strings.Join(agentNames(), " or "))
+			return 2
+		}
 	}
 	code := 0
 	report := func(c doctorCheck) {
@@ -54,7 +69,7 @@ func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 	for _, t := range tools {
 		if t.name == defaultAgent {
-			report(e.toolCheck(e.doctorAgent()))
+			report(e.toolCheck(agentTool(a)))
 		} else if t.onThisSystem(e) && toolUsed(t.name) {
 			report(e.toolCheck(t))
 		}
@@ -67,7 +82,7 @@ func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
 			report(e.botTokenCheck(repos))
 		}
 	}
-	if c, ok := e.optInCheck(); ok {
+	if c, ok := e.optInCheck(a); ok {
 		report(c)
 	}
 	if c, ok := e.binariesCheck(); ok {
@@ -323,24 +338,33 @@ func joinList(items []string, conj string) string {
 	return strings.Join(items[:len(items)-1], ", ") + " " + conj + " " + items[len(items)-1]
 }
 
-// doctorAgent is the agent tool that doctor checks: the default agent, or
-// the first other agent on PATH when the default agent is missing.
-func (e *env) doctorAgent() tool {
+// doctorAgent is the agent that doctor checks without --agent: the default
+// agent, or the first other agent on PATH when the default agent is
+// missing.
+func (e *env) doctorAgent() agent.Agent {
 	list := agentList(e.claude)
 	if _, err := e.lookPath(list[0].Name()); err != nil {
 		for _, a := range list[1:] {
 			if _, err := e.lookPath(a.Name()); err == nil {
-				return agentTool(a)
+				return a
 			}
 		}
 	}
-	return agentTool(list[0])
+	return list[0]
 }
 
-// optInCheck warns when the repository's .claude/settings.json lacks the
-// current opt-in hooks. It reports false outside a Git repository, and
-// when git is missing, because the git line already names the fix.
-func (e *env) optInCheck() (doctorCheck, bool) {
+// hookFile is the file in a repository where a's opt-in hooks live.
+func hookFile(a agent.Agent) string {
+	if a.Name() == codex.Program {
+		return codex.HooksFile
+	}
+	return claude.SettingsFile
+}
+
+// optInCheck warns when the repository lacks a's current opt-in hooks. It
+// reports false outside a Git repository, and when git is missing, because
+// the git line already names the fix.
+func (e *env) optInCheck(a agent.Agent) (doctorCheck, bool) {
 	const name = "opt-in"
 	if _, err := e.lookPath("git"); err != nil {
 		return doctorCheck{}, false
@@ -350,19 +374,23 @@ func (e *env) optInCheck() (doctorCheck, bool) {
 		return doctorCheck{}, false
 	}
 	root = filepath.FromSlash(root)
-	where := claude.SettingsFile + " in " + root
-	warn := func(text string) (doctorCheck, bool) {
-		return doctorCheck{mark: markWarn, name: name, text: text, fixes: []string{"bot-sessions opt-in"}}, true
+	where := hookFile(a) + " in " + root
+	fix := "bot-sessions opt-in"
+	if a.Name() != defaultAgent {
+		fix += " --agent " + a.Name()
 	}
-	files, err := e.claude.OptIn(root, rulesCalls(), managedCalls)
+	warn := func(text string) (doctorCheck, bool) {
+		return doctorCheck{mark: markWarn, name: name, text: text, fixes: []string{fix}}, true
+	}
+	files, err := a.OptIn(root, rulesCalls(), managedCalls)
 	switch {
 	case errors.As(err, new(*fs.PathError)):
 		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v", err)}, true
 	case err != nil:
 		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v; fix the file in %s", err, root)}, true
-	case !e.claude.OptedIn(root, managedCalls):
+	case !a.OptedIn(root, managedCalls):
 		return warn("bot-sessions hooks not found in " + where)
-	case files[0].Changed:
+	case slices.ContainsFunc(files, func(f agent.File) bool { return f.Changed }):
 		return warn(where + " has outdated or partial hooks")
 	}
 	return doctorCheck{mark: markOK, name: name, text: where + " is current"}, true

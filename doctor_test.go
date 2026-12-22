@@ -118,6 +118,45 @@ func TestDoctorCodexOnly(t *testing.T) {
 	}
 }
 
+func TestDoctorAgent(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ agent, missing, want, unwanted string }{
+		{"codex", "claude", "ok   codex: codex-cli 0.176.0\n", "claude:"},
+		{"claude", "codex", "ok   claude: 2.1.332 (Claude Code)\n", "codex:"},
+	} {
+		t.Run(tt.agent, func(t *testing.T) {
+			e := testEnv(t, newRepo(t))
+			fakeStart(t, e, "linux")
+			e.lookPath = missingTool(tt.missing)
+			var stdout, stderr bytes.Buffer
+			code := e.run([]string{"doctor", "--agent", tt.agent}, &stdout, &stderr)
+			if out := stdout.String(); code != 0 || stderr.Len() != 0 || !strings.Contains(out, tt.want) || strings.Contains(out, tt.unwanted) {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and no %q line", code, out, stderr.String(), tt.want, tt.unwanted)
+			}
+		})
+	}
+	t.Run("unknown", func(t *testing.T) {
+		e := testEnv(t, newRepo(t))
+		var stdout, stderr bytes.Buffer
+		code := e.run([]string{"doctor", "--agent", "gemini"}, &stdout, &stderr)
+		if want := "bot-sessions doctor: unknown agent \"gemini\"; choose claude or codex\n"; code != 2 || stderr.String() != want || stdout.Len() != 0 {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2 and %q", code, stdout.String(), stderr.String(), want)
+		}
+	})
+}
+
+func TestDoctorCodexOptIn(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	fakeStart(t, e, "linux")
+	var stdout, stderr bytes.Buffer
+	e.run([]string{"doctor", "--agent", "codex"}, &stdout, &stderr)
+	want := "\nwarn opt-in: bot-sessions hooks not found in .codex/hooks.json in <repo>\n     -> bot-sessions opt-in --agent codex\n"
+	if got := withoutRepo(t, e, stdout.String()); !strings.Contains(got, want) {
+		t.Errorf("stdout = %q, want it to contain %q", got, want)
+	}
+}
+
 func TestDoctorProblems(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
