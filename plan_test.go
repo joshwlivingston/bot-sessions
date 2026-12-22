@@ -88,11 +88,11 @@ func TestPlanHandsOffInsideFiledDraftSession(t *testing.T) {
 	}
 }
 
-func TestPlanInsideUnfiledDraftSessionOpensAtOnce(t *testing.T) {
+func TestPlanInsideUnfinishedSessionOpensAtOnce(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
 	wt := t.TempDir()
-	addRecord(t, e, session.Session{Mode: "draft", Worktree: wt})
+	addRecord(t, e, session.Session{Mode: session.SetupMode, Worktree: wt})
 	t.Setenv(worktreeEnv, wt)
 	if code, _, stderr := runPlanCode(e, "50"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -105,7 +105,7 @@ func TestPlanInsideUnfiledDraftSessionOpensAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wt) }); i < 0 || len(records[i].Next()) != 0 {
-		t.Errorf("records = %+v, want the draft session without a next command", records)
+		t.Errorf("records = %+v, want the setup session without a next command", records)
 	}
 }
 

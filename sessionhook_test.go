@@ -255,7 +255,7 @@ func TestSessionHookStopMarksHandOff(t *testing.T) {
 		want  bool
 	}{
 		{"ready with a next command", true, "Filed #50.", []string{"plan", "50"}, true},
-		{"unfiled", false, "Filed #50.", []string{"plan", "50"}, false},
+		{"unfiled hands off", false, "Filed #50.", []string{"plan", "50"}, true},
 		{"question", true, "Filed #50. Shall I draft another?", []string{"plan", "50"}, false},
 		{"no next command", true, "Filed #50.", nil, false},
 	} {
