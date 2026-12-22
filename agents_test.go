@@ -94,11 +94,13 @@ func TestCommandsRequireOnlyTheirAgent(t *testing.T) {
 	for _, group := range []struct{ agent, other string }{{"codex", "claude"}, {"claude", "codex"}} {
 		agent := group.agent
 		for _, args := range [][]string{{"setup"}, {"draft", "x"}, {"plan", "14"}, {"doctor"}} {
-			cases = append(cases, testCase{name: agent + " " + args[0], missing: []string{group.other}, args: append(args, "--agent", agent)})
+			tc := testCase{name: agent + " " + args[0], missing: []string{group.other}, args: append(args, "--agent", agent)}
+			if args[0] == "setup" {
+				tc.prepare = func(t *testing.T, e *env) { fakeSetup(t, e, agent) }
+			}
+			cases = append(cases, tc)
 		}
 	}
-	cases[0].prepare = func(t *testing.T, e *env) { fakeSetup(t, e, "codex") }
-	cases[4].prepare = func(t *testing.T, e *env) { fakeSetup(t, e, "claude") }
 	both := []string{"claude", "codex"}
 	cases = append(cases,
 		testCase{name: "status", missing: both, args: []string{"status"}, prepare: func(t *testing.T, e *env) {
@@ -124,7 +126,11 @@ func TestCommandsRequireOnlyTheirAgent(t *testing.T) {
 			}
 			var stdout, stderr bytes.Buffer
 			code := e.run(tc.args, &stdout, &stderr)
-			if code != tc.code || tc.stderr == "" && strings.Contains(stderr.String(), "is not installed") || !strings.Contains(stderr.String(), tc.stderr) {
+			namesMissing := strings.Contains(stderr.String(), "is not installed")
+			if tc.stderr == "" && (code != tc.code || namesMissing) {
+				t.Errorf("%q: exit code = %d, stderr = %q, want %d and no missing agent", tc.args, code, stderr.String(), tc.code)
+			}
+			if tc.stderr != "" && (code != tc.code || !strings.Contains(stderr.String(), tc.stderr)) {
 				t.Errorf("%q: exit code = %d, stderr = %q, want %d and %q", tc.args, code, stderr.String(), tc.code, tc.stderr)
 			}
 		})
