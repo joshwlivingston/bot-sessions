@@ -182,8 +182,19 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 	if attach != "" {
 		fmt.Fprintf(stdout, "to see the sessions, run: %s\n", attach)
 	}
-	started, waitErr := e.waitStarted(sessions[:launched], opened)
+	started, failed, waitErr := e.waitStarted(sessions[:launched], opened)
 	err = errors.Join(err, waitErr)
+	// A failed plan, build or review session keeps its worktree for
+	// restart. A failed draft's wrapper moved its message out of the
+	// worktree, so the draft leaves nothing behind.
+	for _, s := range failed {
+		if s.Step().HasIssue() {
+			continue
+		}
+		if _, cerr := e.closeSession(root, session.Session{Worktree: s.Worktree}, false, false, func(string) bool { return false }, stdout); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("removing %s: %v", s.Worktree, cerr))
+		}
+	}
 	// A later refresh must honor a manual override of a queued workflow.
 	if e.agent != "" && slices.ContainsFunc(started, func(n int) bool {
 		return e.queued[n] != "" && e.queued[n] != e.agent
@@ -209,15 +220,16 @@ const launchPoll = 200 * time.Millisecond
 // since opened, or has recorded why it failed. A terminal can open a tab
 // whose command never runs, and nothing else would report it. A session
 // whose wrapper never starts gets an error on its record, unless an older
-// wrapper that may still run holds the record.
-func (e *env) waitStarted(sessions []opening, opened time.Time) (started []int, err error) {
+// wrapper that may still run holds the record. failed lists the sessions
+// whose wrapper recorded an error.
+func (e *env) waitStarted(sessions []opening, opened time.Time) (started []int, failed []opening, err error) {
 	if e.launchWait <= 0 || len(sessions) == 0 {
 		for _, s := range sessions {
 			started = append(started, s.Issue)
 		}
-		return started, nil
+		return started, nil, nil
 	}
-	failed := func(s opening, reason string) error {
+	failure := func(s opening, reason string) error {
 		return fmt.Errorf("%s's %s session failed to start: %s", s.Label(), s.Mode, reason)
 	}
 	pending := slices.Clone(sessions)
@@ -226,7 +238,7 @@ func (e *env) waitStarted(sessions []opening, opened time.Time) (started []int, 
 	for {
 		records, err := e.loadSessions()
 		if err != nil {
-			return started, errors.Join(append(errs, err)...)
+			return started, failed, errors.Join(append(errs, err)...)
 		}
 		pending = slices.DeleteFunc(pending, func(s opening) bool {
 			i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, s.Worktree) })
@@ -236,7 +248,8 @@ func (e *env) waitStarted(sessions []opening, opened time.Time) (started []int, 
 			r := records[i]
 			switch {
 			case r.Error != "" && !r.Started.Before(opened):
-				errs = append(errs, failed(s, r.Error))
+				errs = append(errs, failure(s, r.Error))
+				failed = append(failed, s)
 				return true
 			// A replacing wrapper may spend minutes closing the old session.
 			case r.WrapperPID > 0 && r.AgentPID > 0 && !r.Started.Before(opened),
@@ -257,9 +270,9 @@ func (e *env) waitStarted(sessions []opening, opened time.Time) (started []int, 
 		if err := e.failRecord(s.Worktree, 0, reason); err != nil {
 			errs = append(errs, err)
 		}
-		errs = append(errs, failed(s, reason))
+		errs = append(errs, failure(s, reason))
 	}
-	return started, errors.Join(errs...)
+	return started, failed, errors.Join(errs...)
 }
 
 // within reports whether path is dir or inside it.

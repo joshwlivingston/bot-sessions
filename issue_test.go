@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -348,6 +349,32 @@ func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("%s stays after the tab failed: %v", path, err)
 		}
+	}
+}
+
+func TestIssueDraftRemovesTheWorktreeWhenTheWrapperFails(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	// The wrapper moves the message out of the prompt file before it
+	// records the error.
+	wrapperRun(t, e, time.Minute, func(r *session.Session) {
+		if err := os.Remove(draftPromptFile(dir, 1)); err != nil {
+			t.Error(err)
+		}
+		r.Error, r.Started = "boom", time.Now()
+	})
+	if code, _, stderr := runDraftCode(e, "x"); code != 1 || stderr != "bot-sessions draft: draft-1's draft session failed to start: boom\n" {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+	}
+	for _, path := range []string{draftPromptFile(dir, 1), filepath.Join(dir, ".bot-sessions", "worktrees", "draft-1")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s stays after the wrapper failed: %v", path, err)
+		}
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
+		t.Errorf("records = %+v, %v, want none", records, err)
 	}
 }
 
