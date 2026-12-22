@@ -19,10 +19,11 @@ import (
 func newDoctorCmd(e *env) *cobra.Command {
 	const summary = "check the tools that bot-sessions needs, and how to fix them"
 	return &cobra.Command{
-		Use:   "doctor",
-		Short: summary,
-		Long:  summary + "\n\n" + tokenHelp,
-		RunE:  runE(e.runDoctor),
+		Use:         "doctor",
+		Short:       summary,
+		Long:        summary + "\n\n" + tokenHelp,
+		RunE:        runE(e.runDoctor),
+		Annotations: withoutApproval(nil),
 	}
 }
 

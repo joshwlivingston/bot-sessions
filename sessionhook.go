@@ -28,6 +28,7 @@ func newSessionHookCmd(e *env) *cobra.Command {
 		RunE: runE(func(_ []string, stdout, stderr io.Writer) int {
 			return e.runSessionHook(fromCodex, stdout, stderr)
 		}),
+		Annotations: withoutApproval(nil),
 	}
 	cmd.Flags().BoolVar(&fromCodex, "codex", false, "read a Codex turn in the wrapper's worktree")
 	return cmd
@@ -128,9 +129,10 @@ func handOffBlocks(last, cwd, mode string) []string {
 	var blocks []string
 	for _, block := range chatcheck.CodeBlocks(strings.ReplaceAll(last, "\r\n", "\n")) {
 		// A nil resolver keeps the parser from calling gh.
-		actions := approval.Evaluate(block, "", cwd, mode, "", nil).Actions
+		commands := approvalCommands()
+		actions := approval.Evaluate(block, "", cwd, mode, "", commands, nil).Actions
 		if slices.ContainsFunc(actions, func(a approval.Action) bool {
-			return len(a.Args) > 0 && slices.Contains(session.HandOffCommands, a.Args[0])
+			return len(a.Args) > 0 && commands[a.Args[0]].HandOff
 		}) {
 			blocks = append(blocks, block)
 		}

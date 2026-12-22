@@ -15,9 +15,12 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
+	"github.com/spf13/cobra"
 )
 
 func runApprovalCommand(t *testing.T, e *env, command string) (int, string) {
@@ -89,6 +92,117 @@ func TestApprovalCommand(t *testing.T) {
 	}
 }
 
+func TestApprovalDeclarations(t *testing.T) {
+	t.Parallel()
+	want := approval.Commands{
+		"approval":      {NoApproval: true},
+		"completion":    {NoApproval: true},
+		"doctor":        {NoApproval: true},
+		"draft":         {NoApproval: true},
+		"help":          {NoApproval: true},
+		"interrupt":     {NoApproval: true},
+		"opt-in":        {NoApproval: true},
+		"review-branch": {NoApproval: true},
+		"review-gate":   {NoApproval: true},
+		"rules":         {NoApproval: true},
+		"session":       {NoApproval: true},
+		"session-hook":  {NoApproval: true},
+		"sessions":      {NoApproval: true},
+		"setup":         {NoApproval: true},
+		"status":        {NoApproval: true},
+		"test":          {NoApproval: true},
+		"wait":          {NoApproval: true},
+		"build":         {HandOff: true},
+		"":              {HandOff: true},
+		"end":           {HandOff: true},
+		"plan":          {HandOff: true},
+		"restart":       {HandOff: true},
+		"review":        {HandOff: true},
+		"approve":       {},
+		"issue":         {},
+		"merge":         {},
+		"prune":         {},
+		"queue":         {},
+		"submit":        {},
+	}
+	got := approvalCommands()
+	for name, c := range want {
+		if g, ok := got[name]; !ok || g != c {
+			t.Errorf("%q: declaration %+v (found %v), want %+v", name, g, ok, c)
+		}
+	}
+	for name, c := range got {
+		if _, ok := want[name]; !ok {
+			t.Errorf("%q: unexpected declaration %+v", name, c)
+		}
+	}
+}
+
+func TestUndeclaredCommandAsks(t *testing.T) {
+	t.Parallel()
+	root := newRootCmd(&env{}, io.Discard, io.Discard)
+	root.AddCommand(&cobra.Command{Use: "newcmd", Run: func(*cobra.Command, []string) {}})
+	commands := declaredCommands(root)
+	dir := t.TempDir()
+	d := approval.Evaluate("bot-sessions newcmd 5", "", dir, "build", "", commands, nil)
+	if d.Denial != "" || len(d.Actions) != 1 || !strings.Contains(d.Request, "Action: bot-sessions newcmd\n") {
+		t.Errorf("newcmd: %+v, want an ask for bot-sessions newcmd", d)
+	}
+	if !commands["newcmd"].Protected("newcmd", []string{"newcmd", "5"}, "build", false) {
+		t.Error("newcmd is unprotected")
+	}
+	if d := approval.Evaluate("bot-sessions status", "", dir, "build", "", commands, nil); d.Request != "" || d.Denial != "" || len(d.Actions) != 0 {
+		t.Errorf("status: %+v, want no prompt", d)
+	}
+}
+
+func TestApprovalQueue(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	d := approval.Evaluate("bot-sessions queue 5", "", e.dir, "build", "", approvalCommands(), e.approvalTargets)
+	if d.Denial != "" || len(d.Actions) != 1 || !strings.Contains(d.Request, "Action: bot-sessions queue\n") {
+		t.Fatalf("queue: %+v, want an ask without a denial", d)
+	}
+}
+
+func TestQueuePollerSkipsBroker(t *testing.T) {
+	// A session's endpoint without a reachable broker refuses each command
+	// that asks.
+	t.Setenv(runner.AgentEnv, "missing")
+	e := testEnv(t, t.TempDir())
+	for _, tc := range []struct {
+		args []string
+		want error
+	}{
+		{[]string{"queue", "--poll"}, nil},
+		{[]string{"queue"}, broker.ErrApproval},
+	} {
+		cmd, rest, err := newRootCmd(e, io.Discard, io.Discard).Find(tc.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.ParseFlags(rest); err != nil {
+			t.Fatal(err)
+		}
+		e.runArgs = tc.args
+		if err := e.checkApproval(cmd); !errors.Is(err, tc.want) {
+			t.Errorf("%v: error %v, want %v", tc.args, err, tc.want)
+		}
+	}
+}
+
+func TestApprovalHandOffLine(t *testing.T) {
+	t.Parallel()
+	const line = "Session: when this session's step is done"
+	dir := t.TempDir()
+	if d := approval.Evaluate("bot-sessions build 5", "", dir, "build", "", approvalCommands(), nil); !strings.Contains(d.Request, line) {
+		t.Errorf("build: %q, want the hand-off line", d.Request)
+	}
+	if d := approval.Evaluate("bot-sessions merge 5", "", dir, "build", "", approvalCommands(), nil); d.Request == "" || strings.Contains(d.Request, line) {
+		t.Errorf("merge: %q, want an ask without the hand-off line", d.Request)
+	}
+}
+
 func TestApprovalSelectedIssues(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
@@ -112,7 +226,7 @@ func TestApprovalStoppedNextStep(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := approval.Evaluate("bot-sessions 14", "", e.dir, "build", "", e.approvalTargets)
+	got := approval.Evaluate("bot-sessions 14", "", e.dir, "build", "", approvalCommands(), e.approvalTargets)
 	if got.Denial != "" || !strings.Contains(got.Request, "bot-sessions 14") || len(recordedNext(t, e)) == 0 {
 		t.Fatalf("hand-off changed or missing: %+v", got)
 	}
@@ -122,11 +236,11 @@ func TestApprovalFlagBeforeSubcommand(t *testing.T) {
 	t.Parallel()
 	e, _ := handOffPlan(t, false)
 	for _, command := range []string{"bot-sessions --agent codex queue 14", "bot-sessions --agent codex plan 14"} {
-		if d := approval.Evaluate(command, "", e.dir, "build", "", e.approvalTargets); len(d.Actions) != 0 || strings.Contains(d.Request, "next workflow step") {
+		if d := approval.Evaluate(command, "", e.dir, "build", "", approvalCommands(), e.approvalTargets); len(d.Actions) != 0 || strings.Contains(d.Request, "next workflow step") {
 			t.Errorf("%s: %+v, want no bot-sessions N action", command, d)
 		}
 	}
-	d := approval.Evaluate("bot-sessions --agent claude 14", "", e.dir, "build", "", e.approvalTargets)
+	d := approval.Evaluate("bot-sessions --agent claude 14", "", e.dir, "build", "", approvalCommands(), e.approvalTargets)
 	if d.Denial != "" || len(d.Actions) != 1 || !slices.Equal(d.Actions[0].Args, []string{"--agent", "claude", "14"}) {
 		t.Fatalf("bot-sessions --agent claude 14: %+v", d)
 	}
@@ -144,7 +258,7 @@ func TestApprovalSequentialHandOffs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	d := approval.Evaluate("bot-sessions 14 16", "", e.dir, "build", "", e.approvalTargets)
+	d := approval.Evaluate("bot-sessions 14 16", "", e.dir, "build", "", approvalCommands(), e.approvalTargets)
 	if d.Denial != "" || strings.Count(d.Request, "bot-sessions end 14") != 1 || !strings.Contains(d.Request, "bot-sessions 16 14") {
 		t.Fatalf("hand-offs: %+v", d)
 	}
@@ -154,11 +268,11 @@ func TestApprovalLookupFailure(t *testing.T) {
 	t.Parallel()
 	e, _ := handOffPlan(t, false)
 	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return nil, errors.New("offline") }
-	got := approval.Evaluate("bot-sessions end 14 15", "", e.dir, "build", "", e.approvalTargets)
+	got := approval.Evaluate("bot-sessions end 14 15", "", e.dir, "build", "", approvalCommands(), e.approvalTargets)
 	if got.Denial != "" || !strings.Contains(got.Request, "offline") || !strings.Contains(got.Request, "Issues: #14") {
 		t.Fatalf("recorded issue: %+v", got)
 	}
-	got = approval.Evaluate("bot-sessions plan 15", "", e.dir, "build", "", e.approvalTargets)
+	got = approval.Evaluate("bot-sessions plan 15", "", e.dir, "build", "", approvalCommands(), e.approvalTargets)
 	if !strings.Contains(got.Denial, "offline") || got.Request != "" {
 		t.Fatalf("unresolved selection: %+v", got)
 	}
@@ -171,16 +285,16 @@ func TestApprovalChangedTargets(t *testing.T) {
 	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) {
 		return map[int][]int{7: {issue}}, nil
 	}
-	d := approval.Evaluate("bot-sessions plan 7", "", e.dir, "build", "", e.approvalTargets)
+	d := approval.Evaluate("bot-sessions plan 7", "", e.dir, "build", "", approvalCommands(), e.approvalTargets)
 	if len(d.Actions) != 1 {
 		t.Fatal(d)
 	}
 	a := d.Actions[0]
-	if !approval.Matches(a, "", e.dir, a.Args, "build", e.approvalTargets) {
+	if !approval.Matches(a, "", approvalCommands(), e.dir, a.Args, "build", e.approvalTargets) {
 		t.Fatal("unchanged pull request was rejected")
 	}
 	issue = 4
-	if approval.Matches(a, "", e.dir, a.Args, "build", e.approvalTargets) {
+	if approval.Matches(a, "", approvalCommands(), e.dir, a.Args, "build", e.approvalTargets) {
 		t.Fatal("a different issue was accepted")
 	}
 }
@@ -190,7 +304,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 	t.Run("prune", func(t *testing.T) {
 		e := testEnv(t, newStartRepo(t))
 		setSessionsDir(t, e)
-		d := approval.Evaluate("bot-sessions prune", "", e.dir, "build", "", e.approvalTargets)
+		d := approval.Evaluate("bot-sessions prune", "", e.dir, "build", "", approvalCommands(), e.approvalTargets)
 		if len(d.Actions) != 1 {
 			t.Fatal(d)
 		}
@@ -210,7 +324,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 		dir := newStartRepo(t)
 		e := testEnv(t, dir)
 		setSessionsDir(t, e)
-		d := approval.Evaluate("bot-sessions prune", "", e.dir, "build", "", e.approvalTargets)
+		d := approval.Evaluate("bot-sessions prune", "", e.dir, "build", "", approvalCommands(), e.approvalTargets)
 		if len(d.Actions) != 1 {
 			t.Fatal(d)
 		}
@@ -222,7 +336,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 		if entries, err := e.git.PrunableWorktrees(dir); err != nil || len(entries) != 1 || !e.samePath(filepath.FromSlash(entries[0]), gone) {
 			t.Fatalf("git's entries = %q, %v, want %s kept", entries, err, gone)
 		}
-		d = approval.Evaluate("bot-sessions prune", "", e.dir, "build", "", e.approvalTargets)
+		d = approval.Evaluate("bot-sessions prune", "", e.dir, "build", "", approvalCommands(), e.approvalTargets)
 		if len(d.Actions) != 1 {
 			t.Fatal(d)
 		}
@@ -237,7 +351,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 	t.Run("merge", func(t *testing.T) {
 		targets := map[int]gh.MergeTarget{3: {OpenPRs: []int{5}}}
 		e, merged := setMerge(t, targets)
-		d := approval.Evaluate("bot-sessions merge 3", "", e.dir, "build", "", e.approvalTargets)
+		d := approval.Evaluate("bot-sessions merge 3", "", e.dir, "build", "", approvalCommands(), e.approvalTargets)
 		if len(d.Actions) != 1 {
 			t.Fatal(d)
 		}
@@ -250,7 +364,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 	})
 	t.Run("bot-sessions N", func(t *testing.T) {
 		e, _ := handOffPlan(t, false)
-		d := approval.Evaluate("bot-sessions 14", "", e.dir, "build", "", e.approvalTargets)
+		d := approval.Evaluate("bot-sessions 14", "", e.dir, "build", "", approvalCommands(), e.approvalTargets)
 		if len(d.Actions) != 1 {
 			t.Fatal(d)
 		}
@@ -264,7 +378,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 	t.Run("drafts", func(t *testing.T) {
 		e, f, root := submitRepo(t)
 		writePRDraft(t, root, 12, "feat: add a\n\nAdds a.\n")
-		d := approval.Evaluate("bot-sessions submit 12", "", root, "build", "", e.approvalTargets)
+		d := approval.Evaluate("bot-sessions submit 12", "", root, "build", "", approvalCommands(), e.approvalTargets)
 		if len(d.Actions) != 1 {
 			t.Fatal(d)
 		}
@@ -276,7 +390,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 		draft := filepath.Join(root, draftFile(12))
 		writeFile(t, draft, "first")
 		writeFile(t, filepath.Join(root, approvalFile(12)), blobHashBytes([]byte("first")))
-		d = approval.Evaluate("bot-sessions build 12", "", root, "build", "", e.approvalTargets)
+		d = approval.Evaluate("bot-sessions build 12", "", root, "build", "", approvalCommands(), e.approvalTargets)
 		if len(d.Actions) != 1 {
 			t.Fatal(d)
 		}
@@ -297,8 +411,8 @@ func TestChangedDraftAndSessionMode(t *testing.T) {
 	e := testEnv(t, dir)
 	calls := fakeGh(t, e, nil, nil)
 	writeFile(t, filepath.Join(dir, "body.md"), "first")
-	d := approval.Evaluate("bot-sessions issue --repo o/r --title T --body-file body.md", "", dir, "draft", "", nil)
-	if len(d.Actions) != 1 || !approval.Matches(d.Actions[0], "", dir, d.Actions[0].Args, "draft", nil) {
+	d := approval.Evaluate("bot-sessions issue --repo o/r --title T --body-file body.md", "", dir, "draft", "", approvalCommands(), nil)
+	if len(d.Actions) != 1 || !approval.Matches(d.Actions[0], "", approvalCommands(), dir, d.Actions[0].Args, "draft", nil) {
 		t.Fatalf("unchanged: %+v", d)
 	}
 	req := issueflags.Request{Repo: "o/r", Title: "T", BodyFile: "body.md"}
@@ -310,7 +424,7 @@ func TestChangedDraftAndSessionMode(t *testing.T) {
 	e.liveMode, e.approved = "draft", &d.Actions[0]
 	writeFile(t, filepath.Join(dir, "body.md"), "second")
 	stderr.Reset()
-	if approval.Matches(*e.approved, "", dir, e.approved.Args, "draft", nil) || e.runIssue(req, io.Discard, &stderr) != 1 || !strings.Contains(stderr.String(), "fresh maintainer approval") || len(*calls) != 0 {
+	if approval.Matches(*e.approved, "", approvalCommands(), dir, e.approved.Args, "draft", nil) || e.runIssue(req, io.Discard, &stderr) != 1 || !strings.Contains(stderr.String(), "fresh maintainer approval") || len(*calls) != 0 {
 		t.Fatalf("changed draft: %s %v", stderr.String(), *calls)
 	}
 	writeFile(t, filepath.Join(dir, "body.md"), "first")

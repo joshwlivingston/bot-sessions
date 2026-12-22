@@ -46,6 +46,7 @@ wait exits 0 when the sessions are ready. It exits 2 on a usage error. It exits 
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runWait(opts, args, stdout, stderr)
 		}),
+		Annotations: withoutApproval(nil),
 	}
 	cmd.Flags().BoolVarP(&opts.all, "all", "a", false, "wait on every running or ready recorded session")
 	cmd.Flags().BoolVar(&opts.any, "any", false, "return as soon as one named session is ready")

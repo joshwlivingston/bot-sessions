@@ -21,7 +21,7 @@ func newEndCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(endSynopsis, "bot-sessions "),
 		Short:       summary,
 		Long:        summary + "\n\n" + endHelp + " " + endInsideHelp,
-		Annotations: toolsAnnotation("git"),
+		Annotations: withHandOff(toolsAnnotation("git")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runEnd(all, kinds, args, stdout, stderr)
 		}),

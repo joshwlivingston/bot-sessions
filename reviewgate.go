@@ -32,6 +32,7 @@ func newReviewGateCmd(e *env) *cobra.Command {
 			}
 			return e.runReviewGate(branch, stdout, stderr)
 		}),
+		Annotations: withoutApproval(nil),
 	}
 	cmd.Flags().BoolVar(&branch, "branch", false, "also wait until both branch reviews of HEAD, of the diff and of the pull request, are done and closed, as a review session does")
 	cmd.Flags().IntVar(&skip, "skip", 0, "stop blocking on failed roborev job `ID`")

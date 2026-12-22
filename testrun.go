@@ -40,7 +40,7 @@ test prints the commit it tested and the result. It exits 0 when the tests pass,
 With --watch, test fetches REF every --interval and tests its newest commit when that commit has no result yet. The results stay in memory until test exits. A failed fetch prints the error, and the next poll tries again. When REF names neither a branch nor a commit hash before its first test, test exits 1. Ctrl+C stops the watch, and test exits 0.
 
 With --draft, each failed commit starts one bot-sessions draft session. Its message names the commit, the test output, and the commits and merged pull requests since the last commit that passed in the same test process. Without --repo, the draft session opens in the repository in the current folder. With --repo, each draft session opens in a new clone in a temporary folder, which is removed after the last session in it ends.`,
-		Annotations: toolsAnnotation("git"),
+		Annotations: withoutApproval(toolsAnnotation("git")),
 		Args:        cobra.NoArgs,
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
