@@ -495,6 +495,25 @@ func TestApprovalTargetsAuto(t *testing.T) {
 	}
 }
 
+func TestApprovalTargetsSkipCheckAsks(t *testing.T) {
+	t.Parallel()
+	e, _ := setMerge(t, map[int]gh.MergeTarget{7: {OpenPRs: []int{9}}})
+	writeAuto(t, filepath.Join(e.dir, ".bot-sessions", "auto"), "merge")
+	for _, tt := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"merge", "7"}, true},
+		{[]string{"merge", "7", "--skip-check", "x"}, false},
+		{[]string{"merge", "7", "--skip-check=x"}, false},
+	} {
+		targets, err := e.approvalTargets(e.dir, tt.args)
+		if err != nil || targets.Auto != tt.want {
+			t.Errorf("%q: Auto = %v, %v, want %v", tt.args, targets.Auto, err, tt.want)
+		}
+	}
+}
+
 func TestApprovalTargetsAutoNextStep(t *testing.T) {
 	t.Parallel()
 	e, _ := handOffPlan(t, false)

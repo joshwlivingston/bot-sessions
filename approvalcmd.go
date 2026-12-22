@@ -59,10 +59,11 @@ func (e *env) ruleText(dir, call string) (string, error) {
 
 // approvalTargets also sets whether the command runs without a prompt. A
 // command line with --auto always asks, so an agent can't widen its own
-// list.
+// list. A command line with --skip-check always asks, so an agent can't
+// merge past a failed CI check on its own.
 func (e env) approvalTargets(dir string, args []string) (approval.Targets, error) {
 	t, name, err := e.resolveTargets(dir, args)
-	if err != nil || slices.ContainsFunc(args, func(a string) bool { return a == "--auto" || strings.HasPrefix(a, "--auto=") }) {
+	if err != nil || slices.ContainsFunc(args, alwaysAsks) {
 		return t, err
 	}
 	if name == "" {
@@ -74,6 +75,17 @@ func (e env) approvalTargets(dir string, args []string) (approval.Targets, error
 		t.Auto = e.runsAuto(root, name, t.Issues)
 	}
 	return t, nil
+}
+
+// alwaysAsks reports whether a command line word is a flag that makes the
+// command ask, even when its auto file lists it.
+func alwaysAsks(word string) bool {
+	for _, flag := range []string{"--auto", "--skip-check"} {
+		if word == flag || strings.HasPrefix(word, flag+"=") {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveTargets also returns the command's name, which is "" for the root
