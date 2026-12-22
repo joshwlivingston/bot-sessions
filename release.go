@@ -362,11 +362,3 @@ func ciRefusal(sha string, runs []gh.Run) error {
 	}
 	return fmt.Errorf("commit %s has CI runs that failed or are still running:\n%s", shortSHA(sha), strings.Join(lines, "\n"))
 }
-
-// shortSHA is sha's first seven characters.
-func shortSHA(sha string) string {
-	if len(sha) > 7 {
-		return sha[:7]
-	}
-	return sha
-}
