@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -39,6 +40,61 @@ type Head struct {
 	SHA    string
 	// Repo is the head repository as OWNER/NAME.
 	Repo string
+	// Mergeable is MERGEABLE, CONFLICTING or UNKNOWN. GitHub reports
+	// UNKNOWN while it computes the answer.
+	Mergeable string
+	// Checks are the CI checks on SHA.
+	Checks []Check
+}
+
+// Check is one CI check on a pull request's head: a check run, which has a
+// status and a conclusion, or a commit status, which has a state.
+type Check struct {
+	Name       string
+	Status     string
+	Conclusion string
+	State      string
+	// URL is the check's details page.
+	URL string
+}
+
+// RunID is the Actions run that a check run belongs to, read from its URL,
+// or "" for a check outside GitHub Actions.
+func (c Check) RunID() string {
+	if m := runURL.FindStringSubmatch(c.URL); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+var runURL = regexp.MustCompile(`/actions/runs/(\d+)`)
+
+// CI sorts the head's checks into those still running and those that
+// failed. A check that passed, was skipped or ended neutral is in neither.
+func (h Head) CI() (running, failed []Check) {
+	for _, c := range h.Checks {
+		switch {
+		case c.Status != "" && c.Status != "COMPLETED", c.State == "PENDING", c.State == "EXPECTED":
+			running = append(running, c)
+		case c.State == "FAILURE", c.State == "ERROR":
+			failed = append(failed, c)
+		case c.Status == "COMPLETED" && !slices.Contains([]string{"SUCCESS", "NEUTRAL", "SKIPPED"}, c.Conclusion):
+			failed = append(failed, c)
+		}
+	}
+	byName := func(a, b Check) int { return strings.Compare(a.Name, b.Name) }
+	slices.SortFunc(running, byName)
+	slices.SortFunc(failed, byName)
+	return running, failed
+}
+
+// CheckNames is each check's name, joined with commas.
+func CheckNames(checks []Check) string {
+	names := make([]string, len(checks))
+	for i, c := range checks {
+		names[i] = c.Name
+	}
+	return strings.Join(names, ", ")
 }
 
 // readJSON runs gh in dir against repo, in the HOST/OWNER/NAME form, and
@@ -128,8 +184,16 @@ func (g GH) IssueThreads(dir, repo string, issues []int) ([]IssueThread, error) 
 }
 
 // PRHead reads pull request pr's head branch, commit and repository from
-// repo.
+// repo, with its CI checks and whether it merges without conflicts.
 func (g GH) PRHead(dir, repo string, pr int) (Head, error) {
+	var out json.RawMessage
+	if err := g.readJSON(dir, repo, &out, "pr", "view", fmt.Sprint(pr), "--json", "headRefName,headRefOid,headRepositoryOwner,headRepository,mergeable,statusCheckRollup"); err != nil {
+		return Head{}, err
+	}
+	return parsePRHead(out)
+}
+
+func parsePRHead(out []byte) (Head, error) {
 	var v struct {
 		HeadRefName string `json:"headRefName"`
 		HeadRefOid  string `json:"headRefOid"`
@@ -139,11 +203,30 @@ func (g GH) PRHead(dir, repo string, pr int) (Head, error) {
 		Repo struct {
 			Name string `json:"name"`
 		} `json:"headRepository"`
+		Mergeable string `json:"mergeable"`
+		Checks    []struct {
+			Typename   string `json:"__typename"`
+			Name       string `json:"name"`
+			Context    string `json:"context"`
+			Status     string `json:"status"`
+			Conclusion string `json:"conclusion"`
+			State      string `json:"state"`
+			DetailsURL string `json:"detailsUrl"`
+			TargetURL  string `json:"targetUrl"`
+		} `json:"statusCheckRollup"`
 	}
-	if err := g.readJSON(dir, repo, &v, "pr", "view", fmt.Sprint(pr), "--json", "headRefName,headRefOid,headRepositoryOwner,headRepository"); err != nil {
-		return Head{}, err
+	if err := json.Unmarshal(out, &v); err != nil {
+		return Head{}, fmt.Errorf("reading the gh pr view output: %v", err)
 	}
-	return Head{Branch: v.HeadRefName, SHA: v.HeadRefOid, Repo: v.Owner.Login + "/" + v.Repo.Name}, nil
+	h := Head{Branch: v.HeadRefName, SHA: v.HeadRefOid, Repo: v.Owner.Login + "/" + v.Repo.Name, Mergeable: v.Mergeable}
+	for _, c := range v.Checks {
+		if c.Typename == "StatusContext" {
+			h.Checks = append(h.Checks, Check{Name: c.Context, State: c.State, URL: c.TargetURL})
+			continue
+		}
+		h.Checks = append(h.Checks, Check{Name: c.Name, Status: c.Status, Conclusion: c.Conclusion, URL: c.DetailsURL})
+	}
+	return h, nil
 }
 
 // IssueID reads the id that gh api repos/OWNER/NAME/issues/N --jq .id
