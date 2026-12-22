@@ -81,7 +81,9 @@ func (h Head) CI() (running, failed []Check) {
 	newest := map[key]Check{}
 	for _, c := range h.Checks {
 		k := key{c.Workflow, c.Name}
-		if old, ok := newest[k]; !ok || c.StartedAt > old.StartedAt {
+		// A queued rerun has yet to start, and replaces every earlier run.
+		queued := c.StartedAt == "" && c.Status != "" && c.Status != "COMPLETED"
+		if old, ok := newest[k]; !ok || queued || c.StartedAt > old.StartedAt {
 			newest[k] = c
 		}
 	}
