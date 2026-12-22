@@ -1,4 +1,4 @@
-close each closed issue's sessions and remove their worktrees
+close each closed issue's sessions, remove their worktrees, and drop git's entries for deleted worktrees
 
 Usage:
   bot-sessions prune

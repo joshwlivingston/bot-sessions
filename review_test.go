@@ -311,6 +311,39 @@ func TestReviewRestoresMissingWorktree(t *testing.T) {
 	}
 }
 
+func TestReviewReplacesDeletedWorktreeOnBranch(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	tip := pushBranch(t, dir)
+	parent := t.TempDir()
+	gone := filepath.Join(parent, "gone")
+	live := filepath.Join(parent, "live")
+	mustGit(t, dir, "worktree", "add", "-q", "-b", "feat/x", gone, "origin/main")
+	mustGit(t, dir, "worktree", "add", "-q", "--detach", live)
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	argvs := fakeReview(t, e, nil, map[int][]int{14: {30}}, map[int]string{30: "feat/x"})
+	code, _, stderr := runReviewCode(e, "14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, e, 14)
+	if got := mustGit(t, wt, "rev-parse", "HEAD"); got != tip {
+		t.Errorf("worktree HEAD = %s, want the pull request's head %s", got, tip)
+	}
+	assertReviewSession(t, e, *argvs, wt, 14)
+	paths, err := e.git.AllWorktreePaths(dir)
+	names := make([]string, len(paths))
+	for i, p := range paths {
+		names[i] = filepath.Base(p)
+	}
+	if err != nil || !slices.Contains(names, "live") || slices.Contains(names, "gone") {
+		t.Errorf("worktrees = %q, %v, want %s listed and %s dropped", paths, err, live, gone)
+	}
+}
+
 func TestReviewLeavesBranchCheckedOutElsewhere(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)

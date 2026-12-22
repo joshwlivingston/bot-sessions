@@ -85,9 +85,9 @@ type selector struct {
 	// filterRanges is whether the command filters its own list by each
 	// range, without a lookup, unless --prs-only limits N to pull requests.
 	filterRanges bool
-	// rangeNote is the sentence that follows the count for a large range.
-	// Without it, the line names the count of numbers.
-	rangeNote string
+	// askLater is whether the command asks about a large range itself,
+	// after it knows what it will act on.
+	askLater bool
 }
 
 // prefix is the command line that the selector's messages start with.
@@ -126,6 +126,9 @@ type selection struct {
 	picked []candidate
 	// ranges holds the ranges that a filterRanges selector keeps.
 	ranges []issuerange.Range
+	// large is whether a range named more than largeRange numbers, for an
+	// askLater selector.
+	large bool
 }
 
 // The approval prompt and the command must agree on which records and
@@ -151,8 +154,7 @@ func actionSelector(name string, kinds kindFlags) selector {
 			return recordCandidates(e, session.Session.HasIssue)
 		}}
 	case "":
-		return selector{name: "", usage: nextUsage, labels: true, ownAll: true, candidates: (*env).nextCandidates, kinds: kinds,
-			rangeNote: "bot-sessions N acts only on each issue with a next step."}
+		return selector{name: "", usage: nextUsage, labels: true, ownAll: true, candidates: (*env).nextCandidates, kinds: kinds, askLater: true}
 	case "end":
 		return selector{name: "end", usage: endUsage, labels: true, kinds: kinds, recorded: true, candidates: (*env).endCandidates}
 	case "submit":
@@ -239,8 +241,9 @@ func (e *env) selectNumbers(s selector, items issuerange.Selection, stdout, stde
 	if sel, code, ok = e.expandRanges(s, items, stdout, stderr); !ok {
 		return sel, code, ok
 	}
+	large := sel.large
 	sel, code, ok = e.resolvePRs(s, sel, stdout, stderr)
-	sel.ranges = ranges
+	sel.ranges, sel.large = ranges, large
 	return sel, code, ok
 }
 
@@ -480,13 +483,6 @@ func (e *env) expandRanges(s selector, items issuerange.Selection, stdout, stder
 		kinds = append(kinds, "pull request")
 	}
 	what := strings.Join(kinds, " or ")
-	plural := "issues and pull requests"
-	switch {
-	case s.kinds.issuesOnly:
-		plural = "issues"
-	case s.kinds.prsOnly:
-		plural = "pull requests"
-	}
 	add := func(n int) {
 		if !slices.Contains(sel.issues, n) {
 			sel.issues = append(sel.issues, n)
@@ -512,12 +508,11 @@ func (e *env) expandRanges(s selector, items issuerange.Selection, stdout, stder
 			fmt.Fprintf(stderr, "%s: %q names no %s\n", s.prefix(), arg, what)
 			return selection{}, 1, false
 		}
-		if len(inside) > largeRange {
-			if s.rangeNote == "" {
-				fmt.Fprintf(stderr, "%s: %s names %d numbers, #%d to #%d\n", s.prefix(), arg, len(inside), inside[0], inside[len(inside)-1])
-			} else {
-				fmt.Fprintf(stderr, "%s: %s covers %d %s in every state, from #%d to #%d. %s\n", s.prefix(), arg, len(inside), plural, inside[0], inside[len(inside)-1], s.rangeNote)
-			}
+		switch {
+		case len(inside) > largeRange && s.askLater:
+			sel.large = true
+		case len(inside) > largeRange:
+			fmt.Fprintf(stderr, "%s: %s names %d numbers, #%d to #%d\n", s.prefix(), arg, len(inside), inside[0], inside[len(inside)-1])
 			if e.stdinIsTerminal() && !newConfirm(e.stdin, stdout)("Continue?") {
 				fmt.Fprintln(stdout, "ran no command")
 				return selection{}, 0, false

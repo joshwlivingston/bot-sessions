@@ -73,6 +73,8 @@ const nextHelp = selectionArgsHelp + " " + prClosesHelp + ` N may also be a draf
 
 A session is ready as bot-sessions wait -h describes. For a draft session's label, bot-sessions prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed. When the session is ready without filing an issue, bot-sessions prints that it filed no issue.
 
+For a range of more than 10 numbers, bot-sessions N finds each issue's next step, then asks once before it runs the commands, when stdin is a terminal.
+
 With --mode, bot-sessions runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, bot-sessions runs bot-sessions restart --mode STAGE N instead.
 
 With --all, bot-sessions finds the next step for every open issue, every issue with a recorded session and every ready draft session. It prints the line for each issue without a command, lists each command, then asks once before it runs them.
@@ -121,6 +123,18 @@ func (e *env) runNext(opts nextOptions, args []string, stdout, stderr io.Writer)
 	steps, ok := e.issueSteps(sel.issues, sel.labels, opts.mode, stderr)
 	if !ok {
 		return 1
+	}
+	if sel.large && e.stdinIsTerminal() {
+		commands := 0
+		for _, s := range steps {
+			if s.note == "" {
+				commands++
+			}
+		}
+		if commands > 0 && !newConfirm(e.stdin, stdout)(fmt.Sprintf("Continue %d sessions?", commands)) {
+			fmt.Fprintln(stdout, "ran no command")
+			return 0
+		}
 	}
 	return e.runSteps(steps, opts.dryRun, true, stdout, stderr)
 }

@@ -16,7 +16,7 @@ import (
 func newPruneCmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:         "prune",
-		Short:       "close each closed issue's sessions and remove their worktrees",
+		Short:       "close each closed issue's sessions, remove their worktrees, and drop git's entries for deleted worktrees",
 		Annotations: toolsAnnotation("git", "gh"),
 		RunE:        runE(e.runPrune),
 	}
@@ -51,8 +51,18 @@ func (e *env) pruneCandidates(records []session.Session, states map[int]string) 
 	return selected, labels
 }
 
+// pruneLabels adds a label for each git entry of a deleted worktree to the
+// sessions' labels, so the approval names everything that prune removes.
+func pruneLabels(sessionLabels, entries []string) []string {
+	labels := slices.Clone(sessionLabels)
+	for _, p := range entries {
+		labels = append(labels, "git's entry for "+filepath.FromSlash(p))
+	}
+	return labels
+}
+
 // prune closes each recorded session whose issue is closed or whose wrapper
-// has ended.
+// has ended, then drops git's entries for worktrees whose folders are gone.
 func (e *env) prune(stdout io.Writer) error {
 	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
@@ -67,7 +77,12 @@ func (e *env) prune(stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	selected, labels := e.pruneCandidates(records, states)
+	entries, err := e.git.PrunableWorktrees(root)
+	if err != nil {
+		return err
+	}
+	selected, sessionLabels := e.pruneCandidates(records, states)
+	labels := pruneLabels(sessionLabels, entries)
 	if e.approved != nil && !slices.Equal(labels, e.approved.Targets.Labels) {
 		return broker.ErrApproval
 	}
@@ -92,7 +107,21 @@ func (e *env) prune(stdout io.Writer) error {
 			errs = append(errs, err)
 		}
 	}
-	if len(selected) == 0 {
+	if len(entries) > 0 {
+		// Closing a session can remove an entry that was listed.
+		if still, err := e.git.PrunableWorktrees(root); err != nil {
+			errs = append(errs, err)
+		} else {
+			entries = still
+		}
+		for _, p := range entries {
+			fmt.Fprintf(stdout, "removing git's entry for %s: its folder is gone\n", filepath.FromSlash(p))
+		}
+		if err := e.git.PruneWorktrees(root); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(selected) == 0 && len(entries) == 0 {
 		fmt.Fprintln(stdout, "nothing to prune")
 	}
 	return errors.Join(errs...)
