@@ -21,8 +21,8 @@ import (
 // starts with a warning, and a body counts only inside a fenced code block.
 // For bot-sessions issue and for a command that runs automatically, the
 // hook denies the call instead on every run while the chat lacks its title
-// or body, as DeniesUnshown describes. The hook denies a call whose title or body it can't read, because
-// the prompt can't show it.
+// or body, as DeniesUnshown describes. The hook denies a call whose title
+// or body it can't read, because the prompt can't show it.
 //
 // An ask or an allow sets the call's approval to the hash of the action
 // that the prompt shows. The run tool refuses the call when the action
