@@ -184,8 +184,8 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 	}
 	var sel selection
 	var details strings.Builder
-	// The queue's selector lacks candidates: queue --all picks its issues
-	// when it runs.
+	// The queue's selector lacks candidates, so queue --all approves no
+	// issues.
 	if all && (next || s.candidates == nil) {
 		sel.all = true
 	} else if all {
