@@ -226,8 +226,8 @@ func TestMergeChecksCIAndConflicts(t *testing.T) {
 		{"failed CI", func(h *gh.Head) {
 			h.Checks = append(h.Checks, gh.Check{Name: "check (windows-latest)", Status: "COMPLETED", Conclusion: "FAILURE"})
 		}, "PR #21 at sha21 has failed CI checks: check (windows-latest)"},
-		{"conflict", func(h *gh.Head) { h.Mergeable = "CONFLICTING" }, "PR #21 conflicts with main"},
-		{"conflicts unknown", func(h *gh.Head) { h.Mergeable = "UNKNOWN" }, "GitHub is still checking PR #21 for conflicts with main; run the command again"},
+		{"conflict", func(h *gh.Head) { h.Base, h.Mergeable = "dev", "CONFLICTING" }, "PR #21 conflicts with dev"},
+		{"conflicts unknown", func(h *gh.Head) { h.Base, h.Mergeable = "dev", "UNKNOWN" }, "GitHub is still checking PR #21 for conflicts with dev; run the command again"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, merged := setMerge(t, targets)
