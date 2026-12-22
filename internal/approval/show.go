@@ -80,8 +80,8 @@ func ShowText(drafts []chatcheck.Draft) string {
 	return strings.Join(texts, "\n")
 }
 
-// ShowMessage is the text that the agent's UI shows in the maintainer's
-// chat for a, or "" when a doesn't run bot-sessions show.
+// ShowMessage is the text that Codex's check tool returns as the
+// systemMessage for a, or "" when a doesn't run bot-sessions show.
 func ShowMessage(a Action) string {
 	if CommandName(a.Args) != ShowCommand {
 		return ""

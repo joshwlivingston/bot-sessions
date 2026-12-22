@@ -244,9 +244,8 @@ func TestHookShow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Action: bot-sessions submit\nRepository: o/r (from the origin remote)\nIssue: #3\nBase: main\nTitle: feat: add x\n\n```\nAdds x.\n```\n"
-	if got.Decision != "allow" || got.Message != want || got.Input.Approval != Hash(a) {
-		t.Errorf("show: output = %+v, want an allow with the draft as its message", got)
+	if got.Decision != "allow" || got.Message != "" || got.Input.Approval != Hash(a) {
+		t.Errorf("show: output = %+v, want an allow without a message", got)
 	}
 	if got := runHook(t, repo, unshown, auto, "submit", "3"); got.Decision != "deny" || got.Message != "" {
 		t.Errorf("before show records the draft: output = %+v, want a deny", got)
