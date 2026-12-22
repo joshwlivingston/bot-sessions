@@ -179,9 +179,14 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 		// The command selects no issues, so the prompt shows its arguments only.
 		return t, name, nil
 	}
+	if name == "queue" && !queueSelects(cmd, all) {
+		return t, name, nil
+	}
 	var sel selection
 	var details strings.Builder
-	if all && next {
+	// The queue's selector lacks candidates: queue --all picks its issues
+	// when it runs.
+	if all && (next || s.candidates == nil) {
 		sel.all = true
 	} else if all {
 		cands, err := s.candidates(&e)
@@ -391,6 +396,18 @@ func (e *env) checkedFile(path string) ([]byte, error) {
 		}
 	}
 	return b, err
+}
+
+// queueSelects reports whether a queue command line queues issues. The
+// other forms, such as --remove, --refresh and the list, select none.
+func queueSelects(cmd *cobra.Command, all bool) bool {
+	flags := cmd.Flags()
+	for _, name := range []string{"remove", "refresh", "stop", "log", "poll"} {
+		if on, _ := flags.GetBool(name); on {
+			return false
+		}
+	}
+	return all || flags.NArg() > 0
 }
 
 // handOffCommand reports whether a hand-off may start with word. A word

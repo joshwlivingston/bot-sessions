@@ -802,6 +802,36 @@ func TestApprovedQueueRefreshRunsReadyIssues(t *testing.T) {
 	}
 }
 
+func TestApprovedQueueAddsIssues(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return map[int][]int{50: {52}}, nil }
+	approve := func(args ...string) {
+		t.Helper()
+		args = append([]string{"queue"}, args...)
+		targets, err := e.approvalTargets(e.dir, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.approved = &approval.Action{Dir: e.dir, Args: args, Targets: targets}
+	}
+	approve("61", "50")
+	if code, _, stderr := runQueueCode(e, "61", "50"); code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := loadQueue(t, e).Issues, []int{61, 52}; !slices.Equal(got, want) {
+		t.Errorf("queue = %v, want %v", got, want)
+	}
+	approve("50")
+	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return map[int][]int{50: {53}}, nil }
+	if code, _, stderr := runQueueCode(e, "50"); code != 1 || !strings.Contains(stderr, broker.ErrChanged.Error()) {
+		t.Errorf("changed: exit code = %d, stderr %q, want %v", code, stderr, broker.ErrChanged)
+	}
+	if got := loadQueue(t, e).Issues; slices.Contains(got, 53) {
+		t.Errorf("queue = %v, want it without #53", got)
+	}
+}
+
 func TestQueueRefreshLeavesPollerAsItIs(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)
