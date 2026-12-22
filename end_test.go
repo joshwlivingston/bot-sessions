@@ -125,6 +125,44 @@ func TestEndHandsOffInsideBuildSessionOfClosedIssue(t *testing.T) {
 	}
 }
 
+func TestEndInsideReadySessionClosesOtherSessions(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "12", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	other, wt := worktreeOf(t, e, 12), worktreeOf(t, e, 14)
+	ended := startSleeper(t)
+	kept := startSleeper(t)
+	setWrapper(t, e, other, ended.pid, ended.started)
+	setWrapper(t, e, wt, kept.pid, kept.started)
+	if _, err := e.updateRecord(wt, func(r *session.Session) { r.Mode = "build" }); err != nil {
+		t.Fatal(err)
+	}
+	setIssueStates(t, e, map[int]string{12: "OPEN", 14: "CLOSED"})
+	t.Setenv(worktreeEnv, wt)
+	code, stdout, stderr := runEndCode(t, e, "12")
+	if want := "closing the plan session for #12\nremoved " + other + "\n"; code != 0 || stdout != want || stderr != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
+	}
+	if ended.running() {
+		t.Error("the plan session for #12 still runs")
+	}
+	if _, err := os.Stat(other); !os.IsNotExist(err) {
+		t.Errorf("the worktree for #12 remains: %v", err)
+	}
+	if !kept.running() {
+		t.Error("the build session for #14 was ended")
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Issue != 14 || len(records[0].Next()) != 0 {
+		t.Errorf("records = %+v, want only #14's build session without a next command", records)
+	}
+}
+
 func TestEndInsideReviewSessionRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

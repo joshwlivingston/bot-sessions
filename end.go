@@ -34,7 +34,7 @@ func newEndCmd(e *env) *cobra.Command {
 const endSynopsis = "bot-sessions end (--all | N...)"
 
 // endInsideHelp explains end inside one of the sessions that it closes.
-const endInsideHelp = "Run inside a session whose step is done, end waits for a turn that ends ready, ends the session, and then runs in the session's tab. A plan, build or review session whose issue is closed counts as done. Inside a named session whose step isn't done, end refuses."
+const endInsideHelp = "Run inside a session that it names, whose step is done, end waits for a turn that ends ready, ends the session, and then runs in the session's tab. A plan, build or review session whose issue is closed counts as done. Inside a named session whose step isn't done, end refuses."
 
 const endUsage = "usage: " + endSynopsis
 
@@ -209,17 +209,16 @@ func (e *env) end(targets []endTarget, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// Inside a ready session, the whole command runs once, from that
-	// session's tab after its turn ends.
-	if ok, err := e.handOff(stdout); ok || err != nil {
-		return err
-	}
 	// Closing the session that end runs in would end end too.
 	if wt := os.Getenv(worktreeEnv); wt != "" {
-		for _, r := range records {
-			if !named(r) || !e.samePath(r.Worktree, wt) {
-				continue
+		if i := slices.IndexFunc(records, func(r session.Session) bool { return named(r) && e.samePath(r.Worktree, wt) }); i >= 0 {
+			// Inside a ready session that the command names, the whole
+			// command runs once, from that session's tab after its turn
+			// ends.
+			if ok, err := e.handOff(stdout); ok || err != nil {
+				return err
 			}
+			r := records[i]
 			if next := r.Next(); len(next) > 0 {
 				return fmt.Errorf("the %s session for %s runs this command and already hands off to %s, so it stays open", r.Mode, r.Label(), quoteWords(append([]string{"bot-sessions"}, next...)))
 			}
