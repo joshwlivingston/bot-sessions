@@ -264,6 +264,11 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 				return t, name, err
 			}
 			t.Files[path] = string(data)
+			if err := checkRendered(root, n, draftFile(n), data); err != nil {
+				fmt.Fprintf(&details, "Problem: #%d: %v\n", n, err)
+				continue
+			}
+			fmt.Fprintf(&details, "%s:\n%s\n", draftFile(n), strings.TrimRight(string(data), "\n"))
 		}
 	}
 	t.Details = strings.TrimSpace(details.String())

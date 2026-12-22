@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -367,5 +369,140 @@ func TestAutoApproval(t *testing.T) {
 				t.Errorf("%s, %d forms, %d grants; want %q, %d forms, %d grants", got, forms, grants, want, tt.forms, tt.grants)
 			}
 		})
+	}
+}
+
+func TestApprovalChatCheck(t *testing.T) {
+	old := chatcheck.Wait
+	chatcheck.Wait = 0
+	t.Cleanup(func() { chatcheck.Wait = old })
+	dir := t.TempDir()
+	for name, text := range map[string]string{"body.md": "Body text.\n", "other.md": "Other body.\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	item := func(typ, text string) string {
+		data, _ := json.Marshal(map[string]any{"type": "event_msg", "payload": map[string]any{"type": "item_completed", "turn_id": "t", "item": map[string]any{"type": typ, "content": []map[string]string{{"type": "Text", "text": text}}}}})
+		return string(data) + "\n"
+	}
+	output := func(text string) string {
+		data, _ := json.Marshal(map[string]any{"type": "response_item", "payload": map[string]string{"type": "function_call_output", "call_id": "c", "output": text}})
+		return string(data) + "\n"
+	}
+	rollout := func(lines ...string) string {
+		path := filepath.Join(t.TempDir(), "rollout.jsonl")
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	const draft = "Title: Fix it\n\n```\nBody text.\n```"
+	const issue = "bot-sessions issue --repo o/r --title \"Fix it\" --body-file body.md"
+	const full = issue + " --label bug --blocked-by 4 --parent 2"
+	check := func(t *testing.T, transcript, command string) (reply, form string, forms, grants int) {
+		t.Helper()
+		server := approvalServer("draft", "bash", "", testCommands, nil, func(broker.Grant) (string, error) {
+			grants++
+			return "runner", nil
+		}, nil)
+		client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			forms++
+			form = req.Params.Message
+			_, tail, _ := strings.Cut(form, "Type ")
+			confirmation, _, _ := strings.Cut(tail, " to run")
+			return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirmation": confirmation}}, nil
+		}})
+		a, b := mcp.NewInMemoryTransports()
+		ss, err := server.Connect(t.Context(), a, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = ss.Close() }()
+		cs, err := client.Connect(t.Context(), b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = cs.Close() }()
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: "PreToolUse", Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: command, Transcript: transcript}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text, form, forms, grants
+	}
+	denied := func(t *testing.T, transcript, command, want string) string {
+		t.Helper()
+		reply, _, forms, grants := check(t, transcript, command)
+		var out struct {
+			HookSpecificOutput struct{ PermissionDecision, PermissionDecisionReason string }
+		}
+		if err := json.Unmarshal([]byte(reply), &out); err != nil || out.HookSpecificOutput.PermissionDecision != "deny" || !strings.HasPrefix(out.HookSpecificOutput.PermissionDecisionReason, want) || forms != 0 || grants != 0 {
+			t.Fatalf("%s: reply %s, %d forms, %d grants, want a denial that starts with %q", command, reply, forms, grants, want)
+		}
+		return out.HookSpecificOutput.PermissionDecisionReason
+	}
+	opens := func(t *testing.T, transcript, command string) string {
+		t.Helper()
+		reply, form, forms, grants := check(t, transcript, command)
+		if !strings.Contains(reply, `"allow"`) || forms != 1 || grants != 1 {
+			t.Fatalf("%s: reply %s, %d forms, %d grants, want an accepted form", command, reply, forms, grants)
+		}
+		return form
+	}
+	shown := rollout(item("UserMessage", "file it"), item("AgentMessage", draft))
+	t.Run("shown", func(t *testing.T) {
+		form := opens(t, shown, full)
+		if want := "Action: bot-sessions issue\nRepository: o/r\nTitle: Fix it\nLabels: bug, bot-sessions\nBody (from body.md):\nBody text.\nBlocked by: #4\nParent: #2"; !strings.Contains(form, want) || strings.Contains(form, "Warning") {
+			t.Errorf("form = %q, want it to show %q", form, want)
+		}
+	})
+	t.Run("earlier turn", func(t *testing.T) {
+		denied(t, rollout(item("AgentMessage", draft), item("UserMessage", "file it"), item("AgentMessage", "Filing.")), issue, chatcheck.DenyUnshown)
+	})
+	t.Run("tool output", func(t *testing.T) {
+		denied(t, rollout(item("UserMessage", "file it"), output(draft), item("AgentMessage", "Filing.")), issue, chatcheck.DenyUnshown)
+	})
+	t.Run("changed body", func(t *testing.T) {
+		denied(t, rollout(item("UserMessage", "file it"), item("AgentMessage", "Title: Fix it\n\n```\nBody text, changed.\n```")), issue, chatcheck.DenyUnshown)
+	})
+	t.Run("every run", func(t *testing.T) {
+		unshown := rollout(item("UserMessage", "file it"), item("AgentMessage", "Filing."))
+		if first, second := denied(t, unshown, issue, chatcheck.DenyUnshown), denied(t, unshown, issue, chatcheck.DenyUnshown); first != second {
+			t.Errorf("second denial = %q, want %q", second, first)
+		}
+	})
+	t.Run("different command", func(t *testing.T) {
+		opens(t, shown, issue)
+		denied(t, shown, `bot-sessions issue --repo o/r --title "Fix that" --body-file body.md`, chatcheck.DenyUnshown)
+	})
+	t.Run("new turn", func(t *testing.T) {
+		denied(t, rollout(item("UserMessage", "file it"), item("AgentMessage", "Filing.")), issue, chatcheck.DenyUnshown)
+		opens(t, rollout(item("UserMessage", "file it"), item("AgentMessage", "Filing."), item("UserMessage", "show it first"), item("AgentMessage", draft)), issue)
+	})
+	t.Run("unreadable chat", func(t *testing.T) {
+		for _, transcript := range []string{"", filepath.Join(dir, "missing.jsonl")} {
+			if form := opens(t, transcript, issue); !strings.HasPrefix(form, "Directory: "+dir+"\nShell: bash\nCommand:\n"+issue+"\n\n"+chatcheck.NoChatWarning+"\n\n") {
+				t.Errorf("transcript %q: form = %q, want it to start the request with the warning", transcript, form)
+			}
+		}
+	})
+	t.Run("unreadable body", func(t *testing.T) {
+		missing := `bot-sessions issue --repo o/r --title "Fix it" --body-file missing.md`
+		denied(t, shown, missing, chatcheck.DenyUnknown)
+		denied(t, shown, missing, chatcheck.DenyUnknown)
+	})
+	t.Run("several issues", func(t *testing.T) {
+		reason := denied(t, shown, issue+` && bot-sessions issue --repo o/s --title "Other" --body-file other.md`, chatcheck.DenyUnshown)
+		if !strings.Contains(reason, "Repository: o/s\nMissing: title; body") || strings.Contains(reason, "Repository: o/r") {
+			t.Errorf("denial = %q, want it to name only the second draft", reason)
+		}
+	})
+}
+
+func TestPreToolUseHookPassesTranscript(t *testing.T) {
+	t.Parallel()
+	i := slices.IndexFunc(approvalHooks("server"), func(r RequiredHook) bool { return r.Event == "PreToolUse" })
+	if i < 0 || !strings.Contains(approvalHooks("server")[i].Definition, `,transcript="${transcript_path}"}`) {
+		t.Errorf("PreToolUse hook lacks the transcript path: %+v", approvalHooks("server"))
 	}
 }

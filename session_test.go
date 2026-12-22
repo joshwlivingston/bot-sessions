@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
@@ -269,6 +270,68 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 			records, err := e.loadSessions()
 			if err != nil || len(records) != 1 || records[0].AgentPID != 0 || !strings.HasSuffix(records[0].Error, retry) {
 				t.Fatalf("records %+v, error %v", records, err)
+			}
+		})
+	}
+}
+
+func TestCodexSessionTemp(t *testing.T) {
+	installCodexHelper(t)
+	for _, tc := range []struct {
+		mode    string
+		refused bool
+	}{
+		{"draft", true}, {"plan", true}, {"draft", false}, {"plan", false},
+	} {
+		t.Run(fmt.Sprintf("%s refused=%t", tc.mode, tc.refused), func(t *testing.T) {
+			e, wt := startedSession(t)
+			s := opening{Session: &session.Session{Agent: "codex", Mode: tc.mode, Issue: 14, Worktree: wt}}
+			if tc.mode == "draft" {
+				s.Issue = 0
+				s.promptFile = filepath.Join(t.TempDir(), "prompt")
+				writeFile(t, s.promptFile, "a finding")
+			}
+			temp := t.TempDir()
+			for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+				t.Setenv(name, temp)
+			}
+			cache := t.TempDir()
+			t.Setenv("LOCALAPPDATA", cache)
+			t.Setenv("XDG_CACHE_HOME", cache)
+			if runtime.GOOS == "darwin" {
+				// macOS keeps the cache folder in HOME.
+				t.Setenv("HOME", cache)
+			}
+			grant := codex.CanGrant
+			t.Cleanup(func() { codex.CanGrant = grant })
+			codex.CanGrant = func(folder string) bool { return !tc.refused || !e.samePath(folder, temp) }
+			want := temp
+			if tc.refused {
+				dir, err := os.UserCacheDir()
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = filepath.Join(dir, "Temp")
+			}
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			args := sessionArgs(e.dir, sessionSelf, s)
+			e.moveTo(wt)
+			var stderr strings.Builder
+			if code := e.run(args[1:], io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+				t.Fatalf("exit %d, stderr %q", code, stderr.String())
+			}
+			vars := "TEMP=" + want + " TMP=" + want
+			for _, suffix := range []string{".probe-temp", ".temp"} {
+				if got := readFile(t, file+suffix); got != vars {
+					t.Errorf("%s = %q, want %q", suffix, got, vars)
+				}
+			}
+			if tc.mode == "draft" {
+				if _, _, folders := codexPermissions(t, file); !slices.ContainsFunc(folders, func(f string) bool { return e.samePath(f, want) }) || tc.refused && slices.ContainsFunc(folders, func(f string) bool { return e.samePath(f, temp) }) {
+					t.Errorf("writable folders %q, want %q without %q", folders, want, temp)
+				}
 			}
 		})
 	}
@@ -1207,7 +1270,7 @@ func TestSessionFresh(t *testing.T) {
 	writeFile(t, filepath.Join(wt, "done.txt"), "done\n")
 	commitAll(t, wt, "work")
 	writeFile(t, filepath.Join(wt, "wip.txt"), "unsaved\n")
-	for _, name := range []string{"14.md", "14.draft.md", "14.approved"} {
+	for _, name := range []string{"14.md", "14.draft.md", "14.approved", "14.json"} {
 		writeFile(t, filepath.Join(root, "plans", name), "x\n")
 	}
 	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
@@ -1229,12 +1292,12 @@ func TestSessionFresh(t *testing.T) {
 			t.Errorf("%s: %v, want it gone", name, err)
 		}
 	}
-	for _, name := range []string{"14.md", "14.draft.md", "14.approved"} {
+	for _, name := range []string{"14.md", "14.draft.md", "14.approved", "14.json"} {
 		if _, err := os.Stat(filepath.Join(root, "plans", name)); !os.IsNotExist(err) {
 			t.Errorf("plans/%s: %v, want it deleted", name, err)
 		}
 	}
-	if got := readFile(t, filepath.Join(root, "plans", "12.md")); got != "# Plan\n" {
+	if got := readFile(t, filepath.Join(root, "plans", "12.md")); got != renderedForm(12, "Plan") {
 		t.Errorf("plans/12.md = %q, want another issue's plan kept", got)
 	}
 	mustGit(t, root, "rev-parse", "--verify", "-q", "feat/x")

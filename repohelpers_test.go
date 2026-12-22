@@ -57,7 +57,10 @@ func buildFixtures(dir string) error {
 	if err := os.MkdirAll(filepath.Join(fixtures.start.repo, "plans"), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(fixtures.start.repo, "plans", "12.md"), []byte("# Plan\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(fixtures.start.repo, "plans", "12.json"), []byte(planForm("Plan")), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(fixtures.start.repo, "plans", "12.md"), []byte(renderedForm(12, "Plan")), 0o644)
 }
 
 // buildOriginFixture commits files in a new repository and pushes them to a

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -269,7 +270,27 @@ func (c *stepChecks) Merged(dir, branch string) (bool, error) {
 }
 
 func (c *stepChecks) SaveApproved(n int) error {
-	return c.e.saveApproved(c.root, n, c.stdout)
+	if err := c.e.saveApproved(c.root, n, c.stdout); err != nil {
+		return err
+	}
+	// saveApproved keeps the approval when it refuses to save the draft, and
+	// a build session would start without the plan.
+	if _, err := os.Stat(filepath.Join(c.root, filepath.FromSlash(approvalFile(n)))); err == nil {
+		return fmt.Errorf("#%d's approved plan stays unsaved in %s", n, draftFile(n))
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(c.root, filepath.FromSlash(planFile(n))))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := checkRendered(c.root, n, planFile(n), data); err != nil {
+		return fmt.Errorf("#%d: %v", n, err)
+	}
+	return nil
 }
 
 func (c *stepChecks) HasBranch(dir string) (bool, error) {

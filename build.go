@@ -40,7 +40,7 @@ func newBuildCmd(e *env) *cobra.Command {
 
 const buildSynopsis = "bot-sessions build (--all | N...)"
 
-const buildHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. build runs bot-sessions approve on the named issues, then opens a build session for each issue that approve accepted. Run inside the plan session that it replaces, build approves the plan, waits for the session's turn to end, ends the session, and then runs bot-sessions N in the session's tab."
+const buildHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. build runs bot-sessions approve on the named issues, then opens a build session for each issue that approve accepted. approve refuses a draft that differs from the rendering of plans/N.json, and build refuses a saved plans/N.md that differs from it. Run inside the plan session that it replaces, build approves the plan, waits for the session's turn to end, ends the session, and then runs bot-sessions N in the session's tab."
 
 const buildUsage = "usage: " + buildSynopsis
 
@@ -164,7 +164,7 @@ func (e *env) readyToBuild(issues []int, all bool, stdout io.Writer) (ready, onB
 			fmt.Fprintf(stdout, "#%d has no recorded plan session\n", n)
 		}
 	}
-	planned, current, err := e.planCurrent(root, candidates, stdout)
+	planned, current, refused, err := e.planCurrent(root, candidates, stdout)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -182,6 +182,7 @@ func (e *env) readyToBuild(issues []int, all bool, stdout io.Writer) (ready, onB
 			onBranch = append(onBranch, n)
 		case current[n]:
 			ready = append(ready, n)
+		case refused[n]:
 		case !planned[n]:
 			fmt.Fprintf(stdout, "#%d is still planning: %s is missing\n", n, planFile(n))
 		default:
@@ -194,37 +195,52 @@ func (e *env) readyToBuild(issues []int, all bool, stdout io.Writer) (ready, onB
 // planCurrent saves each issue's approved draft as its plan file. planned
 // holds the issues whose plan file exists in root, the main worktree, and
 // current holds those whose plan file was saved after the issue last
-// changed.
-func (e *env) planCurrent(root string, issues []int, stdout io.Writer) (planned, current map[int]bool, err error) {
+// changed. refused holds the issues whose plan file differs from the
+// rendering of their plan form, which planCurrent reports.
+func (e *env) planCurrent(root string, issues []int, stdout io.Writer) (planned, current, refused map[int]bool, err error) {
 	saved := map[int]time.Time{}
+	refused = map[int]bool{}
 	var withPlan []int
 	for _, n := range issues {
 		if err := e.saveApproved(root, n, stdout); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
+		path := filepath.Join(root, filepath.FromSlash(planFile(n)))
+		info, err := os.Stat(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		var pathErr *fs.PathError
+		if err := checkRendered(root, n, planFile(n), data); errors.As(err, &pathErr) && !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, nil, err
+		} else if err != nil {
+			fmt.Fprintf(stdout, "#%d is still planning: %v\n", n, err)
+			refused[n] = true
+			continue
 		}
 		saved[n] = info.ModTime()
 		withPlan = append(withPlan, n)
 	}
 	planned, current = map[int]bool{}, map[int]bool{}
 	if len(withPlan) == 0 {
-		return planned, current, nil
+		return planned, current, refused, nil
 	}
 	changed, err := e.fetchChanged(e, root, e.upstreamRemote(root), withPlan)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, n := range withPlan {
 		planned[n] = true
 		current[n] = !saved[n].Before(changed[n])
 	}
-	return planned, current, nil
+	return planned, current, refused, nil
 }
 
 // openBuildSessions opens a build session for each issue, whose plan is

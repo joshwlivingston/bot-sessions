@@ -25,10 +25,7 @@ func runBuildCode(e *env, args ...string) (int, string, string) {
 func TestBuild(t *testing.T) {
 	t.Parallel()
 	e, dir, _, argvs := buildPlans(t, []int{14, 16}, nil)
-	drafts := map[string]string{"14": "# Plan\r\n\r\n- Step one\r\n", "16": "# Plan\n"}
-	for n, body := range drafts {
-		writeFile(t, filepath.Join(dir, "plans", n+".draft.md"), body)
-	}
+	drafts := map[string]string{"14": writeRendered(t, dir, 14, draftFile(14), "Step one"), "16": writeRendered(t, dir, 16, draftFile(16), "Plan")}
 	writeFile(t, filepath.Join(dir, "plans", "14.pr.md"), "feat: old\n\nCloses #14\n")
 	writeFile(t, filepath.Join(dir, "plans", "20.pr.md"), "feat: other\n\nCloses #20\n")
 	setRangeIssues(t, e, 14, 16)
@@ -55,7 +52,7 @@ func TestBuild(t *testing.T) {
 func TestBuildAll(t *testing.T) {
 	t.Parallel()
 	e, dir, _, argvs := buildPlans(t, []int{14, 16}, nil)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	code, stdout, stderr := runBuildCode(e, "--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -71,7 +68,7 @@ func TestBuildAll(t *testing.T) {
 func TestBuildHandsOffInsidePlanSession(t *testing.T) {
 	e, dir, pids, argvs := buildPlans(t, []int{14}, nil)
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runBuildCode(e, "14")
@@ -173,7 +170,7 @@ func TestBuildRejectsArguments(t *testing.T) {
 func TestBuildRecordedPlanWithoutGitHub(t *testing.T) {
 	t.Parallel()
 	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	setPRs(t, e, nil, errors.New("gh is offline"))
 	code, stdout, stderr := runBuildCode(e, "14", "20")
 	if code != 1 || !strings.HasPrefix(stdout, "approved #14\n") || stderr != "bot-sessions build: gh is offline\n" {
@@ -187,7 +184,7 @@ func TestBuildRecordedPlanWithoutGitHub(t *testing.T) {
 func TestBuildInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
 	t.Parallel()
 	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	wt := worktreeOf(t, e, 14)
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
 	setPRs(t, e, nil, errors.New("gh is offline"))
@@ -259,7 +256,7 @@ func buildPlans(t *testing.T, issues, saved []int) (*env, string, map[int]sleepe
 		}
 	}
 	for _, n := range saved {
-		writeFile(t, filepath.Join(dir, "plans", strconv.Itoa(n)+".md"), "# Plan\n")
+		writeRendered(t, dir, n, planFile(n), "Plan")
 	}
 	return e, dir, pids, argvs
 }
@@ -469,8 +466,7 @@ func TestBuildSessionsInsidePlanWorktreeNamesEveryIssue(t *testing.T) {
 func TestBuildSessionsSavesApprovedDraft(t *testing.T) {
 	t.Parallel()
 	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
-	draft := filepath.Join(dir, "plans", "14.draft.md")
-	writeFile(t, draft, "# Plan\r\n\r\n- Step one\r\n")
+	rendered := writeRendered(t, dir, 14, draftFile(14), "Step one")
 	if code, _, stderr := runApproveCode(e, "14"); code != 0 {
 		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -485,7 +481,7 @@ func TestBuildSessionsSavesApprovedDraft(t *testing.T) {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 	plan := filepath.Join(dir, "plans", "14.md")
-	if got, err := os.ReadFile(plan); err != nil || string(got) != "# Plan\r\n\r\n- Step one\r\n" {
+	if got, err := os.ReadFile(plan); err != nil || string(got) != rendered {
 		t.Errorf("plans/14.md = %q, %v, want the draft's bytes", got, err)
 	}
 	if info, err := os.Stat(plan); err != nil || !info.ModTime().Equal(approved.ModTime()) {
@@ -512,7 +508,7 @@ func TestBuildSessionsKeepsUnsavedApproval(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e, dir, pids, argvs := buildPlans(t, []int{14}, nil)
 			draft := filepath.Join(dir, "plans", "14.draft.md")
-			writeFile(t, draft, "# Plan\n")
+			writeRendered(t, dir, 14, draftFile(14), "Plan")
 			if code, _, stderr := runApproveCode(e, "14"); code != 0 {
 				t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 			}
@@ -540,7 +536,7 @@ func TestBuildSessionsKeepsUnsavedApproval(t *testing.T) {
 func TestBuildSavesApprovedDraft(t *testing.T) {
 	t.Parallel()
 	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	if code, _, stderr := runApproveCode(e, "14"); code != 0 {
 		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -565,7 +561,7 @@ func TestBuildSavesApprovedDraft(t *testing.T) {
 func writeApprovedDraft(t *testing.T, dir string, n int) {
 	t.Helper()
 	draft := filepath.Join(dir, filepath.FromSlash(draftFile(n)))
-	writeFile(t, draft, "# Plan\n")
+	writeRendered(t, dir, n, draftFile(n), "Plan")
 	writeFile(t, filepath.Join(dir, filepath.FromSlash(approvalFile(n))), hashObject(t, draft)+"\n")
 }
 
@@ -573,7 +569,7 @@ func TestBuildSessionsRemovesApprovalWithoutDraft(t *testing.T) {
 	t.Parallel()
 	e, dir, _, _ := buildPlans(t, []int{14}, nil)
 	draft := filepath.Join(dir, "plans", "14.draft.md")
-	writeFile(t, draft, "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	if code, _, stderr := runApproveCode(e, "14"); code != 0 {
 		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -614,7 +610,7 @@ func TestBuildSessionsKeepsRestartedPlanSessionWorktree(t *testing.T) {
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
 	commitAll(t, wt, "work")
 	head := mustGit(t, wt, "rev-parse", "HEAD")
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan 14\n")
+	plan14 := writeRendered(t, dir, 14, draftFile(14), "Plan 14")
 	if code, _, stderr := runApproveCode(e, "14"); code != 0 {
 		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -631,7 +627,7 @@ func TestBuildSessionsKeepsRestartedPlanSessionWorktree(t *testing.T) {
 	if got := mustGit(t, wt, "rev-parse", "HEAD"); got != head {
 		t.Errorf("HEAD = %q, want %q", got, head)
 	}
-	if got := readFile(t, filepath.Join(dir, "plans", "14.md")); got != "# Plan 14\n" {
+	if got := readFile(t, filepath.Join(dir, "plans", "14.md")); got != plan14 {
 		t.Errorf("plans/14.md = %q, want the approved draft", got)
 	}
 	if !pids[14].running() {
@@ -753,7 +749,7 @@ func TestBuildSessionsFromWorktreeBuildsMainPlan(t *testing.T) {
 	want := filepath.Join(mainWT, ".bot-sessions", "worktrees", "issue-12")
 	wrapper := startSleeper(t)
 	setWrapper(t, e, want, wrapper.pid, wrapper.started)
-	writeFile(t, filepath.Join(mainWT, "plans", "12.md"), "# Plan\n")
+	writeRendered(t, mainWT, 12, planFile(12), "Plan")
 	code, stdout, stderr := runBuildSessions(e, "12")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -776,7 +772,7 @@ func TestBuildValidatesAgentsBeforeApproval(t *testing.T) {
 	t.Parallel()
 	e, dir, _, tabs := buildPlans(t, []int{14, 16}, nil)
 	for _, n := range []int{14, 16} {
-		writeFile(t, filepath.Join(dir, draftFile(n)), "# Plan\n")
+		writeRendered(t, dir, n, draftFile(n), "Plan")
 	}
 	if _, err := e.updateRecord(worktreeOf(t, e, 16), func(r *session.Session) { r.Agent = "codex" }); err != nil {
 		t.Fatal(err)
@@ -807,7 +803,7 @@ func TestCodexBuildHandOff(t *testing.T) {
 			wrapper := startSleeper(t)
 			setWrapper(t, e, wt, wrapper.pid, wrapper.started)
 			t.Setenv(worktreeEnv, wt)
-			writeFile(t, filepath.Join(root, "plans", "14.draft.md"), "# Approved")
+			approved := writeRendered(t, root, 14, draftFile(14), "Approved")
 			stop := func() {
 				input := turnInput("Stop", wt, "Done.")
 				if tc.from == "codex" {
@@ -848,9 +844,74 @@ func TestCodexBuildHandOff(t *testing.T) {
 			if len(*tabs) != 1 || prompts(*tabs) != "build 14" || !slices.Contains((*tabs)[0], tc.to) || slices.Contains((*tabs)[0], "--model") {
 				t.Fatalf("tabs %q", *tabs)
 			}
-			if got := readFile(t, filepath.Join(root, "plans", "14.md")); got != "# Approved" {
+			if got := readFile(t, filepath.Join(root, "plans", "14.md")); got != approved {
 				t.Fatalf("plan %q", got)
 			}
 		})
 	}
+}
+
+func TestBuildRefusesUnrenderedPlan(t *testing.T) {
+	t.Parallel()
+	const missing = "plans/14.json is missing; write the plan form there and run bot-sessions render-plan 14"
+	t.Run("hand-written draft", func(t *testing.T) {
+		e, dir, pids, argvs := buildPlans(t, []int{14}, nil)
+		writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+		code, stdout, stderr := runBuildCode(e, "14")
+		want := "#14 stays unapproved: " + missing + "\n#14 is still planning: plans/14.md is missing\nno plan session is ready to continue\n"
+		if code != 0 || stdout != want {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+		}
+		if len(*argvs) != 0 || !pids[14].running() {
+			t.Errorf("commands = %q, want none and a running plan session", *argvs)
+		}
+	})
+	t.Run("form edited after approval", func(t *testing.T) {
+		e, dir, pids, argvs := buildPlans(t, []int{14}, nil)
+		writeRendered(t, dir, 14, draftFile(14), "Plan")
+		if code, _, stderr := runApproveCode(e, "14"); code != 0 {
+			t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
+		}
+		writeFile(t, filepath.Join(dir, "plans", "14.json"), planForm("Other"))
+		code, stdout, stderr := runBuildSessions(e, "14")
+		want := "#14's approved plan stays unsaved: plans/14.draft.md differs from the rendering of plans/14.json; run bot-sessions render-plan 14\n#14 is still planning: plans/14.md is missing\nno plan session is ready to continue\n"
+		if code != 0 || stdout != want {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+		}
+		if got, want := planFiles(t, dir), "14.approved, 14.draft.md"; got != want {
+			t.Errorf("plan files = %q, want %q", got, want)
+		}
+		if len(*argvs) != 0 || !pids[14].running() {
+			t.Errorf("commands = %q, want none and a running plan session", *argvs)
+		}
+	})
+	t.Run("unreadable form", func(t *testing.T) {
+		e, dir, _, argvs := buildPlans(t, []int{14}, []int{14})
+		form := filepath.Join(dir, "plans", "14.json")
+		if err := os.Remove(form); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(form, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		code, stdout, stderr := runBuildSessions(e, "14")
+		if code != 1 || !strings.Contains(stderr, "14.json") || strings.Contains(stdout, "still planning") {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and the read error", code, stdout, stderr)
+		}
+		if len(*argvs) != 0 {
+			t.Errorf("commands = %q, want none", *argvs)
+		}
+	})
+	t.Run("hand-written plan file", func(t *testing.T) {
+		e, dir, pids, argvs := buildPlans(t, []int{14}, nil)
+		writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
+		code, stdout, stderr := runBuildSessions(e, "14")
+		want := "#14 is still planning: " + missing + "\nno plan session is ready to continue\n"
+		if code != 0 || stdout != want {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+		}
+		if len(*argvs) != 0 || !pids[14].running() {
+			t.Errorf("commands = %q, want none and a running plan session", *argvs)
+		}
+	})
 }

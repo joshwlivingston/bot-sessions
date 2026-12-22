@@ -35,6 +35,8 @@ var ErrApproval = errors.New("this command needs fresh maintainer approval in a 
 type Call struct {
 	Session, Turn, ID, Event string
 	Command, Cwd, Shell      string
+	// Transcript is the path of the session's Codex rollout.
+	Transcript string
 }
 
 // Grant is a call and the bot-sessions commands that the maintainer

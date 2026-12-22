@@ -63,6 +63,7 @@
               "event": "PreToolUse",
               "id": "${tool_use_id}",
               "session": "${session_id}",
+              "transcript": "${transcript_path}",
               "turn": "${turn_id}"
             },
             "server": "bot_sessions",
