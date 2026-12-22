@@ -24,8 +24,8 @@ The agent writes issues and pull requests, and pushes with `bot-sessions submit 
 
 Each bot-sessions command that acts for the maintainer runs through the run tool of the bot-sessions MCP server, and never from a shell in a session. The run tool's description lists these commands. In a session, such a command run from a shell or a script refuses and names the run tool.
 
-- Show the command line in chat in a fenced code block first, such as `bot-sessions -C C:\projects\app merge 157`.
-- Then call the run tool. Set `dir` to the folder that the command runs in, and `args` to the words after `bot-sessions`, such as `["-C", "C:\projects\app", "merge", "157"]`.
+- Show the command line in chat in a fenced code block first, such as `bot-sessions -C C:/projects/app merge 157`.
+- Then call the run tool. Set `dir` to the folder that the command runs in, and `args` to the words after `bot-sessions`, such as `["-C", "C:/projects/app", "merge", "157"]`.
 - The run tool asks the maintainer before the command runs. Claude Code shows its permission prompt, and Codex CLI shows a form.
 - The run tool returns the command's exit code and output.
 

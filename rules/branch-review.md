@@ -7,7 +7,7 @@ A review session checks the branch against #N and every issue that its PR closes
     - Finish each unmet criterion in a new commit.
     - Remove each change outside every criterion in a new commit, and send it to `bot-sessions draft`.
     - Decline a finding with a one-line reason when it names an exempt change, misreads a criterion, or asks for a criterion that the branch can't meet. Record the reason with `roborev comment <id> "<reason>"`. The PR lists each declined unmet criterion as a deviation.
-    - When the plan is wrong, run `bot-sessions -C <main worktree> restart N --mode plan --reason "<text>"`. When a finding needs planned work that the build session left undone, run the same command with `--mode build`. Show the command in a fenced code block first.
+    - When the plan is wrong, run `bot-sessions -C <main worktree> restart N --mode plan --reason "<text>"` with the [run tool](#the-run-tool). When a finding needs planned work that the build session left undone, run the same command with `--mode build`. Show the command in a fenced code block first.
 3. On `Verdict: fail` in the PR review, fix each finding in `plans/N.pr.md` in the main worktree, or decline it with a one-line reason. Record the reason with `roborev comment <id> "<reason>"`.
 4. Run `roborev close <id>` for each review.
 5. Run `roborev list --open`, and resolve or close everything on the branch. Run the [Before opening a PR](#checklists) checklist.
@@ -22,7 +22,7 @@ A review session checks the branch against #N and every issue that its PR closes
     - Evidence, such as CI runs, comes after that list.
     - After the message, run the command that closes the session, as [Draft, plan, build, review](#draft-plan-build-review) describes.
 
-A Stop hook lets the turn end only after both branch reviews of HEAD, the diff review and the PR review, are done and closed, the PR's CI run on HEAD passed, and the PR merges without conflicts. When a review job ends with status `failed`, the maintainer's approved `bot-sessions review-gate --skip <id>` counts in place of that review. After `restart`, the turn ends without a branch review of HEAD.
+A Stop hook lets the turn end only after both branch reviews of HEAD, the diff review and the PR review, are done and closed, the PR's CI run on HEAD passed, and the PR merges without conflicts. When a review job ends with status `failed`, the maintainer's approved `bot-sessions review-gate --skip <id>`, which the session runs with the [run tool](#the-run-tool), counts in place of that review. After `restart`, the turn ends without a branch review of HEAD.
 
 ### Restart after a fix
 
