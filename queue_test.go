@@ -771,6 +771,46 @@ func TestQueueRefreshRunsUnblockedIssues(t *testing.T) {
 	}
 }
 
+func TestQueueReviewsPassedPullRequest(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"--refresh", "--poll"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			e := newQueueEnv(t)
+			setStages(t, e, map[int]gh.MergeTarget{
+				61: openIssue,
+				62: {State: "OPEN", OpenPRs: []int{30}},
+				63: {State: "OPEN", OpenPRs: []int{31}},
+			}, []gh.Issue{issue(61), issue(62), issue(63)}, 30, 31)
+			addRecord(t, e, session.Session{Issue: 63, Mode: "review", Worktree: filepath.Join(t.TempDir(), "wt-63")})
+			ran := recordCommands(t, e)
+			setQueue(t, e, 61, 62, 63)
+			var code int
+			var stdout, stderr string
+			if mode == "--poll" {
+				code, stdout, stderr = runPoll(t, e, 1)
+			} else {
+				code, stdout, stderr = runQueueCode(e, mode)
+			}
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			want := []string{"plan 61 without asking", "review 62 without asking", "restart --mode review 63 without asking"}
+			if !slices.Equal(*ran, want) {
+				t.Errorf("commands = %q, want %q", *ran, want)
+			}
+			for _, want := range []string{"bot-sessions review 62\n", "bot-sessions restart --mode review 63\n"} {
+				if !strings.Contains(stdout, want) {
+					t.Errorf("stdout = %q, want it to hold %q", stdout, want)
+				}
+			}
+			if strings.Contains(stdout, "merge") {
+				t.Errorf("stdout = %q, want it without a merge", stdout)
+			}
+		})
+	}
+}
+
 func TestQueueRefreshLeavesPollerAsItIs(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)
