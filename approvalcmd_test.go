@@ -412,9 +412,9 @@ func TestChangedDraftAndSessionMode(t *testing.T) {
 	e := testEnv(t, dir)
 	calls := fakeGh(t, e, nil, nil)
 	writeFile(t, filepath.Join(dir, "body.md"), "first")
-	d := approval.Evaluate("bot-sessions issue --repo o/r --title T --body-file body.md", "", dir, "draft", "", approvalCommands(), nil)
-	if len(d.Actions) != 1 || !approval.Matches(d.Actions[0], "", approvalCommands(), dir, d.Actions[0].Args, "draft", nil) {
-		t.Fatalf("unchanged: %+v", d)
+	a, err := approval.Describe(dir, []string{"issue", "--repo", "o/r", "--title", "T", "--body-file", "body.md"}, "draft", approvalCommands(), nil)
+	if err != nil || !approval.Matches(a, "", approvalCommands(), dir, a.Args, "draft", nil) {
+		t.Fatalf("unchanged: %+v, %v", a, err)
 	}
 	req := issueflags.Request{Repo: "o/r", Title: "T", BodyFile: "body.md"}
 	e.liveSession, e.liveMode = true, "build"
@@ -422,7 +422,7 @@ func TestChangedDraftAndSessionMode(t *testing.T) {
 	if code := e.runIssue(req, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "bot-sessions draft") || len(*calls) != 0 {
 		t.Fatalf("forged mode: %s %v", stderr.String(), *calls)
 	}
-	e.liveMode, e.approved = "draft", &d.Actions[0]
+	e.liveMode, e.approved = "draft", &a
 	writeFile(t, filepath.Join(dir, "body.md"), "second")
 	stderr.Reset()
 	if approval.Matches(*e.approved, "", approvalCommands(), dir, e.approved.Args, "draft", nil) || e.runIssue(req, io.Discard, &stderr) != 1 || !strings.Contains(stderr.String(), "fresh maintainer approval") || len(*calls) != 0 {

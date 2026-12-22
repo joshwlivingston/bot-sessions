@@ -1,9 +1,0 @@
-Action: bot-sessions issue
-Warning: PowerShell splits an argument that holds a double quote, so the command may file something other than this prompt shows
-Repository: o/r
-Title: a "b" c
-Labels: bot-sessions
-Body (from body.md):
-Line one.
-
-- item
