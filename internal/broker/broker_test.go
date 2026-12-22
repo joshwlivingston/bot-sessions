@@ -33,12 +33,14 @@ func (s stub) HelperPrograms() []string { return s.helpers }
 var (
 	helped = stub{name: "codex", helpers: []string{"codex", "node"}}
 	agents = []agent.Agent{stub{name: "claude"}, helped}
+	// testCommands lets draft run without a prompt, and asks before the rest.
+	testCommands = approval.Commands{"draft": {NoApproval: true}}
 )
 
 func TestOneUse(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	b := &Broker{agent: helped, shell: "bash", mode: "build", tickets: map[string]*ticket{}}
+	b := &Broker{agent: helped, shell: "bash", mode: "build", commands: testCommands, tickets: map[string]*ticket{}}
 	call := Call{Session: "s", Turn: "t", Event: "PreToolUse", ID: "one", Cwd: dir, Command: "bot-sessions build 4", Shell: "bash"}
 	a := approval.Action{Dir: dir, Args: []string{"build", "4"}}
 	issue := func() Request {
@@ -108,7 +110,7 @@ func TestBranchBuildTicket(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	b := &Broker{agent: helped, shell: "bash", mode: "build", tickets: map[string]*ticket{}}
+	b := &Broker{agent: helped, shell: "bash", mode: "build", commands: testCommands, tickets: map[string]*ticket{}}
 	call := Call{Session: "s", Turn: "t", Event: "PreToolUse", ID: "one", Cwd: dir, Command: "x", Shell: "bash"}
 	parent := runner.Process{PID: 17, Start: 231}
 	lineage := []runner.Process{{PID: 21, Start: 232, Name: branch}, parent}
@@ -162,7 +164,7 @@ func TestBranchBuild(t *testing.T) {
 		}
 		return
 	}
-	b, err := NewBroker(stub{name: "claude"}, "build", os.Args[0])
+	b, err := NewBroker(stub{name: "claude"}, "build", os.Args[0], testCommands)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +311,7 @@ func TestRunnerProcess(t *testing.T) {
 	t.Setenv("BOT_SESSIONS_TEST_CHILD", "")
 	t.Setenv("SHELL", "/missing/login-shell")
 	dir := t.TempDir()
-	b, err := NewBroker(helped, "build", os.Args[0])
+	b, err := NewBroker(helped, "build", os.Args[0], testCommands)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +488,7 @@ func TestDirectBroker(t *testing.T) {
 			t.Fatalf("plan 4: %v, want ErrApproval", err)
 		}
 	case "server":
-		b, err := NewDirect(helped, os.Getenv("BOT_SESSIONS_TEST_EXE"))
+		b, err := NewDirect(helped, os.Getenv("BOT_SESSIONS_TEST_EXE"), testCommands)
 		if err != nil {
 			t.Fatal(err)
 		}

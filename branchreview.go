@@ -19,7 +19,7 @@ func newReviewBranchCmd(e *env) *cobra.Command {
 		Short:       summary,
 		Long:        summary + "\n\nA review session runs this command in the issue's worktree. roborev reviews the diff from the upstream remote's default branch to HEAD. The branch needs one open pull request. The review checks the diff against each issue's body and comments, for every issue that the pull request closes and the session's issue. The review's prompt holds the pull request's branch, title and body. A second review checks the pull request's title and body against the diff, the issues and the \"Pull requests\" rules.",
 		Hidden:      true,
-		Annotations: toolsAnnotation("git", "gh", "roborev"),
+		Annotations: withoutApproval(toolsAnnotation("git", "gh", "roborev")),
 		RunE:        runE(e.runReviewBranch),
 	}
 	addReviewerArgsFlag(cmd, e)

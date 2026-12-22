@@ -22,6 +22,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -57,6 +58,7 @@ type Broker struct {
 	owner, wrapper, agentProc runner.Process
 	agent                     agent.Agent
 	mode, shell, self         string
+	commands                  approval.Commands
 	mu                        sync.Mutex
 	helper                    net.Conn
 	issued                    bool
@@ -64,8 +66,9 @@ type Broker struct {
 }
 
 // NewBroker starts listening for a's session in mode. self is the
-// bot-sessions program that runs an approved command.
-func NewBroker(a agent.Agent, mode, self string) (*Broker, error) {
+// bot-sessions program that runs an approved command, and commands are its
+// approval declarations.
+func NewBroker(a agent.Agent, mode, self string, commands approval.Commands) (*Broker, error) {
 	p, err := runner.Self()
 	if err != nil {
 		return nil, err
@@ -74,7 +77,7 @@ func NewBroker(a agent.Agent, mode, self string) (*Broker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Broker{Listener: l, owner: p, wrapper: p, agent: a, mode: mode, self: self, shell: Shell(), tickets: map[string]*ticket{}}, nil
+	return &Broker{Listener: l, owner: p, wrapper: p, agent: a, mode: mode, self: self, commands: commands, shell: Shell(), tickets: map[string]*ticket{}}, nil
 }
 
 // DirectKey is the endpoint of the direct broker that serves the agent
@@ -84,8 +87,8 @@ func DirectKey(p runner.Process) string { return "direct-" + p.Key() }
 // NewDirect starts the broker of a session that bot-sessions didn't open.
 // a's process, which started this one, takes the wrapper's place, and the
 // session lacks a mode. self is the bot-sessions program that runs an
-// approved command.
-func NewDirect(a agent.Agent, self string) (*Broker, error) {
+// approved command, and commands are its approval declarations.
+func NewDirect(a agent.Agent, self string, commands approval.Commands) (*Broker, error) {
 	chain, err := runner.Ancestry(os.Getpid())
 	if len(chain) < 2 || chain[1].Program() != a.Name() || len(a.HelperPrograms()) == 0 {
 		return nil, fmt.Errorf("couldn't verify that %s started the approval server: %v", a.Name(), err)
@@ -94,7 +97,7 @@ func NewDirect(a agent.Agent, self string) (*Broker, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &Broker{Listener: l, owner: chain[0], agentProc: chain[1], agent: a, self: self, shell: Shell(), tickets: map[string]*ticket{}}
+	b := &Broker{Listener: l, owner: chain[0], agentProc: chain[1], agent: a, self: self, commands: commands, shell: Shell(), tickets: map[string]*ticket{}}
 	go b.serve()
 	return b, nil
 }
@@ -317,7 +320,13 @@ func (b *Broker) consume(r Request, chain []runner.Process, same bool) Response 
 		if !same {
 			mode = session.SetupMode
 		}
-		if len(b.agent.HelperPrograms()) == 0 || !approval.Protected(r.Args[0], r.Args, mode, r.Skip) {
+		name := r.Args[0]
+		if strings.HasPrefix(name, "-") || issuerange.IsArg(name) {
+			// A flag or an issue before any command word names the root
+			// command.
+			name = ""
+		}
+		if len(b.agent.HelperPrograms()) == 0 || !b.commands[name].Protected(name, r.Args, mode, r.Skip) {
 			return Response{OK: true, Mode: b.mode, Self: b.self}
 		}
 		for _, t := range b.tickets {

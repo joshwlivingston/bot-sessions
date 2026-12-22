@@ -15,11 +15,6 @@ import (
 // inherit Claude Code's environment, which the agent's shell can't change.
 const ModeEnv = runner.ModeEnv
 
-// HandOffCommands are the bot-sessions commands that a ready session hands
-// its tab to. bot-sessions records the command, and the session's tab runs
-// it after a turn that ends with the session ready.
-var HandOffCommands = []string{"build", "end", "plan", "restart", "review"}
-
 // WorktreesFolder holds one worktree per session, relative to the main
 // worktree.
 const WorktreesFolder = ".bot-sessions/worktrees"
