@@ -209,15 +209,15 @@ func TestReviewHandOffKeepsProviderArgs(t *testing.T) {
 	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper.pid, AgentPID: claude.pid, Worktree: wt, Started: claude.started})
 	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
-	code, stdout, stderr := runReviewCode(e, "14", "--provider-args", "--model opus")
-	if want := `then bot-sessions review 14 --provider-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
+	code, stdout, stderr := runReviewCode(e, "14", "--agent-args", "--model opus")
+	if want := `then bot-sessions review 14 --agent-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
 	}
 	records, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"review", "14", "--provider-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next(), want) {
+	if want := []string{"review", "14", "--agent-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next(), want) {
 		t.Fatalf("records = %+v, want the build session with next command %q", records, want)
 	}
 
@@ -621,7 +621,7 @@ func TestSwitchProviderForReview(t *testing.T) {
 			addRecord(t, e, session.Session{Provider: from, Issue: 14, Mode: "build", WrapperPID: wrapper.pid, Worktree: wt, Started: wrapper.started})
 			readyReviews(t, e, wt)
 			t.Setenv(worktreeEnv, wt)
-			if code, _, diag := runReviewCode(e, "14", "--provider", to); code != 0 {
+			if code, _, diag := runReviewCode(e, "14", "--agent", to); code != 0 {
 				t.Fatal(diag)
 			}
 			input := turnInput("Stop", wt, "Done.")

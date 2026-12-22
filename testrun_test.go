@@ -369,7 +369,7 @@ func TestTestProviderNeedsDraft(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	recordDrafts(e)
-	if code, _, stderr := runTestCmd(t, e, "--provider", "codex"); code != 2 || stderr != "bot-sessions test: --provider and --provider-args need --draft\nusage: "+testSynopsis+"\n" {
+	if code, _, stderr := runTestCmd(t, e, "--agent", "codex"); code != 2 || stderr != "bot-sessions test: --agent and --agent-args need --draft\nusage: "+testSynopsis+"\n" {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
 }
@@ -385,7 +385,7 @@ func TestTestDraftForFailedRun(t *testing.T) {
 	top := filepath.FromSlash(strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel")))
 	drafts := recordDrafts(e)
 	e.lookPath = missingTool("claude")
-	if code, _, stderr := runTestCmd(t, e, "--draft", "--provider", "codex"); code != 1 {
+	if code, _, stderr := runTestCmd(t, e, "--draft", "--agent", "codex"); code != 1 {
 		t.Fatalf("exit code = %d, want 1; stderr %q", code, stderr)
 	}
 	if len(*drafts) != 1 {
@@ -483,7 +483,7 @@ func TestStartDraftRunsDraftWithoutSessionVariables(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 9 || !slices.Equal(got[:4], []string{"-C", dir, "draft", "--file"}) || !slices.Equal(got[5:], []string{"--provider", "codex", "--provider-args", "--model example"}) {
+	if len(got) != 9 || !slices.Equal(got[:4], []string{"-C", dir, "draft", "--file"}) || !slices.Equal(got[5:], []string{"--agent", "codex", "--agent-args", "--model example"}) {
 		t.Fatalf("args = %q, want -C %s draft --file FILE with the Codex provider and model", got, dir)
 	}
 	if _, err := os.Stat(got[4]); !os.IsNotExist(err) {

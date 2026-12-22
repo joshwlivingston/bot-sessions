@@ -281,15 +281,15 @@ func TestReviewerProvider(t *testing.T) {
 	f.install(t, e)
 	for _, tc := range []struct{ provider, args, problem string }{
 		{"other", "", "choose claude or codex"},
-		{"claude", "--agent=codex", "either --reviewer-provider"},
+		{"claude", "--agent=codex", "either --reviewer-agent"},
 	} {
-		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-provider", tc.provider, "--reviewer-args", tc.args); code == 0 || !strings.Contains(stderr, tc.problem) || len(f.runs) != 0 {
+		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-agent", tc.provider, "--reviewer-args", tc.args); code == 0 || !strings.Contains(stderr, tc.problem) || len(f.runs) != 0 {
 			t.Fatalf("runs %v, stderr %q", f.runs, stderr)
 		}
 	}
 	for _, args := range []string{"--agent codex", "--agent=codex"} {
 		f.runs = nil
-		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-provider", "codex", "--reviewer-args", args); code != 0 || len(f.runs) != 2 {
+		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-agent", "codex", "--reviewer-args", args); code != 0 || len(f.runs) != 2 {
 			t.Fatalf("runs %v, stderr %q", f.runs, stderr)
 		}
 		for _, r := range f.runs {
@@ -300,7 +300,7 @@ func TestReviewerProvider(t *testing.T) {
 	}
 	for provider, name := range map[string]string{"claude": "claude-code", "codex": "codex"} {
 		f.runs = nil
-		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-provider", provider, "--reviewer-args", "--model test"); code != 0 || len(f.runs) != 2 {
+		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-agent", provider, "--reviewer-args", "--model test"); code != 0 || len(f.runs) != 2 {
 			t.Fatalf("runs %v, stderr %q", f.runs, stderr)
 		}
 		for _, r := range f.runs {

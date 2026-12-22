@@ -372,6 +372,27 @@ func TestProviderRecord(t *testing.T) {
 	}
 }
 
+func TestLegacyAgentFlags(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ next, want []string }{
+		{[]string{"build", "7", "--provider", "codex", "--provider-args=--model opus"}, []string{"build", "7", "--agent", "codex", "--agent-args=--model opus"}},
+		{[]string{"review", "7", "--provider=codex", "--provider-args", "--model opus"}, []string{"review", "7", "--agent=codex", "--agent-args", "--model opus"}},
+		{[]string{"build", "7", "--agent", "codex", "--agent-args", "--model opus"}, []string{"build", "7", "--agent", "codex", "--agent-args", "--model opus"}},
+	} {
+		data, err := json.Marshal(map[string]any{"issue": 7, "next": tc.next})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s Session
+		if err := json.Unmarshal(data, &s); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Next(); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("Next() = %q, want %q", got, tc.want)
+		}
+	}
+}
+
 func TestRemindHandOff(t *testing.T) {
 	t.Parallel()
 	s := &Session{Issue: 7, Mode: "plan"}

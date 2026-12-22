@@ -208,7 +208,7 @@ func TestProviderPrerequisites(t *testing.T) {
 		if tt.version != "" {
 			e.toolVersion = fakeVersionOutput("codex", tt.version)
 		}
-		code, _, stderr := runPlanCode(e, "14", "--provider", tt.provider)
+		code, _, stderr := runPlanCode(e, "14", "--agent", tt.provider)
 		if tt.want == "" {
 			if code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], tt.provider) {
 				t.Errorf("provider %s: %v %s", tt.provider, *tabs, stderr)

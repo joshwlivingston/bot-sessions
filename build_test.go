@@ -767,7 +767,7 @@ func TestBuildValidatesProvidersBeforeApproval(t *testing.T) {
 	if _, err := e.updateRecord(worktreeOf(t, e, 16), func(r *session.Session) { r.Provider = "codex" }); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, stderr := runBuildCode(e, "--all", "--provider-args", "--model 'opus"); code == 0 || !strings.Contains(stderr, "--provider-args has an unclosed") || len(*tabs) != 0 || planFiles(t, dir) != "14.draft.md, 16.draft.md" {
+	if code, _, stderr := runBuildCode(e, "--all", "--agent-args", "--model 'opus"); code == 0 || !strings.Contains(stderr, "--agent-args has an unclosed") || len(*tabs) != 0 || planFiles(t, dir) != "14.draft.md, 16.draft.md" {
 		t.Fatalf("stderr %q, tabs %q, plans %s", stderr, *tabs, planFiles(t, dir))
 	}
 	if code, _, stderr := runBuildCode(e, "--all"); code != 0 || len(*tabs) != 2 || !slices.Contains((*tabs)[0], "claude") || !slices.Contains((*tabs)[1], "codex") {
@@ -781,7 +781,7 @@ func TestCodexBuildHandOff(t *testing.T) {
 			root := newStartRepo(t)
 			e := testEnv(t, root)
 			tabs := fakeStart(t, e, "windows")
-			if code, _, diag := runPlanCode(e, "14", "--provider", tc.from, "--provider-args", "--model old"); code != 0 {
+			if code, _, diag := runPlanCode(e, "14", "--agent", tc.from, "--agent-args", "--model old"); code != 0 {
 				t.Fatal(diag)
 			}
 			if len(*tabs) != 1 || !slices.Contains((*tabs)[0], "old") {
@@ -809,7 +809,7 @@ func TestCodexBuildHandOff(t *testing.T) {
 			}
 			args := []string{"14"}
 			if tc.to != tc.from {
-				args = append(args, "--provider", tc.to)
+				args = append(args, "--agent", tc.to)
 			}
 			if code, _, diag := runBuildCode(e, args...); code != 0 {
 				t.Fatal(diag)

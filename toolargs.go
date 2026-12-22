@@ -81,26 +81,26 @@ type providerOptions struct {
 
 func addProviderFlags(cmd *cobra.Command, e *env) {
 	f := cmd.Flags()
-	choice := f.String("provider", "", "choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/")
+	choice := f.String("agent", "", "choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/")
 	help := `pass flags to each session this command opens as one quoted argument, such as "--model opus"`
 	if cmd.Name() == "queue" {
 		help = "with --refresh, " + help
 	}
-	f.String("provider-args", "", help)
+	f.String("agent-args", "", help)
 	cmd.PreRunE = func(*cobra.Command, []string) error {
 		e.providerOptions = providerOptions{provider: *choice}
-		if f.Changed("provider") {
+		if f.Changed("agent") {
 			if err := validateAgent(*choice); err != nil {
 				return err
 			}
 		}
-		e.argsSet = f.Changed("provider-args")
+		e.argsSet = f.Changed("agent-args")
 		if !e.argsSet {
 			return nil
 		}
-		e.text, _ = f.GetString("provider-args")
+		e.text, _ = f.GetString("agent-args")
 		var err error
-		e.extra, err = splitWords("--provider-args", e.text)
+		e.extra, err = splitWords("--agent-args", e.text)
 		return err
 	}
 }
@@ -161,12 +161,12 @@ func (e *env) selectedProvider(n int) string {
 // value fails before the review is queued.
 func addReviewerArgsFlag(cmd *cobra.Command, e *env) {
 	var text string
-	reviewer := cmd.Flags().String("reviewer-provider", "", "choose claude or codex for both roborev reviews (default from roborev)")
+	reviewer := cmd.Flags().String("reviewer-agent", "", "choose claude or codex for both roborev reviews (default from roborev)")
 	cmd.Flags().StringVar(&text, "reviewer-args", "", `pass these flags to roborev run, such as "--model gpt-5", as one quoted argument`)
 	cmd.PreRunE = func(*cobra.Command, []string) error {
 		var err error
 		e.reviewerArgs, err = splitWords("--reviewer-args", text)
-		if err != nil || !cmd.Flags().Changed("reviewer-provider") {
+		if err != nil || !cmd.Flags().Changed("reviewer-agent") {
 			return err
 		}
 		if err := validateAgent(*reviewer); err != nil {
@@ -182,7 +182,7 @@ func addReviewerArgsFlag(cmd *cobra.Command, e *env) {
 				continue
 			}
 			if value != name {
-				return fmt.Errorf("choose the reviewer with either --reviewer-provider or --agent in --reviewer-args")
+				return fmt.Errorf("choose the reviewer with either --reviewer-agent or --agent in --reviewer-args")
 			}
 			matched = true
 		}
@@ -204,10 +204,10 @@ func (e *env) withProviderArgs(args []string) []string {
 	}
 	args = slices.Clone(args)
 	if e.provider != "" {
-		args = append(args, "--provider", e.provider)
+		args = append(args, "--agent", e.provider)
 	}
 	if e.text != "" {
-		args = append(args, "--provider-args", e.text)
+		args = append(args, "--agent-args", e.text)
 	}
 	return args
 }
@@ -222,7 +222,7 @@ func (e *env) prepareHandOff(s *step) error {
 		return err
 	}
 	run := *e
-	saved, _ := flags.GetString("provider")
+	saved, _ := flags.GetString("agent")
 	if flags.Changed("claude-args") {
 		saved = defaultAgent
 	}
@@ -233,8 +233,8 @@ func (e *env) prepareHandOff(s *step) error {
 	words := []string{s.args[0]}
 	flags.Visit(func(f *pflag.Flag) {
 		switch f.Name {
-		case "provider":
-		case "provider-args", "claude-args":
+		case "agent":
+		case "agent-args", "claude-args":
 			if !e.argsSet && (e.provider == "" || e.provider == original.selectedProvider(s.issue)) {
 				run.text = f.Value.String()
 			}
@@ -259,9 +259,9 @@ func (e *env) prepareHandOff(s *step) error {
 		}
 		s.provider = name
 		s.providers = append(s.providers, name)
-		line := fmt.Sprintf("  #%d --provider %s", n, name)
+		line := fmt.Sprintf("  #%d --agent %s", n, name)
 		if !e.argsSet && saved == name && run.text != "" {
-			line += " --provider-args " + quoteWords([]string{run.text})
+			line += " --agent-args " + quoteWords([]string{run.text})
 		}
 		choices = append(choices, line)
 	}

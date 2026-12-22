@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
@@ -127,7 +128,7 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 		Error:          r.Error,
 		ready:          r.Ready,
 		prompted:       r.Prompted,
-		next:           r.Next,
+		next:           agentFlags(r.Next),
 		handOff:        r.HandOff,
 		reminded:       r.Reminded,
 		restarted:      r.Restarted,
@@ -135,6 +136,22 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 		filedIssues:    r.FiledIssues,
 	}
 	return nil
+}
+
+// agentFlags returns next with the --provider and --provider-args flags
+// that earlier releases saved renamed to --agent and --agent-args, so the
+// hand-off command still parses.
+func agentFlags(next []string) []string {
+	for i, w := range next {
+		for old, renamed := range map[string]string{"--provider": "--agent", "--provider-args": "--agent-args"} {
+			if w == old {
+				next[i] = renamed
+			} else if v, ok := strings.CutPrefix(w, old+"="); ok {
+				next[i] = renamed + "=" + v
+			}
+		}
+	}
+	return next
 }
 
 // Ready reports whether the session has finished its step's work and waits

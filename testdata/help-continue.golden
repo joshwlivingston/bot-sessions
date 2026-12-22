@@ -26,15 +26,15 @@ Usage:
   bot-sessions continue [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)
 
 Flags:
-  -a, --all                    run the next step for every open issue, every issue with a recorded session and every ready draft session
-  -n, --dry-run                print the commands that continue would run, and run none of them
-  -h, --help                   help for continue
-      --issues-only            leave pull requests out of the numbers and ranges
-  -m, --mode string            run this stage's command for each issue instead: plan, build, review, merge or end
-      --provider string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
-      --provider-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
-      --prs-only               leave issues out of the numbers and ranges
-  -y, --yes                    with --all, run the commands without asking, and skip the opt-in question
+      --agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
+      --agent-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
+  -a, --all                 run the next step for every open issue, every issue with a recorded session and every ready draft session
+  -n, --dry-run             print the commands that continue would run, and run none of them
+  -h, --help                help for continue
+      --issues-only         leave pull requests out of the numbers and ranges
+  -m, --mode string         run this stage's command for each issue instead: plan, build, review, merge or end
+      --prs-only            leave issues out of the numbers and ranges
+  -y, --yes                 with --all, run the commands without asking, and skip the opt-in question
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

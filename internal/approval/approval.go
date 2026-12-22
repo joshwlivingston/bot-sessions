@@ -1416,8 +1416,8 @@ func (g *lineWalk) draftPrompt(c shellCommand, call botSessionsCall, targets *Ta
 	flags := pflag.NewFlagSet("draft", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	file := flags.String("file", "", "")
-	provider := flags.String("provider", "", "")
-	providerArgs := flags.String("provider-args", "", "")
+	provider := flags.String("agent", "", "")
+	providerArgs := flags.String("agent-args", "", "")
 	help := flags.BoolP("help", "h", false, "")
 	err := flags.Parse(args)
 	if err == nil && *help && !expanded {
@@ -1432,10 +1432,10 @@ func (g *lineWalk) draftPrompt(c shellCommand, call botSessionsCall, targets *Ta
 	}
 	p.add("Repository", upstreamRepo(call.dir))
 	if *provider != "" {
-		p.add("Provider", *provider)
+		p.add("Agent", *provider)
 	}
 	if *providerArgs != "" {
-		p.add("Provider flags", *providerArgs)
+		p.add("Agent flags", *providerArgs)
 	}
 	// runDraft refuses the same arguments.
 	switch {
@@ -1694,8 +1694,8 @@ func restartPrompt(c shellCommand, call botSessionsCall, currentMode string) str
 	flags.BoolP("all", "a", false, "")
 	flags.Bool("issues-only", false, "")
 	flags.Bool("prs-only", false, "")
-	flags.String("provider", "", "")
-	flags.String("provider-args", "", "")
+	flags.String("agent", "", "")
+	flags.String("agent-args", "", "")
 	reason := flags.String("reason", "", "")
 	help := flags.BoolP("help", "h", false, "")
 	err := flags.Parse(args)

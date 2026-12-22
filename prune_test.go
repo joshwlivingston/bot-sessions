@@ -52,7 +52,7 @@ func TestPrune(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
-	if code, _, stderr := runPlanCode(e, "12", "14", "16", "--provider", "codex"); code != 0 {
+	if code, _, stderr := runPlanCode(e, "12", "14", "16", "--agent", "codex"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	closedWrapper := startSleeper(t)

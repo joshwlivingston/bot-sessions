@@ -603,7 +603,7 @@ func TestRestartQueuedProvider(t *testing.T) {
 	if code, _, stderr := runRestartCode(e, "14"); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], "codex") {
 		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
 	}
-	if code, _, stderr := runRestartCode(e, "14", "--provider", "claude"); code != 0 || loadQueue(t, e).Providers[14] != "claude" {
+	if code, _, stderr := runRestartCode(e, "14", "--agent", "claude"); code != 0 || loadQueue(t, e).Providers[14] != "claude" {
 		t.Fatalf("queue %v, stderr %q", loadQueue(t, e), stderr)
 	}
 }
@@ -619,7 +619,7 @@ func TestRestartFreshProvider(t *testing.T) {
 	for _, tc := range []struct {
 		flags []string
 		want  string
-	}{{nil, "codex"}, {[]string{"--provider", "claude"}, "claude"}} {
+	}{{nil, "codex"}, {[]string{"--agent", "claude"}, "claude"}} {
 		*tabs = nil
 		if code, _, stderr := runRestartCode(e, append([]string{"--mode", "plan", "--fresh", "14"}, tc.flags...)...); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], tc.want) {
 			t.Fatalf("tabs %q, stderr %q", *tabs, stderr)

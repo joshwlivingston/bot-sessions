@@ -684,11 +684,11 @@ func TestQueueRefreshProviderArgs(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	tabs := fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
-	if code, _, stderr := runQueueCode(e, "14", "--provider-args", "--model test"); code != 2 || !strings.Contains(stderr, "--provider-args needs --refresh") {
+	if code, _, stderr := runQueueCode(e, "14", "--agent-args", "--model test"); code != 2 || !strings.Contains(stderr, "--agent-args needs --refresh") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
 	setQueue(t, e, 14, 16)
-	if code, _, stderr := runQueueCode(e, "--refresh", "--provider", "codex", "--provider-args", "--add-dir 'my dir'"); code != 0 || len(*tabs) != 2 {
+	if code, _, stderr := runQueueCode(e, "--refresh", "--agent", "codex", "--agent-args", "--add-dir 'my dir'"); code != 0 || len(*tabs) != 2 {
 		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
 	}
 	for _, tab := range *tabs {
@@ -810,7 +810,7 @@ func TestQueueProvidersAfterRestart(t *testing.T) {
 	draft.Provider = "codex"
 	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{61}}))
 	e.rangeIssues = func(*env, int, int) ([]int, error) { return []int{40, 41}, nil }
-	for _, args := range [][]string{{"--all", "--yes", "--provider", "codex"}, {"40:41"}, {"41", "--provider", "claude"}, {"--remove", "52"}, {"61"}} {
+	for _, args := range [][]string{{"--all", "--yes", "--agent", "codex"}, {"40:41"}, {"41", "--agent", "claude"}, {"--remove", "52"}, {"61"}} {
 		if code, _, stderr := runQueueCode(e, args...); code != 0 {
 			t.Fatalf("%q: %s", args, stderr)
 		}
@@ -847,12 +847,12 @@ func TestQueuedProvidersOnContinue(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, stderr := runContinueCode(e, "16", "--dry-run"); code != 0 || out != "bot-sessions plan 16 --provider codex\n" {
+	if code, out, stderr := runContinueCode(e, "16", "--dry-run"); code != 0 || out != "bot-sessions plan 16 --agent codex\n" {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
-	next := []string{"continue", "14", "16", "--provider", "claude", "--provider-args", "--model opus"}
+	next := []string{"continue", "14", "16", "--agent", "claude", "--agent-args", "--model opus"}
 	addRecord(t, e, withState(*session.New(e.dir, 1, "draft"), recordState{ready: true, next: next, filedIssues: []int{14, 16}}))
-	if code, out, stderr := runContinueCode(e, "16", "--dry-run"); code != 0 || out != "bot-sessions continue 14 16\n  #14 --provider claude --provider-args \"--model opus\"\n  #16 --provider codex\n" {
+	if code, out, stderr := runContinueCode(e, "16", "--dry-run"); code != 0 || out != "bot-sessions continue 14 16\n  #14 --agent claude --agent-args \"--model opus\"\n  #16 --agent codex\n" {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
 	if code, _, stderr := runQueueCode(e, "--refresh"); code != 0 || len(*tabs) != 2 || !slices.Contains((*tabs)[0], "claude") || !slices.Contains((*tabs)[1], "codex") {
@@ -870,7 +870,7 @@ func TestQueueKeepsUnsupportedProvider(t *testing.T) {
 	if err := e.updateQueue(func(q *queueState) { q.Providers[61] = "other" }); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, stderr := runQueueCode(e, "--refresh"); code == 0 || !strings.Contains(stderr, "#61: unknown provider \"other\"") || !slices.Equal(queuedIssues(t, e), []int{61}) {
+	if code, _, stderr := runQueueCode(e, "--refresh"); code == 0 || !strings.Contains(stderr, "#61: unknown agent \"other\"") || !slices.Equal(queuedIssues(t, e), []int{61}) {
 		t.Fatalf("queue %v, stderr %q", queuedIssues(t, e), stderr)
 	}
 }

@@ -21,7 +21,7 @@ func newSetupCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "setup",
 		Short:       summary,
-		Long:        summary + "\n\nThe session runs the selected provider in this terminal and folder. It reports the bot-sessions doctor warnings and failures, the rules and hooks that conflict with bot-sessions, the repository's issue settings and labels, the token's access to blockers and parents, the issue templates that conflict with the shared rules, and the open issues without the bot-sessions label. It changes no file and makes no GitHub write. It ends with one bot-sessions draft command for each change that it proposes. The selected provider asks for approval before each one runs.",
+		Long:        summary + "\n\nThe session runs the selected agent in this terminal and folder. It reports the bot-sessions doctor warnings and failures, the rules and hooks that conflict with bot-sessions, the repository's issue settings and labels, the token's access to blockers and parents, the issue templates that conflict with the shared rules, and the open issues without the bot-sessions label. It changes no file and makes no GitHub write. It ends with one bot-sessions draft command for each change that it proposes. The selected agent asks for approval before each one runs.",
 		Args:        cobra.NoArgs,
 		Annotations: toolsAnnotation("git"),
 		RunE: runE(func(_ []string, stdout, stderr io.Writer) int {

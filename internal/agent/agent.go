@@ -17,7 +17,7 @@ import (
 // Agent is one program that runs a session. internal/claude and
 // internal/codex each implement it.
 type Agent interface {
-	// Name is the agent's --provider value and the name of its executable.
+	// Name is the agent's --agent value and the name of its executable.
 	Name() string
 
 	// Args is the command line that starts the agent, with extra right

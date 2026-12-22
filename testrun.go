@@ -21,7 +21,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft [--provider NAME] [--provider-args ARGS]]"
+const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft [--agent NAME] [--agent-args ARGS]]"
 
 func newTestCmd(e *env) *cobra.Command {
 	var opts testOptions
@@ -45,7 +45,7 @@ With --draft, each failed commit starts one bot-sessions draft session. Its mess
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
 		if !opts.draft && (e.provider != "" || e.argsSet) {
-			fmt.Fprintf(stderr, "bot-sessions test: --provider and --provider-args need --draft\nusage: %s\n", testSynopsis)
+			fmt.Fprintf(stderr, "bot-sessions test: --agent and --agent-args need --draft\nusage: %s\n", testSynopsis)
 			return 2
 		}
 		if cmd.Flags().Changed("interval") && !opts.watch {
