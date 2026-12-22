@@ -1,6 +1,31 @@
 set up repositories for issue, plan and build sessions
 
+Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. A pull request number names the issues in this repository that the pull request closes. N may also be a draft session's label, such as draft-1. A hand-off command is the command that a session records to run in its tab after its turn ends. For each issue, bot-sessions N uses the first rule that matches:
+
+  1. A session of the issue has a hand-off command, and its tab has stopped: it runs the hand-off command.
+  2. A session of the issue has a hand-off command, and its tab still runs: it prints that the session hands off to that command after its turn.
+  3. The issue is closed and has recorded sessions: it runs bot-sessions end N.
+  4. The issue is closed: it prints that the issue is done.
+  5. One open pull request closes the issue, and its branch reviews are done and closed: it runs bot-sessions merge N.
+  6. A ready build session is recorded, or an open pull request closes the issue and the issue has no recorded session: it runs bot-sessions review N.
+  7. A plan session is recorded, and its plan is approved or saved: it runs bot-sessions build N.
+  8. A session is recorded: it prints that the session is still in progress.
+  9. The issue has open blockers or open sub-issues: it prints them.
+  10. The issue lacks the bot-sessions label: it prints that the issue lacks the label.
+  11. Otherwise, it runs bot-sessions plan N.
+
+A session is ready as bot-sessions wait -h describes. For a draft session's label, bot-sessions prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed. When the session is ready without filing an issue, bot-sessions prints that it filed no issue.
+
+For a range of more than 10 numbers, bot-sessions N finds each issue's next step, then asks once before it runs the commands, when stdin is a terminal.
+
+With --mode, bot-sessions runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, bot-sessions runs bot-sessions restart --mode STAGE N instead.
+
+With --all, bot-sessions finds the next step for every open issue, every issue with a recorded session and every ready draft session. It prints the line for each issue without a command, lists each command, then asks once before it runs them.
+
+bot-sessions prints each command before it runs it. With --dry-run, bot-sessions prints the commands and runs none of them.
+
 Usage:
+  bot-sessions [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)
   bot-sessions [command]
 
 Available Commands:
@@ -12,7 +37,6 @@ Available Commands:
                 session with --all
   completion    Generate the autocompletion script for the
                 specified shell
-  continue      run the next workflow step for each issue
   doctor        check the tools that bot-sessions needs,
                 and how to fix them
   draft         open a session that drafts an issue, or a
@@ -56,8 +80,38 @@ Available Commands:
                 step
 
 Flags:
-  -C DIR          run as if bot-sessions started in DIR
-  -h, --help      help for bot-sessions
-  -v, --version   print the version
+  -C DIR                    run as if bot-sessions started
+                            in DIR
+      --agent string        choose claude or codex (default
+                            claude for new workflows).
+                            Codex CLI 0.176.0 or later
+                            requires trusted session hooks
+                            and human approval. The MCP
+                            helper ships with bot-sessions.
+                            Install Codex at
+                            https://developers.openai.com/codex/cli/
+      --agent-args string   pass flags to each session this
+                            command opens as one quoted
+                            argument, such as "--model
+                            opus"
+  -a, --all                 run the next step for every
+                            open issue, every issue with a
+                            recorded session and every
+                            ready draft session
+  -n, --dry-run             print the commands that
+                            bot-sessions would run, and run
+                            none of them
+  -h, --help                help for bot-sessions
+      --issues-only         leave pull requests out of the
+                            numbers and ranges
+  -m, --mode string         run this stage's command for
+                            each issue instead: plan,
+                            build, review, merge or end
+      --prs-only            leave issues out of the numbers
+                            and ranges
+  -v, --version             print the version
+  -y, --yes                 with --all, run the commands
+                            without asking, and skip the
+                            opt-in question
 
 Use "bot-sessions [command] --help" for more information about a command.

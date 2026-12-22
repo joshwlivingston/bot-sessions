@@ -1,0 +1,8 @@
+Usage:
+  bot-sessions approval serve [WRAPPER]
+
+Flags:
+  -h, --help   help for serve
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR
