@@ -69,7 +69,7 @@ func TestApprove(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	h14, h16 := hashObject(t, draft14), hashObject(t, draft16)
-	want := "approved #14; next: bot-sessions continue 14\napproved #16; next: bot-sessions continue 16\n"
+	want := "approved #14; next: bot-sessions 14\napproved #16; next: bot-sessions 16\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
@@ -97,7 +97,7 @@ func TestApproveAll(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if want := "approved #14; next: bot-sessions continue 14\n"; stdout != want {
+	if want := "approved #14; next: bot-sessions 14\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if got, want := planFiles(t, dir), "12.draft.md, 12.md, 14.approved, 14.draft.md"; got != want {
@@ -143,7 +143,7 @@ func TestApproveSavedPlan(t *testing.T) {
 	e := testEnv(t, dir)
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
 	code, stdout, stderr := runApproveCode(e, "14")
-	if want := "#14's plan is already saved in plans/14.md; next: bot-sessions continue 14\n"; code != 0 || stdout != want {
+	if want := "#14's plan is already saved in plans/14.md; next: bot-sessions 14\n"; code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 	if got, want := planFiles(t, dir), "12.md, 14.md"; got != want {
@@ -238,7 +238,7 @@ func TestApproveRecordedPlanWithoutGitHub(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	calls := setPRs(t, e, nil, errors.New("gh is offline"))
 	code, stdout, stderr := runApproveCode(e, "14", "20")
-	if want := "approved #14; next: bot-sessions continue 14\n"; code != 1 || stdout != want || stderr != "bot-sessions approve: gh is offline\n" {
+	if want := "approved #14; next: bot-sessions 14\n"; code != 1 || stdout != want || stderr != "bot-sessions approve: gh is offline\n" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 1, %q and the lookup error", code, stdout, stderr, want)
 	}
 	if want := [][]int{{20}}; !slices.EqualFunc(*calls, want, slices.Equal) {

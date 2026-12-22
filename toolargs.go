@@ -195,7 +195,7 @@ func addReviewerArgsFlag(cmd *cobra.Command, e *env) {
 }
 
 func launches(args []string) bool {
-	return len(args) > 0 && slices.Contains([]string{"plan", "build", "review", "restart", "continue", "draft"}, args[0])
+	return len(args) > 0 && (stepPrefix(args) == "bot-sessions" || slices.Contains([]string{"plan", "build", "review", "restart", "draft"}, args[0]))
 }
 
 func (e *env) withAgentArgs(args []string) []string {
@@ -213,12 +213,16 @@ func (e *env) withAgentArgs(args []string) []string {
 }
 
 // Keep the recorded arguments intact for takeStoppedNext. A shared handoff
-// can name issues with different agents, even when continue names only one.
+// can name issues with different agents, even when bot-sessions N names
+// only one.
 func (e *env) prepareHandOff(s *step) error {
-	flags := findCommand(s.args[0]).Flags()
+	name := strings.TrimPrefix(strings.TrimPrefix(stepPrefix(s.args), "bot-sessions"), " ")
+	flags := findCommand(name).Flags()
 	// Older sessions saved Claude flags in the pending command.
-	flags.String("claude-args", "", "")
-	if err := flags.Parse(s.args[1:]); err != nil {
+	if flags.Lookup("claude-args") == nil {
+		flags.String("claude-args", "", "")
+	}
+	if err := flags.Parse(stepWords(s.args)); err != nil {
 		return err
 	}
 	run := *e
@@ -230,7 +234,10 @@ func (e *env) prepareHandOff(s *step) error {
 	run.handOffAgent = saved
 	original := *e
 	original.agent = saved
-	words := []string{s.args[0]}
+	var words []string
+	if name != "" {
+		words = append(words, name)
+	}
 	flags.Visit(func(f *pflag.Flag) {
 		switch f.Name {
 		case "agent":

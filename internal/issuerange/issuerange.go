@@ -45,6 +45,14 @@ var draftLabel = regexp.MustCompile(`^draft-[1-9][0-9]*$`)
 // draft-1.
 func IsDraftLabel(arg string) bool { return draftLabel.MatchString(arg) }
 
+// IsArg reports whether arg is an issue number, a range or a draft label,
+// which bot-sessions reads as the issues to run the next step for instead of
+// a command's name.
+func IsArg(arg string) bool {
+	_, err := ParseArgs([]string{arg}, true)
+	return err == nil
+}
+
 // Item is one argument that names issues: a number, a range or a draft
 // session's label. Exactly one field is set.
 type Item struct {

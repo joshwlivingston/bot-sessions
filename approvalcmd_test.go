@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -102,26 +103,40 @@ func TestApprovalSelectedIssues(t *testing.T) {
 	}
 }
 
-func TestApprovalStoppedContinue(t *testing.T) {
+func TestApprovalStoppedNextStep(t *testing.T) {
 	t.Parallel()
 	e, wt := handOffPlan(t, false)
 	if _, err := e.updateRecord(wt, func(r *session.Session) {
 		r.TakeNext()
-		r.RecordNext([]string{"continue", "14"})
+		r.RecordNext([]string{"14"})
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := approval.Evaluate("bot-sessions continue 14", "", e.dir, "build", "", e.approvalTargets)
-	if got.Denial != "" || !strings.Contains(got.Request, "bot-sessions continue 14") || len(recordedNext(t, e)) == 0 {
+	got := approval.Evaluate("bot-sessions 14", "", e.dir, "build", "", e.approvalTargets)
+	if got.Denial != "" || !strings.Contains(got.Request, "bot-sessions 14") || len(recordedNext(t, e)) == 0 {
 		t.Fatalf("hand-off changed or missing: %+v", got)
+	}
+}
+
+func TestApprovalFlagBeforeSubcommand(t *testing.T) {
+	t.Parallel()
+	e, _ := handOffPlan(t, false)
+	for _, command := range []string{"bot-sessions --agent codex queue 14", "bot-sessions --agent codex plan 14"} {
+		if d := approval.Evaluate(command, "", e.dir, "build", "", e.approvalTargets); len(d.Actions) != 0 || strings.Contains(d.Request, "next workflow step") {
+			t.Errorf("%s: %+v, want no bot-sessions N action", command, d)
+		}
+	}
+	d := approval.Evaluate("bot-sessions --agent claude 14", "", e.dir, "build", "", e.approvalTargets)
+	if d.Denial != "" || len(d.Actions) != 1 || !slices.Equal(d.Actions[0].Args, []string{"--agent", "claude", "14"}) {
+		t.Fatalf("bot-sessions --agent claude 14: %+v", d)
 	}
 }
 
 func TestApprovalSequentialHandOffs(t *testing.T) {
 	t.Parallel()
-	e, _, _, _ := continuePlans(t, []int{14, 16}, []int{14, 16})
+	e, _, _, _ := buildPlans(t, []int{14, 16}, []int{14, 16})
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
-	for n, next := range map[int][]string{14: {"end", "14"}, 16: {"continue", "16", "14"}} {
+	for n, next := range map[int][]string{14: {"end", "14"}, 16: {"16", "14"}} {
 		if _, err := e.updateRecord(worktreeOf(t, e, n), func(r *session.Session) {
 			r.WrapperPID, r.Started = 0, time.Now().Add(-time.Hour)
 			r.RecordNext(next)
@@ -129,8 +144,8 @@ func TestApprovalSequentialHandOffs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	d := approval.Evaluate("bot-sessions continue 14 16", "", e.dir, "build", "", e.approvalTargets)
-	if d.Denial != "" || strings.Count(d.Request, "bot-sessions end 14") != 1 || !strings.Contains(d.Request, "bot-sessions continue 16 14") {
+	d := approval.Evaluate("bot-sessions 14 16", "", e.dir, "build", "", e.approvalTargets)
+	if d.Denial != "" || strings.Count(d.Request, "bot-sessions end 14") != 1 || !strings.Contains(d.Request, "bot-sessions 16 14") {
 		t.Fatalf("hand-offs: %+v", d)
 	}
 }
@@ -233,9 +248,9 @@ func TestChangedApprovalEffects(t *testing.T) {
 			t.Fatalf("merged %v, stderr %s", *merged, stderr.String())
 		}
 	})
-	t.Run("continue", func(t *testing.T) {
+	t.Run("bot-sessions N", func(t *testing.T) {
 		e, _ := handOffPlan(t, false)
-		d := approval.Evaluate("bot-sessions continue 14", "", e.dir, "build", "", e.approvalTargets)
+		d := approval.Evaluate("bot-sessions 14", "", e.dir, "build", "", e.approvalTargets)
 		if len(d.Actions) != 1 {
 			t.Fatal(d)
 		}

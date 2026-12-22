@@ -203,7 +203,7 @@ func Evaluate(command, psExe, cwd, mode, self string, resolve Resolver) Decision
 }
 
 func Protected(name, mode string, skip bool) bool {
-	return slices.Contains(sessionCommands, name) || name == "issue" ||
+	return slices.Contains(sessionCommands, name) || name == "issue" || isNextArg(name) ||
 		name == "review-gate" && skip || name == "draft" && mode == session.SetupMode
 }
 
@@ -264,6 +264,20 @@ func (d *Decision) walkLine(command, psExe, cwd, mode, self string, resolve Reso
 		}
 		if call, ok := botSessionsSubArgs(c, dir, !powershell, "review-gate"); ok {
 			add(call.botSessionsDir, call.first, reviewGatePrompt(c, call), Targets{})
+		}
+		if call, ok := botSessionsNextArgs(c, dir, !powershell); ok {
+			if text := nextPrompt(c, call, mode); text != "" {
+				var targets Targets
+				if resolve != nil && !c.changesFrom(call.start) {
+					targets, err = resolve(call.dir, c.words[call.first:])
+					if err != nil {
+						d.Denial = fmt.Sprintf("bot-sessions approval couldn't resolve the targets for bot-sessions N. %v", err)
+					}
+				}
+				// The root command's arguments start at call.first, where a
+				// subcommand's start at its name, one word before.
+				add(call.botSessionsDir, call.first+1, text, targets)
+			}
 		}
 		for _, sub := range sessionCommands {
 			call, ok := botSessionsSubArgs(c, dir, !powershell, sub)
@@ -1058,6 +1072,9 @@ var (
 	botSkip  = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\breview-gate\b[^\n]*--skip`)
 	// A dash continues a word, so review-gate leaves review unmatched.
 	botSession = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\s(` + strings.Join(sessionCommands, "|") + `)([^\w-]|$)`)
+	// botNext matches bot-sessions N: an issue number, a range, a draft label
+	// or a flag other than -C, after any -C DIR pairs.
+	botNext = regexp.MustCompile(`\bbot-sessions(\.exe)?["']?(\s+-C\s+("[^"]*"|'[^']*'|\S+))*\s+([0-9]+(:[0-9]+)?|draft-[1-9][0-9]*|-[^C\s-]\S*|--\S*)([^\w:-]|$)`)
 )
 
 // createCall matches bot-sessions issue. It needs the program word,
@@ -1070,9 +1087,9 @@ func mayCreate(text string) bool {
 }
 
 // mayAsk guesses whether text that the hook can't parse files an issue, skips a
-// failed review, or runs one of sessionCommands.
+// failed review, or runs one of sessionCommands or bot-sessions N.
 func mayAsk(text string) bool {
-	return botIssue.MatchString(text) || botSkip.MatchString(text) || botSession.MatchString(text)
+	return botIssue.MatchString(text) || botSkip.MatchString(text) || botSession.MatchString(text) || botNext.MatchString(text)
 }
 
 var gitBashDrive = regexp.MustCompile(`^/([a-zA-Z])(/.*)?$`)
@@ -1377,12 +1394,100 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 // sessionCommands are the bot-sessions commands that push a branch, open,
 // edit or merge a pull request, approve a plan, or open or close a session.
 // A session that runs one acts for the maintainer, so the hook asks first.
-var sessionCommands = []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "submit"}
+var sessionCommands = []string{"approve", "build", "end", "merge", "plan", "prune", "restart", "review", "submit"}
+
+// isNextArg reports whether word, the first word after bot-sessions and its
+// -C DIR pairs, runs bot-sessions N: a flag, an issue number, a range or a
+// draft label.
+func isNextArg(word string) bool {
+	return strings.HasPrefix(word, "-") || issuerange.IsArg(word)
+}
+
+// botSessionsNextArgs finds bot-sessions N in c, run from dir: a call whose
+// first word after any -C DIR pairs is a flag, an issue number, a range or a
+// draft label, and whose first word after the flags is an issue number, a
+// range, a draft label or missing. Cobra runs a subcommand that follows the
+// root command's flags, such as bot-sessions --agent codex plan 14.
+// botSessionsIssueArgs already asks when the shell expands the first word.
+func botSessionsNextArgs(c shellCommand, dir string, posix bool) (botSessionsCall, bool) {
+	for i, w := range c.words {
+		if !isProgram(w, "bot-sessions") {
+			continue
+		}
+		call := botSessionsCall{botSessionsDir: botSessionsDir{dir: dir}}
+		j := call.skipDirs(c, i+1, posix)
+		if j < len(c.words) && !c.changes(j) && isNextArg(c.words[j]) && runsRoot(c, j) {
+			call.first = j
+			return call, true
+		}
+	}
+	return botSessionsCall{}, false
+}
+
+// rootValueFlags are the root command's flags that take a value in the next
+// word.
+var rootValueFlags = []string{"-C", "-m", "--mode", "--agent", "--agent-args"}
+
+// runsRoot reports whether Cobra runs the root command for the words of c
+// from first on: whether the first word after the flags and their values is
+// an issue number, a range, a draft label, or missing. A word that the shell
+// expands counts as an issue number, and the prompt warns about it.
+func runsRoot(c shellCommand, first int) bool {
+	for k := first; k < len(c.words); k++ {
+		w := c.words[k]
+		switch {
+		case c.changes(k):
+			return true
+		case w == "--":
+			return k+1 >= len(c.words) || c.changes(k+1) || issuerange.IsArg(c.words[k+1])
+		case slices.Contains(rootValueFlags, w):
+			k++
+		case !strings.HasPrefix(w, "-"):
+			return issuerange.IsArg(w)
+		}
+	}
+	return true
+}
+
+// nextPrompt describes bot-sessions N, which runs each issue's next
+// workflow step: the repository and each argument, with issue numbers as
+// #N. It returns "" for --help and --version, which print text and act on
+// nothing.
+func nextPrompt(c shellCommand, call botSessionsCall, mode string) string {
+	args, expanded := c.words[call.first:], c.changesFrom(call.start)
+	// Cobra parses the root command's flags with pflag too.
+	flags := pflag.NewFlagSet("bot-sessions", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	help := flags.BoolP("help", "h", false, "")
+	version := flags.BoolP("version", "v", false, "")
+	flags.StringP("mode", "m", "", "")
+	flags.BoolP("all", "a", false, "")
+	flags.BoolP("yes", "y", false, "")
+	flags.BoolP("dry-run", "n", false, "")
+	flags.Bool("issues-only", false, "")
+	flags.Bool("prs-only", false, "")
+	flags.String("agent", "", "")
+	flags.String("agent-args", "", "")
+	if flags.Parse(args) == nil && (*help || *version) && !expanded {
+		return ""
+	}
+	p := &promptLines{}
+	p.add("Action", "bot-sessions N (the next workflow step)")
+	p.add("Warning", argWarnings(c, call.start, "act on something other than this prompt shows")...)
+	if call.unresolved != "" {
+		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
+	}
+	p.add("Repository", upstreamRepo(call.dir))
+	addArguments(p, args)
+	addHandOff(p, "", mode)
+	return p.String()
+}
 
 // addHandOff says when a session that runs bot-sessions sub hands its tab
-// to the command. Outside a session, the command runs at once.
+// to the command. sub is "" for bot-sessions N, which always hands off.
+// Outside a session, the command runs at once.
 func addHandOff(p *promptLines, sub, mode string) {
-	if mode != "" && slices.Contains(session.HandOffCommands, sub) {
+	if mode != "" && (sub == "" || slices.Contains(session.HandOffCommands, sub)) {
 		p.add("Session", "when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
 	}
 }

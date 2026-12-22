@@ -39,7 +39,7 @@ func newBuildCmd(e *env) *cobra.Command {
 
 const buildSynopsis = "bot-sessions build (--all | N...)"
 
-const buildHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. build runs bot-sessions approve on the named issues, then opens a build session for each issue that approve accepted. Run inside the plan session that it replaces, build approves the plan, waits for the session's turn to end, ends the session, and then runs bot-sessions continue N in the session's tab."
+const buildHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. build runs bot-sessions approve on the named issues, then opens a build session for each issue that approve accepted. Run inside the plan session that it replaces, build approves the plan, waits for the session's turn to end, ends the session, and then runs bot-sessions N in the session's tab."
 
 const buildUsage = "usage: " + buildSynopsis
 
@@ -70,16 +70,17 @@ func (e *env) build(issues []int, all, ask bool, earlier error, stdout io.Writer
 	if !all && len(issues) == 0 {
 		return earlier
 	}
-	return e.continueSessions(issues, all, ask, earlier, stdout)
+	return e.startBuildSessions(issues, all, ask, earlier, stdout)
 }
 
-// continueSessions opens a build session for each recorded plan session
+// startBuildSessions opens a build session for each recorded plan session
 // whose plan file is saved and current, among the named issues or, with all,
 // among every recorded plan session. A plan session that another process is
 // closing stays as it is. With ask false, it skips the opt-in question.
-// earlier is an error from before continue, which it reports with its own.
-func (e *env) continueSessions(issues []int, all, ask bool, earlier error, stdout io.Writer) error {
-	ready, onBranch, err := e.readyToContinue(issues, all, stdout)
+// earlier is an error from before startBuildSessions, which it reports with
+// its own.
+func (e *env) startBuildSessions(issues []int, all, ask bool, earlier error, stdout io.Writer) error {
+	ready, onBranch, err := e.readyToBuild(issues, all, stdout)
 	if err != nil {
 		return errors.Join(earlier, err)
 	}
@@ -89,7 +90,7 @@ func (e *env) continueSessions(issues []int, all, ask bool, earlier error, stdou
 	}
 	errs := []error{earlier}
 	if all {
-		// continue --all, as a hand-off command, would run the next step of
+		// bot-sessions --all, as a hand-off command, would run the next step of
 		// every issue instead of only these plan sessions'.
 		words := []string{"build"}
 		for _, n := range slices.Sorted(slices.Values(append(slices.Clone(ready), onBranch...))) {
@@ -117,9 +118,9 @@ func (e *env) continueSessions(issues []int, all, ask bool, earlier error, stdou
 	return errors.Join(errs...)
 }
 
-// readyToContinue returns the issues whose plan sessions continue: ready
+// readyToBuild returns the issues whose plan sessions continue: ready
 // ones in a detached worktree, and onBranch ones in a worktree on a branch.
-func (e *env) readyToContinue(issues []int, all bool, stdout io.Writer) (ready, onBranch []int, err error) {
+func (e *env) readyToBuild(issues []int, all bool, stdout io.Writer) (ready, onBranch []int, err error) {
 	root, err := e.startRoot()
 	if err != nil {
 		return nil, nil, err
@@ -136,7 +137,7 @@ func (e *env) readyToContinue(issues []int, all bool, stdout io.Writer) (ready, 
 		}
 		// build replaces only a plan session in the issue's own worktree.
 		if dir := session.IssueDir(root, r.Issue); !e.samePath(r.Worktree, dir) {
-			fmt.Fprintf(stdout, "#%d's plan session runs in %s instead of %s; end it, then run %s\n", r.Issue, r.Worktree, dir, e.selfCommand("continue", strconv.Itoa(r.Issue)))
+			fmt.Fprintf(stdout, "#%d's plan session runs in %s instead of %s; end it, then run %s\n", r.Issue, r.Worktree, dir, e.selfCommand(strconv.Itoa(r.Issue)))
 			return
 		}
 		candidates = append(candidates, r.Issue)
@@ -171,7 +172,7 @@ func (e *env) readyToContinue(issues []int, all bool, stdout io.Writer) (ready, 
 		if current[n] {
 			if branch, err = e.hasBranch(session.IssueDir(root, n)); err != nil {
 				num := strconv.Itoa(n)
-				fmt.Fprintf(stdout, "#%d stays in planning: %v; run %s, then %s\n", n, err, e.selfCommand("end", num), e.selfCommand("continue", num))
+				fmt.Fprintf(stdout, "#%d stays in planning: %v; run %s, then %s\n", n, err, e.selfCommand("end", num), e.selfCommand(num))
 				continue
 			}
 		}
@@ -255,7 +256,7 @@ func (e *env) openBuildSessions(issues []int, ask bool, stdout io.Writer) (hande
 	if ok, err := e.handOff(stdout); ok || err != nil {
 		return ok, err
 	}
-	if err := e.checkOutside(plans); err != nil {
+	if err := e.checkOutside(plans, issues); err != nil {
 		return false, err
 	}
 	return false, e.openNew(root, sessions, ask, func() error {
@@ -308,15 +309,20 @@ func (e *env) planToReplace(s opening, records []session.Session) (session.Sessi
 // inside, because ending the session would end bot-sessions too. It compares
 // only the working directory that bot-sessions began in. With -C, it runs in
 // another folder, but its process still belongs to the session it began in.
-// The hint names continue, which opens build sessions.
-func (e *env) checkOutside(plans []session.Session) error {
+// The hint names bot-sessions with each of issues, which opens their build
+// sessions.
+func (e *env) checkOutside(plans []session.Session, issues []int) error {
 	wd := e.callerDir
 	if wd == "" {
 		wd = e.dir
 	}
 	for _, r := range plans {
 		if e.within(r.Worktree, wd) {
-			hint := e.selfCommandElsewhere("continue")
+			var words []string
+			for _, n := range issues {
+				words = append(words, strconv.Itoa(n))
+			}
+			hint := e.selfCommandElsewhere(words...)
 			return fmt.Errorf("run %s outside %s, because starting the build session for #%d ends the plan session there", hint, r.Worktree, r.Issue)
 		}
 	}

@@ -709,7 +709,7 @@ func TestSessionFreshNamesBlockingSession(t *testing.T) {
 	base := strings.TrimSpace(mustGit(t, wt, "rev-parse", "origin/main"))
 	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
 	setStdin(e, "")
-	again := "bot-sessions -C " + shellQuote(root) + " continue --mode plan 14"
+	again := "bot-sessions -C " + shellQuote(root) + " --mode plan 14"
 	for _, tt := range []struct {
 		issue int
 		then  string

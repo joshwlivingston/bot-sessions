@@ -412,7 +412,7 @@ func TestIssueInDraftSessionLeavesOutIssueInAnotherRepository(t *testing.T) {
 func TestIssueInDraftSessionWarnsWhenRepositoryCheckFails(t *testing.T) {
 	// The repository has no remote, so the check fails.
 	records, stderr := fileFrom(t, false, "draft", "draft-1")
-	if want := "bot-sessions issue: warning: checking #7's repository for bot-sessions continue: "; !strings.HasPrefix(stderr, want) {
+	if want := "bot-sessions issue: warning: checking #7's repository for bot-sessions N: "; !strings.HasPrefix(stderr, want) {
 		t.Errorf("stderr = %q, want it to start with %q", stderr, want)
 	}
 	if len(records) != 2 || !isFiled(records[0]) || filedOf(records[0]) != nil {

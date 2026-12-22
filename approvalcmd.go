@@ -76,6 +76,11 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 		return t, nil
 	}
 	name := cmd.Name()
+	// bot-sessions N runs the root command, whose selector has no name.
+	next := !cmd.HasParent()
+	if next {
+		name = ""
+	}
 	if name == "prune" {
 		records, err := e.loadSessions()
 		if err != nil {
@@ -105,7 +110,7 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 	s := actionSelector(name, kinds)
 	var sel selection
 	var details strings.Builder
-	if all && name == "continue" {
+	if all && next {
 		sel.all = true
 	} else if all {
 		cands, err := s.candidates(&e)
@@ -139,7 +144,7 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 	for _, l := range t.Labels {
 		fmt.Fprintln(&details, "Session:", l)
 	}
-	if name == "continue" {
+	if next {
 		if err := cmd.PreRunE(cmd, flags.Args()); err != nil {
 			return t, err
 		}
@@ -160,7 +165,7 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 		} else {
 			mode, _ := flags.GetString("mode")
 			var ok bool
-			steps, ok = e.continueSteps(sel.issues, sel.labels, mode, &details)
+			steps, ok = e.issueSteps(sel.issues, sel.labels, mode, &details)
 			if !ok {
 				return t, errors.New(strings.TrimSpace(details.String()))
 			}
@@ -243,6 +248,13 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 
 func (e *env) checkApproval(cmd *cobra.Command) error {
 	name := cmd.Name()
+	if !cmd.HasParent() {
+		// bot-sessions without arguments prints the help and acts on nothing.
+		name = ""
+		if len(e.runArgs) > 0 {
+			name = e.runArgs[0]
+		}
+	}
 	skip := cmd.Flags().Changed("skip")
 	if name != "session" && !approval.Protected(name, "setup", skip) {
 		return nil

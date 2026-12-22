@@ -482,7 +482,7 @@ func (e *env) startOver(root string, n int, mode, chosenAgent, worktree, base st
 		}
 	}
 	// The tab lacks -C, and the maintainer may run the command elsewhere.
-	again := "bot-sessions -C " + shellQuote(root) + " continue --mode plan " + strconv.Itoa(n)
+	again := "bot-sessions -C " + shellQuote(root) + " --mode plan " + strconv.Itoa(n)
 	removeAgain := fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(worktree), again)
 	// On Windows, git worktree remove deletes the files of a worktree that
 	// another program works in, and then fails on the folder.

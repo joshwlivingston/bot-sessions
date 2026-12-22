@@ -35,18 +35,18 @@ func missingTool(names ...string) func(string) (string, error) {
 	}
 }
 
-func TestContinueReportsMissingGh(t *testing.T) {
+func TestNextReportsMissingGh(t *testing.T) {
 	t.Parallel()
 	for _, system := range []string{"windows", "darwin", "linux"} {
 		t.Run(system, func(t *testing.T) {
 			e := testEnv(t, newStartRepo(t))
 			argvs := fakeStart(t, e, system)
 			e.lookPath = missingTool("gh")
-			code, stdout, stderr := runContinueCode(e, "12")
+			code, stdout, stderr := runNextCode(e, "12")
 			if code != 1 {
 				t.Fatalf("exit code = %d, want 1", code)
 			}
-			assertGolden(t, "continue-no-gh-"+system, stderr)
+			assertGolden(t, "next-no-gh-"+system, stderr)
 			if stdout != "" || len(*argvs) != 0 {
 				t.Errorf("stdout = %q, commands = %q, want neither", stdout, *argvs)
 			}
@@ -54,7 +54,7 @@ func TestContinueReportsMissingGh(t *testing.T) {
 	}
 }
 
-func TestContinueReportsEveryProblem(t *testing.T) {
+func TestNextReportsEveryProblem(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
@@ -62,10 +62,10 @@ func TestContinueReportsEveryProblem(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.ghAuth = ghSignedOut
-	code, stdout, stderr := runContinueCode(e, "12")
+	code, stdout, stderr := runNextCode(e, "12")
 	stderr = withoutRepo(t, e, stderr)
-	want := "bot-sessions continue: gh is signed out; run: gh auth login\n" +
-		"bot-sessions continue: roborev does not review <repo>; run: roborev init\n"
+	want := "bot-sessions: gh is signed out; run: gh auth login\n" +
+		"bot-sessions: roborev does not review <repo>; run: roborev init\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -126,13 +126,13 @@ func fakeVersionOutput(tool, out string) func(*env, string) (vers.Info, error) {
 	}
 }
 
-func TestContinueReportsOldTool(t *testing.T) {
+func TestNextReportsOldTool(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "linux")
 	e.toolVersion = fakeVersionOutput("claude", "2.1.331 (Claude Code)\n")
-	code, stdout, stderr := runContinueCode(e, "12")
-	want := "bot-sessions continue: claude 2.1.331 is older than 2.1.332, the oldest version bot-sessions works with; update it with: claude update\n"
+	code, stdout, stderr := runNextCode(e, "12")
+	want := "bot-sessions: claude 2.1.331 is older than 2.1.332, the oldest version bot-sessions works with; update it with: claude update\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -141,13 +141,13 @@ func TestContinueReportsOldTool(t *testing.T) {
 	}
 }
 
-func TestContinueSkipsSignInCheckForOldGh(t *testing.T) {
+func TestNextSkipsSignInCheckForOldGh(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "linux")
 	e.toolVersion, e.ghAuth = fakeVersionOutput("gh", "gh version 2.16.1 (2022-09-28)\n"), ghSignedOut
-	code, _, stderr := runContinueCode(e, "12")
-	want := "bot-sessions continue: gh 2.16.1 is older than 2.17.0, the oldest version bot-sessions works with; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n"
+	code, _, stderr := runNextCode(e, "12")
+	want := "bot-sessions: gh 2.16.1 is older than 2.17.0, the oldest version bot-sessions works with; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
