@@ -342,6 +342,21 @@ func TestParseIssueStatesKeepsKnownIssues(t *testing.T) {
 	}
 }
 
+func TestParseClosedIssues(t *testing.T) {
+	t.Parallel()
+	out := `{"data":{"repository":{` +
+		`"i6":{"number":6,"title":"Six","state":"CLOSED","labels":{"nodes":[{"name":"bug"}]}},` +
+		`"i7":{"number":7,"title":"Seven","state":"OPEN","labels":{"nodes":[]}},` +
+		`"i99999":null}},"errors":[{"type":"NOT_FOUND","path":["repository","i99999"],"message":"Could not resolve to an Issue with the number of 99999."}]}`
+	got, err := parseClosedIssues([]byte(out), []int{6, 7, 99999})
+	if err != nil || len(got) != 1 || got[0].Number != 6 || got[0].Title != "Six" || !got[0].HasLabel("bug") {
+		t.Errorf("parseClosedIssues = %+v, %v, want only #6 Six with the bug label", got, err)
+	}
+	if _, err := parseClosedIssues([]byte(`{`), []int{6}); err == nil || !strings.HasPrefix(err.Error(), "reading the gh api graphql output") {
+		t.Errorf("parseClosedIssues error = %v, want the reading error", err)
+	}
+}
+
 func TestParseMergeTargets(t *testing.T) {
 	t.Parallel()
 	// gh prints this, and exits with status 1, when one number names nothing.
