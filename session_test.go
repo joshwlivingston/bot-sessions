@@ -417,6 +417,38 @@ func TestCodexSessionApproveForMeSandbox(t *testing.T) {
 	}
 }
 
+func TestCodexSessionTrustsWorktree(t *testing.T) {
+	installCodexHelper(t)
+	for _, rootOnly := range []bool{true, false} {
+		e, wt := startedSession(t)
+		if rootOnly {
+			user, _ := json.Marshal(map[string]any{"windows": map[string]string{"sandbox": "elevated"}, "projects": map[string]any{e.dir: map[string]string{"trust_level": "trusted"}}})
+			t.Setenv("BOT_SESSIONS_FAKE_CODEX_USER", string(user))
+		} else {
+			t.Setenv("BOT_SESSIONS_FAKE_CODEX_USER", "")
+		}
+		file := filepath.Join(t.TempDir(), "args")
+		t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+		t.Setenv("BOT_SESSIONS_ARGS", file)
+		e.moveTo(wt)
+		var stderr strings.Builder
+		if code := e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "plan 14"}, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+			t.Fatalf("root only %t: exit %d, stderr %q", rootOnly, code, stderr.String())
+		}
+		quoted, _ := json.Marshal(wt)
+		flag := "projects={" + string(quoted) + `={trust_level="trusted"}}`
+		for _, f := range []string{file, file + ".server"} {
+			var argv []string
+			if err := json.Unmarshal([]byte(readFile(t, f)), &argv); err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(argv, flag) != rootOnly {
+				t.Errorf("root only %t: %s args %q, want %s %t", rootOnly, filepath.Base(f), argv, flag, rootOnly)
+			}
+		}
+	}
+}
+
 func TestCodexSessionRefusesProfile(t *testing.T) {
 	installCodexHelper(t)
 	for _, profile := range [][]string{{"-p", "mine"}, {"--profile=mine"}} {
