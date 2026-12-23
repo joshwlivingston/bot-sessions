@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/cobra"
 )
@@ -284,14 +284,12 @@ func refs(numbers []int) string {
 	return strings.Join(names, ", ")
 }
 
-// defaultFetchMergeTargets asks GitHub what each number names. A number that names
-// nothing is left out.
+// defaultFetchMergeTargets reads from the local copy what each number
+// names. A number that names nothing is left out.
 func defaultFetchMergeTargets(e *env, root, remote string, numbers []int) (map[int]gh.MergeTarget, error) {
-	host, repo, err := e.ghRepo(e, root, remote)
-	if err != nil {
-		return nil, err
-	}
-	return e.gh.MergeTargets(context.Background(), host, repo, numbers)
+	return withCopy(e, root, remote, func(db *ghcopy.DB, r ghcopy.Repo) (map[int]gh.MergeTarget, error) {
+		return db.MergeTargets(r, numbers)
+	})
 }
 
 // defaultMergePR squash-merges pull request pr in the upstream remote's

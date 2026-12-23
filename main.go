@@ -162,6 +162,9 @@ type env struct {
 	// loadRepo reads the open issues and pull requests of a remote's
 	// repository.
 	loadRepo func(e *env, ctx context.Context, root, remote string) (gh.Repo, error)
+	// fetchClosedIssues returns each of the numbers that names a closed
+	// issue, with its title and labels, in the order of numbers.
+	fetchClosedIssues func(e *env, root, remote string, numbers []int) ([]gh.Issue, error)
 	// rangeIssues lists, sorted, the issues numbered from first to last.
 	rangeIssues func(e *env, first, last int) ([]int, error)
 	// rangePRs lists, sorted, the pull requests numbered from first to
@@ -333,6 +336,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		sleep:              sleepContext,
 		ghRepo:             defaultGhRepo,
 		loadRepo:           defaultLoadRepo,
+		fetchClosedIssues:  defaultFetchClosedIssues,
 		rangeIssues:        defaultRangeIssues,
 		rangePRs:           defaultRangePRs,
 		stdinIsTerminal:    stdinTerminal,

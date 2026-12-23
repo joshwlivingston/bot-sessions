@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/spf13/cobra"
@@ -583,11 +584,7 @@ func (e *env) closedSessions(ctx context.Context, root string, repo gh.Repo, run
 		return nil, nil
 	}
 	sort.Ints(numbers)
-	host, name, err := e.ghRepo(e, root, e.upstreamRemote(root))
-	if err != nil {
-		return nil, err
-	}
-	issues, err := e.gh.ClosedIssues(ctx, host, name, numbers)
+	issues, err := e.fetchClosedIssues(e, root, e.upstreamRemote(root), numbers)
 	if err != nil {
 		return nil, err
 	}
@@ -600,13 +597,19 @@ func (e *env) closedSessions(ctx context.Context, root string, repo gh.Repo, run
 }
 
 // defaultLoadRepo reads the open issues and pull requests of the remote's
-// repository.
-func defaultLoadRepo(e *env, ctx context.Context, root, remote string) (gh.Repo, error) {
-	host, repo, err := e.ghRepo(e, root, remote)
-	if err != nil {
-		return gh.Repo{}, err
-	}
-	return e.gh.OpenWork(ctx, host, repo)
+// repository from the local copy.
+func defaultLoadRepo(e *env, _ context.Context, root, remote string) (gh.Repo, error) {
+	return withCopy(e, root, remote, func(db *ghcopy.DB, r ghcopy.Repo) (gh.Repo, error) {
+		return db.OpenWork(r)
+	})
+}
+
+// defaultFetchClosedIssues reads from the local copy each of the numbers
+// that names a closed issue, with its title and labels.
+func defaultFetchClosedIssues(e *env, root, remote string, numbers []int) ([]gh.Issue, error) {
+	return withCopy(e, root, remote, func(db *ghcopy.DB, r ghcopy.Repo) ([]gh.Issue, error) {
+		return db.ClosedIssues(r, numbers)
+	})
 }
 
 // modeRank orders the session modes by their step, so that an issue with

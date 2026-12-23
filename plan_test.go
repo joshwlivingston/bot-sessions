@@ -15,6 +15,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -246,14 +247,13 @@ func TestDefaultFetchUnlabeled(t *testing.T) {
 	} {
 		e := testEnv(t, t.TempDir())
 		e.ghRepo = func(*env, string, string) (string, string, error) { return tt.host, tt.repo, nil }
-		e.gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
-			return []byte(`{"data":{"repository":{"nameWithOwner":"x/y",` +
-				`"n1":{"__typename":"Issue","state":"OPEN","labels":{"nodes":[{"name":"bot-sessions"}]}},` +
-				`"n2":{"__typename":"Issue","state":"OPEN","labels":{"nodes":[{"name":"Bot-Sessions"}]}},` +
-				`"n3":{"__typename":"Issue","state":"OPEN","labels":{"nodes":[{"name":"bug"}]}},` +
-				`"n4":{"__typename":"Issue","state":"CLOSED","labels":{"nodes":[]}},` +
-				`"n5":{"__typename":"PullRequest","state":"OPEN"}}}}`), nil
-		}
+		fillCopy(t, e, ghcopy.Repo{Host: tt.host, Name: "o/r"},
+			ghcopy.Item{Number: 1, State: "OPEN", Labels: []string{"bot-sessions"}},
+			ghcopy.Item{Number: 2, State: "OPEN", Labels: []string{"Bot-Sessions"}},
+			ghcopy.Item{Number: 3, State: "OPEN", Labels: []string{"bug"}},
+			ghcopy.Item{Number: 4, State: "CLOSED"},
+			ghcopy.Item{Number: 5, IsPR: true, State: "OPEN"},
+		)
 		unlabeled, repo, err := defaultFetchUnlabeled(e, "", "", []int{1, 2, 3, 4, 5})
 		if err != nil || !slices.Equal(unlabeled, []int{3}) || repo != tt.want {
 			t.Errorf("defaultFetchUnlabeled = %v, %q, %v, want [3], %s and no error", unlabeled, repo, err, tt.want)

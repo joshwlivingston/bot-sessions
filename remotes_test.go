@@ -1,9 +1,9 @@
 package main
 
 import (
-	"context"
-	"errors"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 )
 
 func TestRemoteGitHubRepo(t *testing.T) {
@@ -81,17 +81,12 @@ func TestRemoteNames(t *testing.T) {
 	}
 }
 
-func TestGraphQLTargetsUpstreamHost(t *testing.T) {
+func TestLocalCopyTargetsUpstreamHost(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	stubRemotes(e, map[string]string{"upstream": "https://ghe.example.com/o/n.git"})
-	var gotHost, gotRepo string
-	e.gh.GraphQL = func(_ context.Context, host, repo, _ string, _ map[string]string) ([]byte, error) {
-		gotHost, gotRepo = host, repo
-		return nil, errors.New("stop")
-	}
-	_, _ = e.fetchChanged(e, e.dir, "upstream", []int{1})
-	if gotHost != "ghe.example.com" || gotRepo != "ghe.example.com/o/n" {
-		t.Errorf("host, repo = %q, %q, want ghe.example.com and ghe.example.com/o/n", gotHost, gotRepo)
+	got, err := e.cloneRepo(e.dir, "upstream")
+	if want := (ghcopy.Repo{Host: "ghe.example.com", Name: "o/n"}); err != nil || got != want {
+		t.Errorf("cloneRepo = %+v, %v, want %+v", got, err, want)
 	}
 }

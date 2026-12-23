@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -300,4 +301,89 @@ func TestRefreshStopSkipsDeadRecord(t *testing.T) {
 			t.Errorf("live record: refresh --stop = %d, %q, killed %d times, want 0 and one kill", code, stderr.String(), killed)
 		}
 	}
+}
+
+// fillCopy saves items as r's filled copy in e's local copy.
+func fillCopy(t *testing.T, e *env, r ghcopy.Repo, items ...ghcopy.Item) {
+	t.Helper()
+	db := openTestCopy(t, e)
+	// Track first: tracking a repository that holds only referenced items
+	// empties it for a fill.
+	if err := db.Track(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Save(r, items, nil, &ghcopy.Refresh{At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// failGitHub fails the test when e runs gh or sends a GraphQL query.
+func failGitHub(t *testing.T, e *env) {
+	t.Helper()
+	e.gh.Command = func(_ context.Context, _ string, args ...string) *exec.Cmd {
+		t.Errorf("ran gh %v", args)
+		return helperCommand("stderr", "tests reach no GitHub")
+	}
+	e.gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
+		t.Error("sent a GraphQL query")
+		return nil, errors.New("tests reach no GitHub")
+	}
+}
+
+func TestDefaultSeamsReadTheCopy(t *testing.T) {
+	e := testEnv(t, newRepo(t))
+	stubGhRepo(t, e)
+	failGitHub(t, e)
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"},
+		ghcopy.Item{Number: 1, State: "OPEN", Title: "one", Body: "b", Labels: []string{"bot-sessions"}, LastEditedAt: &at,
+			Comments: []gh.ItemComment{{Author: "ann", Body: "hi", URL: "u", CreatedAt: at.Add(-time.Hour)}}},
+		ghcopy.Item{Number: 2, State: "CLOSED", Title: "two"},
+		ghcopy.Item{Number: 3, IsPR: true, State: "OPEN", Title: "pr", Closes: []gh.IssueRef{ref(1, "OPEN")},
+			Head: gh.Head{Branch: "feat/x", SHA: "abc", Repo: "o/r", Base: "main", Mergeable: "MERGEABLE"}},
+		ghcopy.Item{Number: 4, IsPR: true, State: "MERGED", Title: "old", Head: gh.Head{Branch: "feat/old", Repo: "o/r"}},
+	)
+	root := e.dir
+	check := func(name string, got, want any, err error) {
+		t.Helper()
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %+v, %v, want %+v", name, got, err, want)
+		}
+	}
+	repo, err := defaultLoadRepo(e, context.Background(), root, "origin")
+	var open []int
+	for _, is := range repo.Issues {
+		open = append(open, is.Number)
+	}
+	for _, pr := range repo.PRs {
+		open = append(open, pr.Number)
+	}
+	check("loadRepo", open, []int{1, 3}, err)
+	numbers, err := defaultFetchNumbers(e, root, "origin", []int{1, 3})
+	check("fetchNumbers", numbers, map[int][]int{3: {1}}, err)
+	changed, err := defaultFetchChanged(e, root, "origin", []int{1})
+	check("fetchChanged", changed, map[int]time.Time{1: at}, err)
+	changes, err := defaultFetchChanges(e, root, "origin", 1, at)
+	check("fetchChanges", changes, []gh.Change{{Kind: "body edited", At: at}}, err)
+	issues, err := defaultRangeIssues(e, 1, 4)
+	check("rangeIssues", issues, []int{1, 2}, err)
+	prs, err := defaultRangePRs(e, 1, 4)
+	check("rangePRs", prs, []int{3, 4}, err)
+	texts, err := defaultFetchIssueTexts(e, root, "origin", []int{1})
+	want := gh.IssueThread{Number: 1, Title: "one", Body: "b", Comments: []gh.Comment{{Body: "hi"}}}
+	want.Comments[0].Author.Login = "ann"
+	check("fetchIssueTexts", texts, []gh.IssueThread{want}, err)
+	targets, err := defaultFetchMergeTargets(e, root, "origin", []int{1, 3})
+	check("fetchMergeTargets", targets, map[int]gh.MergeTarget{1: {State: "OPEN", OpenPRs: []int{3}, Labels: []string{"bot-sessions"}}, 3: {IsPR: true, State: "OPEN"}}, err)
+	head, err := defaultFetchPRHead(e, root, "origin", 3)
+	check("fetchPRHead", head, gh.Head{Branch: "feat/x", SHA: "abc", Repo: "o/r", Base: "main", Mergeable: "MERGEABLE"}, err)
+	states, err := defaultFetchIssueStates(e, root, "origin", []int{1, 2, 3})
+	check("fetchIssueStates", states, map[int]string{1: "OPEN", 2: "CLOSED"}, err)
+	merged, err := defaultMergedPR(e, root, "feat/old")
+	check("mergedPR", merged, true, err)
+	closed, err := defaultFetchClosedIssues(e, root, "origin", []int{1, 2})
+	check("fetchClosedIssues", len(closed) == 1 && closed[0].Number == 2, true, err)
+	stubRemotes(e, map[string]string{"origin": "https://github.com/o/r.git"})
+	branch, err := defaultListBranchPRs(e, root, "origin", "feat/x")
+	check("listBranchPRs", branch, []gh.BranchPR{{Number: 3, Title: "pr", Issues: []int{1}}}, err)
 }
