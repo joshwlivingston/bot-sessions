@@ -201,6 +201,11 @@ func (f *Files) mainOf() string {
 // worktrees. It reads dir's .git and the commondir file that it names, and
 // resolves symbolic links only when the paths differ without them.
 func (f *Files) Holds(dir string) bool {
+	// A bare folder, or the common directory itself, lacks a .git and is
+	// no worktree.
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		return false
+	}
 	common, ok, err := commonDirAt(filepath.Clean(dir))
 	if !ok || err != nil {
 		return false
