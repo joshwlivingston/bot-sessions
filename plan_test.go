@@ -939,3 +939,24 @@ func TestPlanWithoutSavedPlanSkipsChanges(t *testing.T) {
 		t.Errorf("tab command = %q, want it without --prompt-file", (*argvs)[0])
 	}
 }
+
+func TestPlanOpensWhenChangesFail(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	planSavedAt(t, dir, 12, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC))
+	e.fetchChanges = func(*env, string, string, int, time.Time) ([]gh.Change, error) {
+		return nil, errors.New("gh api graphql: HTTP 502")
+	}
+	code, stdout, stderr := runPlanCode(e, "12")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "#12: the first prompt lacks the changes after the saved plan, because reading them failed: gh api graphql: HTTP 502\n"; !strings.HasPrefix(stdout, want) {
+		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+	}
+	if got, want := prompts(*argvs), "plan 12"; got != want || slices.Contains((*argvs)[0], "--prompt-file") {
+		t.Errorf("prompts = %q, tab command = %q, want %q without --prompt-file", got, (*argvs)[0], want)
+	}
+}

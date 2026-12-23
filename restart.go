@@ -144,7 +144,7 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 		// A fresh plan session writes a new plan, which no change
 		// predates.
 		case m == "plan" && !fresh:
-			if err := e.setChangesPrompt(root, &s, reason); err != nil {
+			if err := e.setChangesPrompt(root, &s, reason, stdout); err != nil {
 				errs = append(errs, fmt.Errorf("#%d: %v", r.Issue, err))
 				continue
 			}

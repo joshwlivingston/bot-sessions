@@ -157,7 +157,7 @@ func (e *env) planSessions(issues []int, ask bool, stdout io.Writer) error {
 	// each one whose tab never opens.
 	prompts := func() error {
 		for i, s := range sessions {
-			if err := e.setChangesPrompt(root, &sessions[i], ""); err != nil {
+			if err := e.setChangesPrompt(root, &sessions[i], "", stdout); err != nil {
 				for _, w := range sessions[:i] {
 					if w.promptFile != "" {
 						os.Remove(w.promptFile)
@@ -174,11 +174,14 @@ func (e *env) planSessions(issues []int, ask bool, stdout io.Writer) error {
 // setChangesPrompt writes the first prompt of s, a plan session, to a
 // prompt file when issue s.Issue changed after its plan was saved, or when
 // reason is set. The prompt is the step's prompt, then each change, then
-// the reason. Without changes or a reason, s keeps the step's prompt.
-func (e *env) setChangesPrompt(root string, s *opening, reason string) error {
+// the reason. Without changes or a reason, s keeps the step's prompt. A
+// failed read of the changes leaves the list out, with a warning on stdout,
+// because the session can still read the issue itself.
+func (e *env) setChangesPrompt(root string, s *opening, reason string, stdout io.Writer) error {
 	prompt, err := e.planChangesPrompt(root, s.Issue)
 	if err != nil {
-		return err
+		fmt.Fprintf(stdout, "#%d: the first prompt lacks the changes after the saved plan, because reading them failed: %v\n", s.Issue, err)
+		prompt = ""
 	}
 	if reason != "" {
 		if prompt == "" {
