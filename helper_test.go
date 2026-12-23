@@ -19,13 +19,15 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/gittest"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/spf13/cobra"
 )
 
 // TestMain lets tests run the test binary as a helper process, chosen by
-// BOT_SESSIONS_HELPER. The tests unset a developer's own gh.TokenEnv, so it
-// can't change them.
+// BOT_SESSIONS_HELPER. The tests unset a developer's own gh.TokenEnv, and
+// run git without the developer's Git configuration, so neither can change
+// them.
 func TestMain(m *testing.M) {
 	if strings.HasPrefix(filepath.Base(os.Args[0]), "codex") {
 		logCodexArgs(os.Args[1:])
@@ -40,7 +42,7 @@ func TestMain(m *testing.M) {
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
 		os.Unsetenv(gh.TokenEnv)
-		os.Exit(runWithFixtures(m))
+		os.Exit(gittest.Run(func() int { return runWithFixtures(m) }))
 	case "report-pid":
 		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS"), []byte(fmt.Sprint(os.Getpid())), 0o644); err != nil {
 			os.Exit(1)
