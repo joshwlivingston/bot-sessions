@@ -125,6 +125,26 @@ func TestHookAsks(t *testing.T) {
 	}
 }
 
+func TestHookGh(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	t.Setenv(session.ModeEnv, "build")
+	dir := branchRepo(t, "main")
+	writeFile(t, filepath.Join(dir, "c.md"), "Comment text.\n")
+	args := []string{"gh", "issue", "comment", "12", "--repo", "o/r", "--body-file", "c.md"}
+	if got := runHook(t, dir, "", nil, args...); got.Decision != "deny" || !strings.HasPrefix(got.Reason, chatcheck.DenyUnshown+"\n\n") {
+		t.Errorf("before show: output = %+v, want the unshown denial", got)
+	}
+	recordShown(t, dir, "build", nil, args...)
+	want := "Action: bot-sessions gh\nRepository: o/r\nCommand: gh issue comment 12 --repo o/r --body-file c.md\nTouches: #12\nBody (from c.md):\nComment text."
+	if got := runHook(t, dir, "", nil, args...); got.Decision != "ask" || got.Reason != want || got.Input.Approval == "" {
+		t.Errorf("after show: output = %+v, want an ask with the prompt %q", got, want)
+	}
+	auto := func(_ string, args []string) (Targets, error) { return Targets{Auto: args[0] == "gh"}, nil }
+	if got := runHook(t, dir, "", auto, args...); got.Decision != "allow" || got.Input.Approval == "" {
+		t.Errorf("auto file lists gh: output = %+v, want an allow with a hash", got)
+	}
+}
+
 func TestHookDenies(t *testing.T) {
 	t.Setenv("GH_REPO", "")
 	dir := t.TempDir()

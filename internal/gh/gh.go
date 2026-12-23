@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,15 +31,41 @@ type GH struct {
 	GraphQL func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error)
 }
 
-// command builds a gh command through g.Command, or else through gh on
-// PATH.
+// GHPathEnv names the environment variable that holds the real gh's path in
+// a session. The gh first on a session's PATH runs bot-sessions gh.
+const GHPathEnv = "BOT_SESSIONS_GH_PATH"
+
+// command builds a gh command through g.Command, or else through the gh in
+// GHPathEnv, or else through gh on PATH.
 func (g GH) command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	if g.Command != nil {
 		return g.Command(ctx, dir, args...)
 	}
-	cmd := exec.CommandContext(ctx, "gh", args...)
+	path := os.Getenv(GHPathEnv)
+	if path == "" {
+		path = "gh"
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = dir
 	return cmd
+}
+
+// LookPathOutside finds gh on PATH, skipping the folder skip, which holds
+// the shim that runs bot-sessions gh.
+func LookPathOutside(skip string) (string, error) {
+	skipInfo, skipErr := os.Stat(skip)
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir == "" {
+			continue
+		}
+		if info, err := os.Stat(dir); err == nil && skipErr == nil && os.SameFile(info, skipInfo) {
+			continue
+		}
+		if path, err := exec.LookPath(filepath.Join(dir, "gh")); err == nil {
+			return path, nil
+		}
+	}
+	return "", ErrNotInstalled
 }
 
 // TokenEnv names the environment variable that holds bot-sessions' own
@@ -144,6 +171,13 @@ func (g GH) Version() (version.Info, error) {
 // output to stdout and stderr.
 func (g GH) Stream(dir string, env []string, stdout, stderr io.Writer, args ...string) error {
 	_, err := g.run(context.Background(), call{dir: dir, env: env, stdout: stdout, stderr: stderr}, args...)
+	return err
+}
+
+// Pass runs gh in dir with the session's own credentials, and connects it
+// to stdin, stdout and stderr.
+func (g GH) Pass(dir string, stdin io.Reader, stdout, stderr io.Writer, args ...string) error {
+	_, err := g.run(context.Background(), call{dir: dir, stdin: stdin, stdout: stdout, stderr: stderr, session: true}, args...)
 	return err
 }
 

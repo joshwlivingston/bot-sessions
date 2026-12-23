@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -85,6 +86,37 @@ func TestDescribeIssue(t *testing.T) {
 	t.Run("help", func(t *testing.T) {
 		_ = refused(t, dir, "draft", "issue", "--help")
 	})
+}
+
+func TestDescribeGh(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "c.md"), "Line one.\n\n- item\n")
+	writeFile(t, filepath.Join(dir, "d.md"), "other")
+	a := describeArgs(t, dir, "build", "gh", "issue", "comment", "12", "--repo", "o/r", "--body-file", "c.md")
+	assertGolden(t, "approval-bot-sessions-gh-comment", a.Prompt)
+	if got := a.Targets.Files; len(got) != 1 || got[filepath.Join(dir, "c.md")] != "Line one.\n\n- item\n" {
+		t.Errorf("files = %q, want only c.md", got)
+	}
+	if got := Unreadable(a); got != "" {
+		t.Errorf("Unreadable = %q, want none for a readable file", got)
+	}
+	if got := Unreadable(describeArgs(t, dir, "build", "gh", "issue", "edit", "12", "--body-file", "-")); got != chatcheck.DenyUnknown+" "+chatcheck.DenyUnread {
+		t.Errorf("standard input: Unreadable = %q, want the unread denial", got)
+	}
+	two := describeArgs(t, dir, "build", "gh", "api", "repos/o/r/issues/12/comments", "-F", "body=@c.md", "-F", "note=@d.md")
+	if got := Unreadable(two); !strings.Contains(got, "gh reads only one standard input") || !strings.Contains(two.Prompt, "Problem: the command reads more than one file") || len(two.Targets.Files) != 0 {
+		t.Errorf("two files: Unreadable = %q, prompt %q, files %q, want a denial and a Problem line", got, two.Prompt, two.Targets.Files)
+	}
+	if err := refused(t, dir, "build", "gh", "issue", "create", "--title", "T", "--body-file", "c.md"); err.Error() != session.DenyIssueCreate("build") {
+		t.Errorf("issue create in a build session = %v, want the draft-only denial", err)
+	}
+	if a := describeArgs(t, dir, "draft", "gh", "issue", "create", "--repo", "o/r", "--title", "T", "--body-file", "c.md"); !strings.Contains(a.Prompt, "Touches: a new issue") {
+		t.Errorf("issue create in a draft session = %q, want a prompt", a.Prompt)
+	}
+	if err := refused(t, dir, "build", "gh", "issue", "view", "12"); err.Error() != "bot-sessions gh issue view 12 runs without approval; run it in the shell" {
+		t.Errorf("gh issue view = %v, want the shell refusal", err)
+	}
 }
 
 func TestMatchesChangedFile(t *testing.T) {

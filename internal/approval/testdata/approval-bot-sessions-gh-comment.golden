@@ -1,0 +1,8 @@
+Action: bot-sessions gh
+Repository: o/r
+Command: gh issue comment 12 --repo o/r --body-file c.md
+Touches: #12
+Body (from c.md):
+Line one.
+
+- item
