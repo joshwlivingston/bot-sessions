@@ -112,19 +112,23 @@ func (s snap) readRefs(r Repo, it *Item) error {
 		if err := rows.Scan(&kind, &repo, &n, &state); err != nil {
 			return err
 		}
-		ref := gh.Ref(repo, n, state)
-		switch kind {
-		case "parent":
-			it.Parent = &ref
-		case "blocked_by":
-			it.BlockedBy = append(it.BlockedBy, ref)
-		case "sub_issue":
-			it.SubIssues = append(it.SubIssues, ref)
-		case "closes":
-			it.Closes = append(it.Closes, ref)
-		}
+		addRef(it, kind, gh.Ref(repo, n, state))
 	}
 	return rows.Err()
+}
+
+// addRef adds ref to it under kind.
+func addRef(it *Item, kind string, ref gh.IssueRef) {
+	switch kind {
+	case "parent":
+		it.Parent = &ref
+	case "blocked_by":
+		it.BlockedBy = append(it.BlockedBy, ref)
+	case "sub_issue":
+		it.SubIssues = append(it.SubIssues, ref)
+	case "closes":
+		it.Closes = append(it.Closes, ref)
+	}
 }
 
 func (s snap) readComments(r Repo, it *Item) error {
@@ -214,15 +218,14 @@ func (s snap) items(r Repo, numbers []int) ([]Item, error) {
 	return items, nil
 }
 
+// openWork reads r's open items with three queries, one for each table,
+// instead of several queries for each item. A clone with many open issues
+// would otherwise wait on hundreds of queries before status prints.
 func (s snap) openWork(r Repo) (gh.Repo, error) {
 	if err := s.need(r); err != nil {
 		return gh.Repo{}, err
 	}
-	numbers, err := s.numbers(r, "state = 'OPEN'")
-	if err != nil {
-		return gh.Repo{}, err
-	}
-	items, err := s.items(r, numbers)
+	items, err := s.openItems(r)
 	if err != nil {
 		return gh.Repo{}, err
 	}
@@ -232,18 +235,96 @@ func (s snap) openWork(r Repo) (gh.Repo, error) {
 			repo.PRs = append(repo.PRs, gh.PR{Number: it.Number, ClosingIssuesReferences: gh.RefList{Nodes: it.Closes}})
 			continue
 		}
-		is := issue(it)
-		is.Parent = it.Parent
-		is.BlockedBy.Nodes = it.BlockedBy
-		is.SubIssues.Nodes = it.SubIssues
-		is.LastEditedAt = it.LastEditedAt
-		is.Timeline.UpdatedAt = it.TimelineUpdatedAt
-		for _, c := range it.Comments {
-			is.Comments.Nodes = append(is.Comments.Nodes, gh.CommentTimes{CreatedAt: c.CreatedAt, LastEditedAt: c.LastEditedAt})
-		}
-		repo.Issues = append(repo.Issues, is)
+		repo.Issues = append(repo.Issues, workIssue(it))
 	}
 	return repo, nil
+}
+
+// workIssue is it as OpenWork returns an open issue.
+func workIssue(it Item) gh.Issue {
+	is := issue(it)
+	is.Parent = it.Parent
+	is.BlockedBy.Nodes = it.BlockedBy
+	is.SubIssues.Nodes = it.SubIssues
+	is.LastEditedAt = it.LastEditedAt
+	is.Timeline.UpdatedAt = it.TimelineUpdatedAt
+	for _, c := range it.Comments {
+		is.Comments.Nodes = append(is.Comments.Nodes, gh.CommentTimes{CreatedAt: c.CreatedAt, LastEditedAt: c.LastEditedAt})
+	}
+	return is
+}
+
+// openItems reads r's open items by number, with the fields that workIssue
+// and OpenWork's pull requests use: references and the times of comments.
+func (s snap) openItems(r Repo) ([]Item, error) {
+	rows, err := s.tx.Query(`SELECT number, is_pr, title, labels, last_edited, timeline_updated
+		FROM items WHERE host = ? AND repo = ? AND state = 'OPEN' ORDER BY number`, r.Host, r.Name)
+	if err != nil {
+		return nil, err
+	}
+	var items []Item
+	for rows.Next() {
+		it := Item{State: "OPEN"}
+		var labels, lastEdited, timeline string
+		if err := rows.Scan(&it.Number, &it.IsPR, &it.Title, &labels, &lastEdited, &timeline); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if it.Labels, err = unmarshalLabels(labels); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		it.LastEditedAt, it.TimelineUpdatedAt = timePtr(lastEdited), timePtr(timeline)
+		items = append(items, it)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	byNumber := map[int]*Item{}
+	for i := range items {
+		byNumber[items[i].Number] = &items[i]
+	}
+	rows, err = s.tx.Query(`SELECT f.number, f.kind, f.ref_repo, f.ref_number, COALESCE(t.state, f.ref_state)
+		FROM refs f JOIN items i ON i.host = f.host AND i.repo = f.repo AND i.number = f.number
+		LEFT JOIN items t ON t.host = f.host AND t.repo = f.ref_repo AND t.number = f.ref_number
+		WHERE f.host = ? AND f.repo = ? AND i.state = 'OPEN' ORDER BY f.number, f.kind, f.position`, r.Host, r.Name)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var kind, repo, state string
+		var number, n int
+		if err := rows.Scan(&number, &kind, &repo, &n, &state); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if it := byNumber[number]; it != nil {
+			addRef(it, kind, gh.Ref(repo, n, state))
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = s.tx.Query(`SELECT c.number, c.created, c.last_edited
+		FROM comments c JOIN items i ON i.host = c.host AND i.repo = c.repo AND i.number = c.number
+		WHERE c.host = ? AND c.repo = ? AND i.state = 'OPEN' ORDER BY c.number, c.position`, r.Host, r.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var number int
+		var created, edited string
+		if err := rows.Scan(&number, &created, &edited); err != nil {
+			return nil, err
+		}
+		if it := byNumber[number]; it != nil {
+			it.Comments = append(it.Comments, gh.ItemComment{CreatedAt: parseTime(created), LastEditedAt: timePtr(edited)})
+		}
+	}
+	return items, rows.Err()
 }
 
 // issue is it's number, title and labels as a gh.Issue.

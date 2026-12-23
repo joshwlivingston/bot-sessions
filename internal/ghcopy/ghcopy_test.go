@@ -205,6 +205,33 @@ func TestReads(t *testing.T) {
 	}
 }
 
+func TestOpenWorkMatchesItems(t *testing.T) {
+	d := filled(t)
+	save(t, d, app, Item{Number: 7, State: "OPEN", Title: "two comments", Comments: []gh.ItemComment{
+		{Author: "ann", Body: "a", URL: "c2", CreatedAt: *at(4)},
+		{Author: "bob", Body: "b", URL: "c3", CreatedAt: *at(6), LastEditedAt: at(8)},
+	}})
+	work, err := d.OpenWork(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := gh.Repo{Name: app.Name}
+	for _, n := range []int{1, 2, 3, 5, 7} {
+		it, ok, err := d.Item(app, n)
+		if err != nil || !ok {
+			t.Fatalf("Item(%d) = %v, %v", n, ok, err)
+		}
+		if it.IsPR {
+			want.PRs = append(want.PRs, gh.PR{Number: n, ClosingIssuesReferences: gh.RefList{Nodes: it.Closes}})
+		} else {
+			want.Issues = append(want.Issues, workIssue(it))
+		}
+	}
+	if !reflect.DeepEqual(work, want) {
+		t.Errorf("OpenWork =\n%+v\nwant the items as Item reads them:\n%+v", work, want)
+	}
+}
+
 func TestBlockerInAnotherRepository(t *testing.T) {
 	d := filled(t)
 	save(t, d, lib, Item{Number: 9, State: "CLOSED", Title: "lib blocker"})
