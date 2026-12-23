@@ -307,8 +307,15 @@ func sameDir(a, b string) bool {
 // and that endpoint are locators, never authorization: the broker checks
 // each peer. Without a wrapper, key or endpoint, Dial sends r to the
 // direct broker of the nearest agent above this process that approves
-// through a helper. agents lists every agent.
-func Dial(agents []agent.Agent, r Request, key string) (net.Conn, Response, error) {
+// through a helper. When that agent lacks a direct broker because the
+// session lacks the bot-sessions MCP server, an invoke request for a
+// command that runs without approval in a session without a mode, such as
+// draft, gets neither a connection nor an error. unprotected says whether
+// r's command is such a command. A bot-sessions process above that agent is
+// a wrapper that Dial couldn't reach, such as the wrapper of a session that
+// runs a branch build with runner.AgentEnv cleared, so the request still
+// fails. agents lists every agent.
+func Dial(agents []agent.Agent, r Request, key string, unprotected bool) (net.Conn, Response, error) {
 	agentEndpoint := os.Getenv(runner.AgentEnv)
 	chain, err := runner.Ancestry(os.Getpid())
 	if len(chain) == 0 {
@@ -351,6 +358,9 @@ func Dial(agents []agent.Agent, r Request, key string) (net.Conn, Response, erro
 		if c, reply, ok := dialDirect(agents, chain, r); ok {
 			return c, reply, nil
 		}
+		if r.Role == "invoke" && unprotected && !wrapped(agents, chain) {
+			return nil, Response{}, nil
+		}
 		return nil, Response{}, ErrApproval
 	}
 	// A standalone agent that asks through its own hook still uses it. Only
@@ -367,13 +377,11 @@ func Dial(agents []agent.Agent, r Request, key string) (net.Conn, Response, erro
 // have started it. The real server listens from the agent's start, so a
 // later process can't take its key.
 func dialDirect(agents []agent.Agent, chain []runner.Process, r Request) (net.Conn, Response, bool) {
-	i := slices.IndexFunc(chain[1:], func(p runner.Process) bool {
-		return slices.ContainsFunc(agents, func(a agent.Agent) bool { return p.Program() == a.Name() && len(a.HelperPrograms()) > 0 })
-	})
+	i := nearestHelped(agents, chain)
 	if i < 0 {
 		return nil, Response{}, false
 	}
-	ag := chain[i+1]
+	ag := chain[i]
 	c, peer, err := runner.Dial(DirectKey(ag))
 	if err != nil {
 		return nil, Response{}, false
@@ -388,12 +396,31 @@ func dialDirect(agents []agent.Agent, chain []runner.Process, r Request) (net.Co
 	return nil, Response{}, false
 }
 
+// nearestHelped is the index in chain of the nearest agent above chain[0]
+// that approves through a helper, or -1.
+func nearestHelped(agents []agent.Agent, chain []runner.Process) int {
+	for i := 1; i < len(chain); i++ {
+		if slices.ContainsFunc(agents, func(a agent.Agent) bool { return chain[i].Program() == a.Name() && len(a.HelperPrograms()) > 0 }) {
+			return i
+		}
+	}
+	return -1
+}
+
+// wrapped reports whether a process named bot-sessions runs above the
+// nearest agent in chain that approves through a helper.
+func wrapped(agents []agent.Agent, chain []runner.Process) bool {
+	i := nearestHelped(agents, chain)
+	return i >= 0 && slices.ContainsFunc(chain[i+1:], func(p runner.Process) bool { return p.Program() == "bot-sessions" })
+}
+
 // Invoke asks the session's broker whether the protected bot-sessions
-// command args may run in dir. It returns the broker's answer, with the
-// approved action and the session's mode, and whether a live session
-// answered.
-func Invoke(agents []agent.Agent, dir string, args []string, skip bool) (Response, bool, error) {
-	c, r, err := Dial(agents, Request{Role: "invoke", Dir: dir, Args: args, Skip: skip}, "")
+// command args may run in dir. unprotected says whether args run without
+// approval in a session without a mode, as Dial describes. It returns the
+// broker's answer, with the approved action and the session's mode, and
+// whether a live session answered.
+func Invoke(agents []agent.Agent, dir string, args []string, skip, unprotected bool) (Response, bool, error) {
+	c, r, err := Dial(agents, Request{Role: "invoke", Dir: dir, Args: args, Skip: skip}, "", unprotected)
 	if c != nil {
 		c.Close()
 	}

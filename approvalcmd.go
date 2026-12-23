@@ -373,7 +373,8 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 		}
 		return broker.ErrChanged
 	}
-	r, live, err := broker.Invoke(agentList(e.claude), e.dir, e.runArgs, skip)
+	unprotected := !approvalCommands()[name].Protected(name, e.runArgs, "", skip)
+	r, live, err := broker.Invoke(agentList(e.claude), e.dir, e.runArgs, skip, unprotected)
 	if err != nil {
 		return err
 	}

@@ -44,7 +44,7 @@ func Elicit(ctx context.Context, req *mcp.CallToolRequest, _ approval.Call, a ap
 // Helper serves the session whose broker's endpoint is key, and registers
 // each grant with that broker. agents lists every agent.
 func Helper(ctx context.Context, agents []agent.Agent, key string, s *Server) error {
-	c, r, err := broker.Dial(agents, broker.Request{Role: "helper"}, key)
+	c, r, err := broker.Dial(agents, broker.Request{Role: "helper"}, key, false)
 	if err != nil {
 		return err
 	}
@@ -75,7 +75,9 @@ func Helper(ctx context.Context, agents []agent.Agent, key string, s *Server) er
 // process started this one. It runs the session's broker itself until the
 // agent exits. The session lacks a mode, so it can't file an issue. Without
 // its broker, the server still serves the rules and refuses every protected
-// command. self is the installed bot-sessions.
+// command. The session's shell then runs only the commands that run without
+// approval in a session without a mode, such as draft, as broker.Dial
+// describes. self is the installed bot-sessions.
 func Direct(ctx context.Context, a agent.Agent, self string, s *Server) error {
 	if b, err := broker.NewDirect(a, self, s.Commands); err != nil {
 		fmt.Fprintf(os.Stderr, "bot-sessions approval serve: %v. Protected bot-sessions commands can't run in this session.\n", err)
