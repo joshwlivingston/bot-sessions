@@ -547,6 +547,11 @@ func TestDirectBroker(t *testing.T) {
 				t.Errorf("%v in %s: %v, want ErrApproval", c.args, c.dir, err)
 			}
 		}
+		// The broker refuses session, so it stays refused when the caller
+		// counts it as unprotected.
+		if _, _, err := Invoke(agents, dir, []string{"session", "x"}, false, true); err != ErrApproval {
+			t.Errorf("session: %v, want ErrApproval", err)
+		}
 		r, live, err := Invoke(agents, dir, []string{"plan", "4"}, false, false)
 		if err != nil || r.Action == nil || r.Mode != "" || !live {
 			t.Fatalf("approved command: %+v, live %v, error %v", r, live, err)

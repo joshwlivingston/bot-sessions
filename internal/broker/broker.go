@@ -310,7 +310,8 @@ func sameDir(a, b string) bool {
 // through a helper. When that agent lacks a direct broker because the
 // session lacks the bot-sessions MCP server, an invoke request for a
 // command that runs without approval in a session without a mode, such as
-// draft, gets neither a connection nor an error. unprotected says whether
+// draft, gets neither a connection nor an error. A direct broker that
+// refuses the request still fails it. unprotected says whether
 // r's command is such a command. A bot-sessions process above that agent is
 // a wrapper that Dial couldn't reach, such as the wrapper of a session that
 // runs a branch build with runner.AgentEnv cleared, so the request still
@@ -355,13 +356,14 @@ func Dial(agents []agent.Agent, r Request, key string, unprotected bool) (net.Co
 		return nil, Response{}, ErrApproval
 	}
 	if helped && key == "" && agentEndpoint == "" {
-		if c, reply, ok := dialDirect(agents, chain, r); ok {
-			return c, reply, nil
-		}
-		if r.Role == "invoke" && unprotected && !wrapped(agents, chain) {
+		c, reply, err := dialDirect(agents, chain, r)
+		if errors.Is(err, errNoDirect) && r.Role == "invoke" && unprotected && !wrapped(agents, chain) {
 			return nil, Response{}, nil
 		}
-		return nil, Response{}, ErrApproval
+		if err != nil {
+			return nil, Response{}, ErrApproval
+		}
+		return c, reply, nil
 	}
 	// A standalone agent that asks through its own hook still uses it. Only
 	// a live wrapper can attest that the agent is in draft mode.
@@ -375,26 +377,29 @@ func Dial(agents []agent.Agent, r Request, key string, unprotected bool) (net.Co
 // that approves through a helper. Any process can listen at the agent's
 // key, so the listener must run this process's own file and the agent must
 // have started it. The real server listens from the agent's start, so a
-// later process can't take its key.
-func dialDirect(agents []agent.Agent, chain []runner.Process, r Request) (net.Conn, Response, bool) {
+// later process can't take its key. The error is errNoDirect when nothing
+// listens at the key, and ErrApproval when the listener refuses r.
+func dialDirect(agents []agent.Agent, chain []runner.Process, r Request) (net.Conn, Response, error) {
 	i := nearestHelped(agents, chain)
 	if i < 0 {
-		return nil, Response{}, false
+		return nil, Response{}, errNoDirect
 	}
 	ag := chain[i]
 	c, peer, err := runner.Dial(DirectKey(ag))
 	if err != nil {
-		return nil, Response{}, false
+		return nil, Response{}, errNoDirect
 	}
 	up, _ := runner.Ancestry(peer.PID)
 	var reply Response
 	if peer.SameProgram(chain[0]) && len(up) >= 2 && up[0] == peer && up[1] == ag &&
 		json.NewEncoder(c).Encode(r) == nil && json.NewDecoder(c).Decode(&reply) == nil && reply.OK {
-		return c, reply, true
+		return c, reply, nil
 	}
 	c.Close()
-	return nil, Response{}, false
+	return nil, Response{}, ErrApproval
 }
+
+var errNoDirect = errors.New("no direct broker listens")
 
 // nearestHelped is the index in chain of the nearest agent above chain[0]
 // that approves through a helper, or -1.

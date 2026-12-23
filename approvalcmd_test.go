@@ -248,6 +248,7 @@ func TestDraftWithoutMCPServer(t *testing.T) {
 		{"draft", []string{code, self}, []string{"draft", "A finding"}, false},
 		{"test --draft", []string{code, self, self}, []string{"draft", "--file", finding}, false},
 		{"merge", []string{code, self}, []string{"merge", "5"}, true},
+		{"session", []string{code, self}, []string{"session", "--issue", "5", "--mode", "build", "--", "claude"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := exec.Command(tc.paths[0], tc.args...)

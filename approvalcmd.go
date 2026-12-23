@@ -373,7 +373,8 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 		}
 		return broker.ErrChanged
 	}
-	unprotected := !approvalCommands()[name].Protected(name, e.runArgs, "", skip)
+	// A session never opens inside another one, whatever its declaration says.
+	unprotected := name != "session" && !approvalCommands()[name].Protected(name, e.runArgs, "", skip)
 	r, live, err := broker.Invoke(agentList(e.claude), e.dir, e.runArgs, skip, unprotected)
 	if err != nil {
 		return err
