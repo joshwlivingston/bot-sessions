@@ -283,10 +283,6 @@ func TestStandaloneClaudeCode(t *testing.T) {
 		}
 		return
 	}
-	// A bot-sessions process above the test would count as a wrapper.
-	if chain, _ := runner.Ancestry(os.Getpid()); slices.ContainsFunc(chain, func(p runner.Process) bool { return p.Program() == "bot-sessions" }) {
-		t.Skip("a bot-sessions process runs above the test")
-	}
 	t.Setenv(runner.AgentEnv, "")
 	claude, wrapper := copyTest(t, "claude"), copyTest(t, "bot-sessions")
 	for _, c := range []struct {

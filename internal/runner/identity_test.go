@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -104,5 +105,33 @@ func TestProcesses(t *testing.T) {
 	}
 	if len(want) > 0 {
 		t.Errorf("Processes lacks %v", want)
+	}
+}
+
+func TestAncestryStopsAtTestRoot(t *testing.T) {
+	t.Parallel()
+	self, err := Self()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ancestry := func(env ...string) []string {
+		t.Helper()
+		marker := filepath.Join(t.TempDir(), "ancestry")
+		cmd := helperCommand("ancestry")
+		cmd.Env = append(cmd.Env, append(env, "BOT_SESSIONS_MARKER="+marker)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("helper: %v, output %s", err, out)
+		}
+		data, err := os.ReadFile(marker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(string(data), "\n")
+	}
+	if got := ancestry(); len(got) != 2 || got[1] != self.Key() {
+		t.Errorf("Ancestry = %v, want the helper and then %s", got, self.Key())
+	}
+	if got := ancestry(TestRootEnv + "=0-0"); len(got) < 3 || got[1] != self.Key() {
+		t.Errorf("Ancestry with an unknown root = %v, want the helper, %s and its ancestors", got, self.Key())
 	}
 }
