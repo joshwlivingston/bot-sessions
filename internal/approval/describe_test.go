@@ -73,8 +73,8 @@ func TestDescribeIssue(t *testing.T) {
 	})
 	t.Run("standard input", func(t *testing.T) {
 		a := describeArgs(t, dir, "draft", "issue", "--repo", "o/r", "-t", "T", "-F", "-")
-		if !strings.Contains(a.Prompt, "(read from standard input, which the prompt can't show)") || a.Drafts[0].Bodies[0].Known {
-			t.Errorf("action = %+v, want the standard input line and an unknown body", a)
+		if !strings.Contains(a.Prompt, "--body-file can't read standard input; write the body to a file") || len(a.Drafts) != 0 || Unreadable(a) != "" {
+			t.Errorf("action = %+v, want the prompt to name the refused standard input, without drafts", a)
 		}
 	})
 	for _, mode := range []string{"", "plan", "build"} {
