@@ -65,7 +65,7 @@ func (e *env) otherProcesses(rec session.Session) []process {
 	}
 	var others []process
 	for _, p := range e.processesIn(rec.Worktree) {
-		if !skip[p.pid] && (p.session != nil || !e.ownedBy(p.pid, rec.Worktree)) {
+		if e.sharedHelper(p) || !skip[p.pid] && (p.session != nil || !e.ownedBy(p.pid, rec.Worktree)) {
 			others = append(others, p)
 		}
 	}
@@ -81,7 +81,7 @@ func (e *env) otherProcesses(rec session.Session) []process {
 func (e *env) ownProcesses(rec session.Session) []process {
 	var own []process
 	for _, p := range e.processesIn(rec.Worktree) {
-		if p.session == nil && e.ownedBy(p.pid, rec.Worktree) {
+		if !e.sharedHelper(p) && p.session == nil && e.ownedBy(p.pid, rec.Worktree) {
 			own = append(own, p)
 		}
 	}
@@ -291,7 +291,14 @@ func (t processTable) process(pid int) process {
 			p.host = parent.name
 		}
 	}
+	p.codexHelper = strings.EqualFold(p.name, "node_repl.exe") && strings.EqualFold(p.host, "codex.exe")
 	return p
+}
+
+// The worktree variable cannot distinguish threads in a shared server.
+// A missing parent also leaves ownership uncertain.
+func (e *env) sharedHelper(p process) bool {
+	return e.closingCodexPlan && strings.EqualFold(p.name, "node_repl.exe")
 }
 
 // session finds the bot-sessions session that pid belongs to: pid is the

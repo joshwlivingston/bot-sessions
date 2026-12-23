@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -429,7 +430,9 @@ func (e *env) closePlanSessions(root string, plans []session.Session, stdout io.
 		fmt.Fprintf(stdout, "closing the plan session for #%d\n", r.Issue)
 		// Claude Code may add work until it ends, which closeSession asks about.
 		answer := func(q string) bool { return approved[r.Worktree] || confirm(q) }
-		if _, err := e.closeSession(root, r, true, false, answer, stdout); err != nil {
+		closing := *e
+		closing.closingCodexPlan = e.goos == "windows" && r.Agent == codex.Program && r.Mode == "plan"
+		if _, err := closing.closeSession(root, r, true, false, answer, stdout); err != nil {
 			return err
 		}
 		if _, err := os.Lstat(r.Worktree); !errors.Is(err, fs.ErrNotExist) {

@@ -191,6 +191,9 @@ type env struct {
 	interrupt func(e *env, pid int) error
 	// killWait is how long ending a session waits for a process to end.
 	killWait time.Duration
+	// The shared Codex server can keep helpers in a plan's worktree until unsubscribe finishes.
+	closingCodexPlan bool
+	codexUnloadWait  time.Duration
 	// fetchNumbers asks GitHub which numbers name pull requests, and
 	// returns each one's closing issues.
 	fetchNumbers func(e *env, root, remote string, numbers []int) (map[int][]int, error)
@@ -396,6 +399,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		newRunner:          defaultNewRunner,
 		interrupt:          systemInterrupt(),
 		killWait:           runner.DefaultKillWait,
+		codexUnloadWait:    time.Minute,
 		fetchNumbers:       defaultFetchNumbers,
 		fetchChanged:       defaultFetchChanged,
 		fetchChanges:       defaultFetchChanges,
