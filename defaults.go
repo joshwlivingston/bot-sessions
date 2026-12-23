@@ -144,6 +144,9 @@ func checkAgentEffort(name string, c choice) error {
 // It checks only the new entry, so a write can replace an entry with an
 // error.
 func writeDefault(path, name string, c choice) error {
+	if c.Agent == "" {
+		c.Agent = defaultAgent
+	}
 	if err := checkChoice(name, c); err != nil {
 		return err
 	}

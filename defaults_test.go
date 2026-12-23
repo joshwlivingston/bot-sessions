@@ -92,7 +92,7 @@ func TestParseDefaults(t *testing.T) {
 func TestWriteDefault(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "new", "defaults.json")
-	if err := writeDefault(path, "plan", choice{Agent: "claude", Model: "opus"}); err != nil {
+	if err := writeDefault(path, "plan", choice{Model: "opus"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeDefault(path, "build", choice{"codex", "gpt-5", "high"}); err != nil {
