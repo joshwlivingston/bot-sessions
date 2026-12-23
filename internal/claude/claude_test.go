@@ -61,7 +61,8 @@ func TestSettings(t *testing.T) {
 		RuleCalls: []string{"rules writing", "rules tests"},
 		RepoRules: func() map[string]bool { return map[string]bool{"rules writing": true} },
 	}
-	got, err := Claude{}.Settings(launch)
+	start, err := Claude{}.Settings(launch)
+	got := start.Argv
 	mcp := `{"mcpServers":{"bot-sessions":{"args":["approval","serve","wrapper-1"],"command":"/opt/bot-sessions","type":"stdio"}}}`
 	if err != nil || len(got) != 10 || !slices.Equal(got[:8], []string{"claude", "--disallowedTools", "Edit", "Write", "NotebookEdit", "--mcp-config", mcp, "--settings"}) || got[9] != "go" {
 		t.Fatalf("Settings in a setup session = %q, %v, want the denied tools and the MCP server before --settings", got, err)
@@ -80,8 +81,8 @@ func TestSettings(t *testing.T) {
 		}
 	}
 	launch.Step = nil
-	if got, err := (Claude{}).Settings(launch); err != nil || len(got) != 6 || got[1] != "--mcp-config" || got[3] != "--settings" {
-		t.Errorf("Settings without a step = %q, %v, want only --mcp-config and --settings added", got, err)
+	if start, err := (Claude{}).Settings(launch); err != nil || len(start.Argv) != 6 || start.Argv[1] != "--mcp-config" || start.Argv[3] != "--settings" {
+		t.Errorf("Settings without a step = %q, %v, want only --mcp-config and --settings added", start.Argv, err)
 	}
 }
 

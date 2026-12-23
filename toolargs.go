@@ -33,7 +33,7 @@ func addAgentFlags(cmd *cobra.Command, e *env) {
 func addPrefixedAgentFlags(cmd *cobra.Command, e *env, prefix string) {
 	f := cmd.Flags()
 	agentFlag, argsFlag := prefix+"agent", prefix+"agent-args"
-	choice := f.String(agentFlag, "", "choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/")
+	choice := f.String(agentFlag, "", "choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. Every Codex session except setup runs in Codex's background server with remote control on, and \"codex remote-control pair\" pairs a phone once. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/")
 	help := `pass flags to each session this command opens as one quoted argument, such as "--model opus"`
 	if cmd.Name() == "queue" {
 		help = "with --refresh, " + help

@@ -213,11 +213,14 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 			_ = approvals.Close()
 		}
 	}()
-	argv, err = a.Settings(agent.Launch{
+	shim := e.ghShimEnv(self, stderr)
+	start, err := a.Settings(agent.Launch{
 		Worktree:     worktree,
 		Root:         root,
 		Self:         self,
 		Endpoint:     approvals.Endpoint(),
+		Token:        approvals.Token(),
+		Mode:         opts.Mode,
 		Argv:         argv,
 		Step:         opts.Step(),
 		InPlace:      opts.InPlace(),
@@ -226,6 +229,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 		RepoRules:    func() map[string]bool { return e.repoRules(worktree) },
 		Identify:     managedCalls,
 		DraftFolders: draftFolders(root, opts.Mode),
+		Env:          shim,
 	})
 	if errors.Is(err, agent.ErrAccess) {
 		keepMessage()
@@ -236,21 +240,36 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 	if err != nil {
 		return err
 	}
+	argv = start.Argv
+	leave := func() {}
+	if start.ServerPID != 0 {
+		// The approval helper and the shell commands descend from the shared
+		// server, and the broker tells the session's own apart by its token.
+		if err := approvals.StartShared(start.ServerPID); err != nil {
+			return err
+		}
+		if argv, leave, err = start.Open(); err != nil {
+			return fmt.Errorf("starting the %s thread: %w", a.Name(), err)
+		}
+	}
 	cmd := e.sessionCommand(argv)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
 	// session is replaced.
 	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.AgentEnv+"="+approvals.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
-	cmd.Env = append(cmd.Env, e.ghShimEnv(self, stderr)...)
+	cmd.Env = append(cmd.Env, shim...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
+		leave()
 		return err
 	}
 	rec.AgentPID = cmd.Process.Pid
-	if err := approvals.Start(rec.AgentPID); err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return err
+	if start.ServerPID == 0 {
+		if err := approvals.Start(rec.AgentPID); err != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			return err
+		}
 	}
 	// On Windows, the PID checks treat a process created after Started as a
 	// reused PID, so Started follows the agent's creation.
@@ -258,6 +277,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 	if err := e.register(rec); err != nil {
 		killErr := cmd.Process.Kill()
 		_ = cmd.Wait()
+		leave()
 		return errors.Join(err, killErr)
 	}
 	started = true
@@ -269,12 +289,28 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 		e.watchHandOff(rec, exited, stderr)
 		close(watched)
 	}()
+	// A broken broker drops the session's approvals, so the session ends.
+	broken := make(chan struct{})
+	go func() {
+		select {
+		case <-approvals.Broken():
+			close(broken)
+			_ = cmd.Process.Kill()
+		case <-exited:
+		}
+	}()
 	_ = cmd.Wait()
+	leave()
 	// A hand-off runs after the agent exits and must not inherit its approvals.
 	_ = approvals.Close()
 	close(exited)
 	// A late Ctrl+C from endAgent would reach the next command.
 	<-watched
+	select {
+	case <-broken:
+		return broker.ErrBroken
+	default:
+	}
 	// A session without a mode, or a setup session, runs in a folder that
 	// bot-sessions didn't create, and has no next step.
 	if opts.InPlace() {
@@ -584,7 +620,21 @@ func (e *env) ghShimEnv(self string, stderr io.Writer) []string {
 			return nil
 		}
 	}
-	return []string{gh.GHPathEnv + "=" + real, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+	return []string{gh.GHPathEnv + "=" + real, pathName(os.Environ(), runtime.GOOS) + "=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+}
+
+// pathName returns the name that environ gives the PATH variable. Windows
+// matches variable names in any case, and a shared Codex server that holds
+// both Path and PATH can pass either one to a shell command.
+func pathName(environ []string, goos string) string {
+	if goos == "windows" {
+		for _, entry := range environ {
+			if name, _, _ := strings.Cut(entry, "="); strings.EqualFold(name, "PATH") {
+				return name
+			}
+		}
+	}
+	return "PATH"
 }
 
 // defaultGhShim makes the gh shim in the bin folder of the folder that

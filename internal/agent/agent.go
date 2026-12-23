@@ -36,7 +36,7 @@ type Agent interface {
 	Requirement() Requirement
 
 	// Settings adds the session's hooks and rules to l.Argv.
-	Settings(l Launch) (argv []string, err error)
+	Settings(l Launch) (Start, error)
 	// OptIn returns each file in the repository at root that opt-in writes,
 	// with the agent's hooks for the rule calls in calls. It reads and checks
 	// every file first, so a malformed file returns an error before any file
@@ -159,7 +159,12 @@ type Launch struct {
 	Self string
 	// Endpoint locates the approval broker.
 	Endpoint string
-	// Argv is the agent's command line.
+	// Token is the token that the approval broker requires from a session
+	// in a shared agent server.
+	Token string
+	// Mode is the session's mode, or "" for a session without one.
+	Mode string
+	// Argv is the agent's command line, with the first prompt last.
 	Argv []string
 	// Step is the session's step. A session without a mode lacks one.
 	Step session.Step
@@ -178,6 +183,25 @@ type Launch struct {
 	// DraftFolders lists the folders that the session writes its drafts
 	// to, such as issue bodies and plans.
 	DraftFolders []string
+	// Env lists the NAME=value entries, such as the gh shim's PATH, that
+	// the wrapper adds to the agent's environment. A Codex thread in the
+	// shared server gets them in its shell commands' variables, because
+	// the server lacks the wrapper's environment.
+	Env []string
+}
+
+// Start holds how the wrapper runs a session.
+type Start struct {
+	// Argv is the command line that the wrapper runs in the session's tab,
+	// when Open is nil.
+	Argv []string
+	// ServerPID is the process of a shared agent server that runs the
+	// session, or 0. The session's approvals trust it.
+	ServerPID int
+	// Open starts the session's thread in the shared server, and returns
+	// the command line that the wrapper runs in the session's tab, and
+	// leave, which the wrapper calls after that command exits.
+	Open func() (argv []string, leave func(), err error)
 }
 
 // Requirement holds an agent's version command, the oldest version that
