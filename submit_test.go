@@ -114,6 +114,32 @@ func TestSubmit(t *testing.T) {
 	step("nothing new", "PR #30 for #12 is up to date with feat/x\n")
 }
 
+func TestSubmitFromRecordedSessionWorktree(t *testing.T) {
+	t.Parallel()
+	e, f, root := submitRepo(t)
+	wt := session.IssueDir(root, 75)
+	mustGit(t, root, "worktree", "move", session.IssueDir(root, 12), wt)
+	addRecord(t, e, session.Session{Issue: 14, Mode: "review", Worktree: wt, Started: time.Now()})
+	writePRDraft(t, root, 14, "feat: add a\n\nAdds a.\n\nCloses #14.\n")
+	writePRDraft(t, root, 16, "feat: add c\n\nAdds c.\n\nCloses #16.\n")
+
+	code, stdout, stderr := runSubmitCode(e, "14")
+	if want := "pushed feat/x to origin for #14\nopened PR #30 for #14 from feat/x\n"; code != 0 || stdout != want || stderr != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if want := []string{"create main me:feat/x feat: add a Adds a.\n\nCloses #14."}; !slices.Equal(f.calls, want) {
+		t.Errorf("gh calls = %q, want %q", f.calls, want)
+	}
+	if got, want := remoteHead(t, root, "feat/x"), strings.TrimSpace(mustGit(t, wt, "rev-parse", "HEAD")); got != want {
+		t.Errorf("origin's feat/x = %q, want #75's worktree HEAD %q", got, want)
+	}
+
+	code, stdout, stderr = runSubmitCode(e, "16")
+	if want := "bot-sessions submit: #16 has no worktree: " + session.IssueDir(root, 16) + " is missing\n"; code != 1 || stdout != "" || stderr != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and %q", code, stdout, stderr, want)
+	}
+}
+
 func TestSubmitWithoutDraft(t *testing.T) {
 	t.Parallel()
 	e, f, root := submitRepo(t)
