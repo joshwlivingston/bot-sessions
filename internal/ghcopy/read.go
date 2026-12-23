@@ -66,9 +66,9 @@ func (s snap) need(r Repo) error {
 func (s snap) item(r Repo, n int) (it Item, ok bool, err error) {
 	var labels, lastEdited, timeline string
 	h := &it.Head
-	err = s.tx.QueryRow(`SELECT is_pr, state, title, body, labels, last_edited, timeline_updated, head_ref, head_repo, head_sha, base, mergeable
+	err = s.tx.QueryRow(`SELECT id, is_pr, state, title, body, labels, last_edited, timeline_updated, head_ref, head_repo, head_sha, base, mergeable
 		FROM items WHERE host = ? AND repo = ? AND number = ?`, r.Host, r.Name, n).
-		Scan(&it.IsPR, &it.State, &it.Title, &it.Body, &labels, &lastEdited, &timeline, &h.Branch, &h.Repo, &h.SHA, &h.Base, &h.Mergeable)
+		Scan(&it.ID, &it.IsPR, &it.State, &it.Title, &it.Body, &labels, &lastEdited, &timeline, &h.Branch, &h.Repo, &h.SHA, &h.Base, &h.Mergeable)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Item{}, false, nil
 	}

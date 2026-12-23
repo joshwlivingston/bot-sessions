@@ -14,7 +14,10 @@ import (
 // reads from GitHub, as the local copy keeps it.
 type Item struct {
 	Number int
-	IsPR   bool
+	// ID is the numeric id that GitHub's REST API names the item by, such as
+	// the issue_id of a blocker. It is "" when the copy saved none.
+	ID   string
+	IsPR bool
 	// State is OPEN, CLOSED or MERGED.
 	State  string
 	Title  string
@@ -55,7 +58,7 @@ func Ref(repo string, number int, state string) IssueRef {
 }
 
 // itemCommon are the fields that issues and pull requests share.
-const itemCommon = `number state title body lastEditedAt
+const itemCommon = `number fullDatabaseId state title body lastEditedAt
 labels(first: 20, orderBy: {field: NAME, direction: ASC}) { nodes { name } }
 comments(last: 100) { nodes { author { login } body url createdAt lastEditedAt } }`
 
@@ -86,6 +89,7 @@ commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { n
 type itemNode struct {
 	Typename     string     `json:"__typename"`
 	Number       int        `json:"number"`
+	ID           string     `json:"fullDatabaseId"`
 	State        string     `json:"state"`
 	Title        string     `json:"title"`
 	Body         string     `json:"body"`
@@ -156,7 +160,7 @@ type itemNode struct {
 
 // item is the node as an Item, in repo, as OWNER/NAME.
 func (n itemNode) item(repo string) Item {
-	it := Item{Number: n.Number, IsPR: n.Typename == "PullRequest", State: n.State, Title: n.Title, Body: n.Body,
+	it := Item{Number: n.Number, ID: n.ID, IsPR: n.Typename == "PullRequest", State: n.State, Title: n.Title, Body: n.Body,
 		LastEditedAt: n.LastEditedAt, TimelineUpdatedAt: n.Timeline.UpdatedAt, Parent: n.Parent,
 		BlockedBy: n.BlockedBy.Nodes, SubIssues: n.SubIssues.Nodes, Closes: n.Closing.Nodes}
 	for _, l := range n.Labels.Nodes {

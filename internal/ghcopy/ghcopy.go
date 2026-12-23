@@ -24,7 +24,7 @@ var schema string
 
 // schemaVersion is the PRAGMA user_version that schema.sql writes. Raise it
 // with each change to schema.sql.
-const schemaVersion = 2
+const schemaVersion = 3
 
 // FileName is the database's file name.
 const FileName = "bot-sessions.db"
@@ -386,9 +386,9 @@ func saveItem(tx *sql.Tx, r Repo, it Item) error {
 		return err
 	}
 	h := it.Head
-	if _, err := tx.Exec(`INSERT INTO items (host, repo, number, is_pr, state, title, body, labels, last_edited, timeline_updated, head_ref, head_repo, head_sha, base, mergeable)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.Host, r.Name, it.Number, it.IsPR, it.State, it.Title, it.Body, labels, formatTime(it.LastEditedAt), formatTime(it.TimelineUpdatedAt),
+	if _, err := tx.Exec(`INSERT INTO items (host, repo, number, id, is_pr, state, title, body, labels, last_edited, timeline_updated, head_ref, head_repo, head_sha, base, mergeable)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.Host, r.Name, it.Number, it.ID, it.IsPR, it.State, it.Title, it.Body, labels, formatTime(it.LastEditedAt), formatTime(it.TimelineUpdatedAt),
 		h.Branch, h.Repo, h.SHA, h.Base, h.Mergeable); err != nil {
 		return err
 	}

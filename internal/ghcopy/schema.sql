@@ -46,11 +46,13 @@ CREATE TABLE gone (
 	PRIMARY KEY (host, repo, number)
 );
 
+-- id is GitHub's numeric id for the item, as text because it passes 2^31.
 -- labels is a JSON array of names. The head fields are a pull request's.
 CREATE TABLE items (
 	host TEXT NOT NULL,
 	repo TEXT NOT NULL COLLATE NOCASE,
 	number INTEGER NOT NULL,
+	id TEXT NOT NULL,
 	is_pr INTEGER NOT NULL,
 	state TEXT NOT NULL,
 	title TEXT NOT NULL,

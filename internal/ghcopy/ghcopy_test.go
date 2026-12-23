@@ -58,7 +58,7 @@ func filled(t *testing.T) *DB {
 	d := openTest(t)
 	save(t, d, lib, Item{Number: 9, State: "OPEN", Title: "lib blocker"})
 	save(t, d, app,
-		Item{Number: 1, State: "OPEN", Title: "first", Body: "b1", Labels: []string{"bot-sessions"},
+		Item{Number: 1, ID: "3141592653", State: "OPEN", Title: "first", Body: "b1", Labels: []string{"bot-sessions"},
 			LastEditedAt: at(1), TimelineUpdatedAt: at(5),
 			Parent:    &Ref{Number: 2},
 			BlockedBy: []Ref{gh.Ref("o/app", 3, "OPEN"), gh.Ref("o/lib", 9, "OPEN")},
@@ -212,6 +212,20 @@ func TestReads(t *testing.T) {
 	}
 	if want := []int{5}; !reflect.DeepEqual(prs, want) {
 		t.Errorf("PullRequestNumbers = %v, want %v", prs, want)
+	}
+}
+
+func TestItemID(t *testing.T) {
+	t.Parallel()
+	d := filled(t)
+	for n, want := range map[int]string{1: "3141592653", 2: ""} {
+		it, ok, err := d.Item(app, n)
+		if err != nil || !ok {
+			t.Fatalf("Item(%d) = %v, %v", n, ok, err)
+		}
+		if it.ID != want {
+			t.Errorf("Item(%d).ID = %q, want %q", n, it.ID, want)
+		}
 	}
 }
 
