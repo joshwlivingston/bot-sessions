@@ -769,6 +769,26 @@ func TestCheckHooks(t *testing.T) {
 	}
 }
 
+func TestThreadWorkspace(t *testing.T) {
+	b := base{parent: ":workspace", roots: []string{"/srv"}, network: true, excludeTmp: true, excludeSlashTmp: true}
+	folders := []string{"/repo/plans"}
+	want := map[string]any{
+		"writable_roots":         []string{"/srv", "/repo/plans"},
+		"network_access":         true,
+		"exclude_tmpdir_env_var": true,
+		"exclude_slash_tmp":      true,
+	}
+	if got := b.threadWorkspace(folders); !reflect.DeepEqual(got, want) {
+		t.Errorf("workspace %v, want %v", got, want)
+	}
+	for _, parent := range []string{"custom", ":danger-full-access"} {
+		b.parent = parent
+		if got := b.threadWorkspace(folders); got != nil {
+			t.Errorf("%s got workspace overrides %v", parent, got)
+		}
+	}
+}
+
 func TestThreadConfig(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

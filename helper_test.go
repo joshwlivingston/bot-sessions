@@ -71,6 +71,31 @@ func TestMain(m *testing.M) {
 		}
 	case "sleep":
 		time.Sleep(time.Minute)
+	case "codex-server":
+		for _, delay := range os.Args[4:] {
+			child := helperCommand("thread-helper", os.Args[3], delay)
+			child.Path, child.Dir = os.Args[1], os.Args[2]
+			if delay == "stay" {
+				child.Env = append(child.Env, worktreeEnv+"="+child.Dir)
+			}
+			if err := child.Start(); err != nil {
+				panic(err)
+			}
+			fmt.Println(child.Process.Pid)
+		}
+		time.Sleep(time.Minute)
+	case "thread-helper":
+		var wrapper int
+		if _, err := fmt.Sscan(os.Args[1], &wrapper); err != nil {
+			panic(err)
+		}
+		if os.Args[2] == "stay" {
+			time.Sleep(time.Minute)
+		} else {
+			_ = runner.WaitDead(wrapper, time.Time{}, time.Minute)
+			delay, _ := time.ParseDuration(os.Args[2])
+			time.Sleep(delay)
+		}
 	case "spawn":
 		// Start a sleep helper, print its PID and exit, so the helper's
 		// parent has ended, as a Git Bash command's parent has.
