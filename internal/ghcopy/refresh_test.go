@@ -211,6 +211,7 @@ func (h *hub) state(r Repo, n int) string {
 }
 
 func TestFillReadsTrackedAndReferenced(t *testing.T) {
+	t.Parallel()
 	h := filledHub(t)
 	if got := h.state(lib, 9); got != "OPEN" {
 		t.Errorf("lib#9 = %s, want OPEN", got)
@@ -221,6 +222,7 @@ func TestFillReadsTrackedAndReferenced(t *testing.T) {
 }
 
 func TestQuietPassReadsNothing(t *testing.T) {
+	t.Parallel()
 	h := filledHub(t)
 	h.quiet(app, true)
 	h.quiet(lib, false)
@@ -243,6 +245,7 @@ func TestQuietPassReadsNothing(t *testing.T) {
 }
 
 func TestEventsFeedReadsChangedIssues(t *testing.T) {
+	t.Parallel()
 	h := filledHub(t)
 	h.quiet(lib, false)
 	h.feed(app, IssuesFeed, "e1", "", "")
@@ -260,6 +263,7 @@ func TestEventsFeedReadsChangedIssues(t *testing.T) {
 }
 
 func TestMergedEventReadsOpenPullRequests(t *testing.T) {
+	t.Parallel()
 	h := filledHub(t)
 	if err := h.f.DB.Track(other); err != nil {
 		t.Fatal(err)
@@ -292,6 +296,7 @@ func TestMergedEventReadsOpenPullRequests(t *testing.T) {
 }
 
 func TestRunsFeedReadsPullRequestWithThatHead(t *testing.T) {
+	t.Parallel()
 	h := filledHub(t)
 	h.quiet(lib, false)
 	h.feed(app, IssuesFeed, "e1", "", "")
@@ -307,6 +312,7 @@ func TestRunsFeedReadsPullRequestWithThatHead(t *testing.T) {
 }
 
 func TestReferencedRepositoryReadsOnlyReferencedNumbers(t *testing.T) {
+	t.Parallel()
 	h := filledHub(t)
 	h.quiet(app, true)
 	h.feed(lib, IssuesFeed, "e1", "", "")
@@ -336,6 +342,7 @@ func TestReferencedRepositoryReadsOnlyReferencedNumbers(t *testing.T) {
 }
 
 func TestFailedRepositoryKeepsRowsAndPassGoesOn(t *testing.T) {
+	t.Parallel()
 	h := filledHub(t)
 	h.feed(app, IssuesFeed, "e1", `[{"number":2,"updated_at":"2026-01-01T00:00:00Z"}]`, "e2")
 	h.feed(app, EventsFeed, "e1", "", "")
@@ -364,6 +371,7 @@ func TestFailedRepositoryKeepsRowsAndPassGoesOn(t *testing.T) {
 }
 
 func TestUpdate(t *testing.T) {
+	t.Parallel()
 	h := filledHub(t)
 	h.set(app, issueNode(2, "CLOSED", "two"))
 	delete(h.nodes["o/app"], 1)
@@ -379,6 +387,7 @@ func TestUpdate(t *testing.T) {
 }
 
 func TestNewReferenceReadsQuietNumber(t *testing.T) {
+	t.Parallel()
 	h := filledHub(t)
 	h.quiet(lib, false)
 	h.feed(app, EventsFeed, "e1", "", "")
@@ -395,6 +404,7 @@ func TestNewReferenceReadsQuietNumber(t *testing.T) {
 }
 
 func TestTrackingReferencedRepositoryFillsIt(t *testing.T) {
+	t.Parallel()
 	h := filledHub(t)
 	if err := h.f.DB.Track(lib); err != nil {
 		t.Fatal(err)
@@ -414,6 +424,7 @@ func TestTrackingReferencedRepositoryFillsIt(t *testing.T) {
 }
 
 func TestTruncatedFeedFillsRepository(t *testing.T) {
+	t.Parallel()
 	h := filledHub(t)
 	h.quiet(lib, false)
 	h.feed(app, EventsFeed, "e1", "", "")
@@ -429,6 +440,7 @@ func TestTruncatedFeedFillsRepository(t *testing.T) {
 }
 
 func TestGoneReferenceStaysUnread(t *testing.T) {
+	t.Parallel()
 	h := filledHub(t)
 	h.quiet(lib, false)
 	h.feed(app, EventsFeed, "e1", "", "")
@@ -461,6 +473,7 @@ func (h *hub) page(url, etag, body, next string) {
 }
 
 func TestIssuesFeedStopsAtPageWithOldEntries(t *testing.T) {
+	t.Parallel()
 	h := filledHub(t)
 	h.quiet(lib, false)
 	h.feed(app, EventsFeed, "e1", "", "")
@@ -482,6 +495,7 @@ func TestIssuesFeedStopsAtPageWithOldEntries(t *testing.T) {
 }
 
 func TestRunsFeedReadsPageAfterOldEntry(t *testing.T) {
+	t.Parallel()
 	h := filledHub(t)
 	h.quiet(lib, false)
 	h.feed(app, IssuesFeed, "e1", "", "")

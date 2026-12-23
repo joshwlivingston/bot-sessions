@@ -83,6 +83,7 @@ func openTestCopy(t *testing.T, e *env) *ghcopy.DB {
 }
 
 func TestRefreshStartsOneProcess(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	stubGhRepo(t, e)
 	stubEmptyGitHub(e)
@@ -145,6 +146,7 @@ func TestRefreshStartsOneProcess(t *testing.T) {
 }
 
 func TestRefreshStopWithoutProcess(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"refresh", "--stop"}, &stdout, &stderr); code != 0 || stdout.String() != "the background refresh is not running\n" {
@@ -153,6 +155,7 @@ func TestRefreshStopWithoutProcess(t *testing.T) {
 }
 
 func TestLocalCopyFillsNewRepository(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	stubGhRepo(t, e)
 	stubGitHub(e, `{"__typename":"Issue","number":1,"state":"OPEN","title":"one"}`)
@@ -199,6 +202,7 @@ func TestLocalCopyFillsNewRepository(t *testing.T) {
 }
 
 func TestLocalCopyWarnsWhenRefreshCantStart(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	stubGhRepo(t, e)
 	stubEmptyGitHub(e)
@@ -216,6 +220,7 @@ func TestLocalCopyWarnsWhenRefreshCantStart(t *testing.T) {
 }
 
 func TestRefreshLoopExitsWhenStopped(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	stubEmptyGitHub(e)
 	var waits []time.Duration
@@ -243,6 +248,7 @@ func TestRefreshLoopExitsWhenStopped(t *testing.T) {
 }
 
 func TestRefreshLoopExitsWhenAnotherRuns(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	holdRefreshLock(t, e)
 	var stdout, stderr bytes.Buffer
@@ -252,6 +258,7 @@ func TestRefreshLoopExitsWhenAnotherRuns(t *testing.T) {
 }
 
 func TestRefreshLoopRetriesLockThatFrees(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	cmd := startRefreshLock(t, e)
 	path, err := e.copyPath(refreshLock)
@@ -282,6 +289,7 @@ func TestRefreshLoopRetriesLockThatFrees(t *testing.T) {
 }
 
 func TestRefreshSavesInterval(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	stubGhRepo(t, e)
 	stubEmptyGitHub(e)
@@ -296,6 +304,7 @@ func TestRefreshSavesInterval(t *testing.T) {
 }
 
 func TestRefreshUsageErrors(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for _, args := range [][]string{{"--stop", "--log"}, {"--interval", "0"}, {"--log", "--interval", "1m"}} {
 		var stdout, stderr bytes.Buffer
@@ -307,6 +316,7 @@ func TestRefreshUsageErrors(t *testing.T) {
 }
 
 func TestRefreshLog(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"refresh", "--log"}, &stdout, &stderr); code != 0 || stdout.String() != "the background refresh has written no log\n" {
@@ -321,6 +331,7 @@ func TestRefreshLog(t *testing.T) {
 }
 
 func TestRefreshStopSkipsDeadRecord(t *testing.T) {
+	t.Parallel()
 	for _, alive := range []bool{false, true} {
 		e := testEnv(t, t.TempDir())
 		pid := holdRefreshLock(t, e)
@@ -369,6 +380,7 @@ func failGitHub(t *testing.T, e *env) {
 }
 
 func TestDefaultSeamsReadTheCopy(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	stubGhRepo(t, e)
 	failGitHub(t, e)
@@ -427,6 +439,7 @@ func TestDefaultSeamsReadTheCopy(t *testing.T) {
 }
 
 func TestNumberedReadFetchesMissingNumber(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	stubGhRepo(t, e)
 	fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN"})
@@ -450,6 +463,7 @@ func TestNumberedReadFetchesMissingNumber(t *testing.T) {
 }
 
 func TestNumberedReadSkipsGoneNumber(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	stubGhRepo(t, e)
 	fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN"})
@@ -470,6 +484,7 @@ func TestNumberedReadSkipsGoneNumber(t *testing.T) {
 }
 
 func TestNumberedReadAnswersWhenGitHubFails(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	stubGhRepo(t, e)
 	fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN"})
@@ -491,6 +506,7 @@ func TestNumberedReadAnswersWhenGitHubFails(t *testing.T) {
 }
 
 func TestNumberedReadFailsWhenSaveFails(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	stubGhRepo(t, e)
 	fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN"})
@@ -519,6 +535,7 @@ func TestNumberedReadFailsWhenSaveFails(t *testing.T) {
 }
 
 func TestCopyChecks(t *testing.T) {
+	t.Parallel()
 	fix := []string{"bot-sessions refresh"}
 	app, lib := ghcopy.Repo{Host: "github.com", Name: "o/app"}, ghcopy.Repo{Host: "github.com", Name: "o/lib"}
 
