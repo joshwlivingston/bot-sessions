@@ -70,10 +70,7 @@ func (e *env) runRelease(notes bool, args []string, stdout, stderr io.Writer) in
 	if !e.preflight("release", stderr) {
 		return 1
 	}
-	// Ctrl+C stops the wait for a rerun CI run, and release tags nothing.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	if err := e.releaseStage(ctx, tag, stdout); err != nil {
+	if err := e.releaseStage(context.Background(), tag, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions release: %v\n", err)
 		return 1
 	}
@@ -398,6 +395,10 @@ func (e *env) ciGate(ctx context.Context, root, remote, tag, sha string, stdout 
 	if len(reran) == 0 {
 		return ciRefusal(sha, runs)
 	}
+	// Ctrl+C stops the wait, and release tags nothing. Other stages keep
+	// the default Ctrl+C, which ends the process.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
 	for _, r := range reran {
 		for {
 			now, err := e.fetchRun(e, root, remote, r.ID)
