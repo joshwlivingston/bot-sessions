@@ -17,6 +17,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -2223,6 +2224,56 @@ func TestStatusUnblockedNoMatch(t *testing.T) {
 			if got := strings.TrimSuffix(runStatusOK(t, e, append(args, c.flags...)...), leaveAltScreen); !strings.HasSuffix(got, c.want) {
 				t.Errorf("status %v %v output = %q, want it to end with %q", args, c.flags, got, c.want)
 			}
+		}
+	}
+}
+
+func TestStatusWatchRedrawsWhenCopyChanges(t *testing.T) {
+	t.Parallel()
+	for _, changed := range []bool{true, false} {
+		e := testEnv(t, newRepo(t))
+		pages := [][]byte{repoPage(t, issue(1))}
+		if changed {
+			pages = append(pages, repoPage(t, issue(1), issue(2)))
+		}
+		setPages(t, e, pages...)
+		setTerminal(t, e, false)
+		e.spinEvery = time.Hour
+		e.copyTick = time.Second
+		clock := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local)
+		e.now = func() time.Time { return clock }
+		r := ghcopy.Repo{Host: "github.com", Name: "o/r"}
+		db := openTestCopy(t, e)
+		if err := db.Track(r); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Save(r, nil, nil, &ghcopy.Refresh{At: clock.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		sleeps := 0
+		e.sleep = func(_ context.Context, d time.Duration) bool {
+			sleeps++
+			if sleeps > 3 {
+				return false
+			}
+			clock = clock.Add(d)
+			if changed && sleeps == 1 {
+				if err := db.Save(r, []ghcopy.Item{{Number: 2, State: "OPEN"}}, nil, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return true
+		}
+		out := runStatusOK(t, e, "--watch")
+		first := "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n" +
+			"The local copy of github.com/o/r was refreshed at 15:03:05.\n\n" +
+			"Ready to plan\n  #1  unplanned  Issue 1\n"
+		if !strings.HasPrefix(out, first) {
+			t.Errorf("changed %v: output = %q, want it to start with %q", changed, out, first)
+		}
+		redrawn := strings.Contains(out, "Updated 15:04:06.") && strings.Contains(out, "#2  unplanned  Issue 2")
+		if redrawn != changed || (!changed && out != first) {
+			t.Errorf("changed %v: output = %q, redrawn after 1s: %v", changed, out, redrawn)
 		}
 	}
 }

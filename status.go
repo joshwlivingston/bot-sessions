@@ -44,7 +44,7 @@ func newStatusCmd(e *env) *cobra.Command {
 	addKindFlags(flags, &opts.kinds)
 	flags.BoolVarP(&opts.md, "md", "M", false, "print the view as Markdown")
 	flags.BoolVarP(&opts.watch, "watch", "w", false, "keep the view open and refresh it; arrow keys, Page Up, Page Down, Home and End scroll it, and q stops it")
-	flags.DurationVarP(&opts.interval, "interval", "i", 30*time.Second, "time between refreshes with --watch")
+	flags.DurationVarP(&opts.interval, "interval", "i", 30*time.Second, "time between redraws with --watch; the view also redraws when the local copy of GitHub changes")
 	flags.StringVarP(&opts.filter.search, "search", "S", "", "list only issues whose title contains this text, ignoring case")
 	flags.StringVarP(&opts.filter.label, "label", "l", "", "list only issues with this label, ignoring case")
 	flags.StringVarP(&opts.blockedBy, "blocked-by", "B", "", "list only issues that this issue blocks directly")
@@ -406,6 +406,8 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 			}()
 		}
 	}
+	root, remote := e.watchedRepo()
+	stamp := e.copyStamp(root, remote)
 	start := e.now()
 	items, err := e.refresh(ctx, spin)
 	// Ctrl+C also stops gh and git, and the error they leave means only that
@@ -422,14 +424,40 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 	if !reportMissing(stderr, items, f.typed) {
 		return 2
 	}
-	// The interval runs from the start of each refresh, because a fetch
-	// takes seconds and the header promises the interval.
-	wait := func() bool { return e.sleep(ctx, interval-e.now().Sub(start)) }
+	// The interval runs from the start of each refresh, because a read
+	// takes time and the header promises the interval. The wait ends early
+	// when the local copy's generation changes. A file's modification time
+	// would miss a write that stays in the WAL until a checkpoint.
+	wait := func() bool {
+		deadline := start.Add(interval)
+		for {
+			step := deadline.Sub(e.now())
+			if e.copyTick > 0 && step > e.copyTick {
+				step = e.copyTick
+			}
+			if !e.sleep(ctx, step) {
+				return false
+			}
+			if e.copyTick <= 0 || !e.now().Before(deadline) {
+				return true
+			}
+			if next := e.copyStamp(root, remote); next.generation != stamp.generation {
+				return true
+			}
+		}
+	}
 	updated := e.now()
 	// draw shows the last view, with note under it when note is set.
 	draw := func(note string) {
 		var frame bytes.Buffer
-		fmt.Fprintf(&frame, "Updated %s. Refreshes every %v. %s\n\n", updated.Format("15:04:05"), interval, hint)
+		fmt.Fprintf(&frame, "Updated %s. Refreshes every %v. %s\n", updated.Format("15:04:05"), interval, hint)
+		if stamp.ok && !stamp.state.Refreshed.IsZero() {
+			fmt.Fprintf(&frame, "The local copy of %s was refreshed at %s.\n", stamp.state.Repo, stamp.state.Refreshed.Local().Format("15:04:05"))
+		}
+		if stamp.ok && stamp.state.Error != "" {
+			fmt.Fprintf(&frame, "The last refresh failed: %s\n", stamp.state.Error)
+		}
+		frame.WriteString("\n")
 		// The width is read for each frame, so the view follows a resized window.
 		writeStatus(&frame, items, e.termWidth(stdout), f)
 		if note != "" {
@@ -459,12 +487,58 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 			continue
 		}
 		items, updated = next, e.now()
+		stamp = e.copyStamp(root, remote)
 		if !terminal {
 			fmt.Fprintln(stdout)
 		}
 		draw("")
 	}
 	return 0
+}
+
+// watchedRepo is the main worktree and its upstream remote, whose
+// repository the watch shows, or "" and "" when git can't name them.
+func (e *env) watchedRepo() (root, remote string) {
+	worktrees, err := e.git.WorktreePaths(e.dir)
+	if err != nil {
+		return "", ""
+	}
+	return worktrees[0], e.upstreamRemote(worktrees[0])
+}
+
+// stamp is what the watch reads from the local copy: its generation, and
+// the state of the watched repository. ok is false when the copy lacks the
+// repository.
+type stamp struct {
+	generation int64
+	state      ghcopy.RepoState
+	ok         bool
+}
+
+// copyStamp reads the local copy's stamp for the remote's repository. It
+// reads without GitHub, and a failure leaves ok false.
+func (e *env) copyStamp(root, remote string) stamp {
+	if root == "" {
+		return stamp{}
+	}
+	r, err := e.cloneRepo(root, remote)
+	if err != nil {
+		return stamp{}
+	}
+	db, err := e.openCopy()
+	if err != nil {
+		return stamp{}
+	}
+	defer db.Close()
+	var s stamp
+	if s.generation, err = db.Generation(); err != nil {
+		return stamp{}
+	}
+	s.state, s.ok, err = db.State(r)
+	if err != nil {
+		return stamp{}
+	}
+	return s
 }
 
 const spinner = `|/-\`
@@ -503,7 +577,7 @@ func (e *env) refresh(ctx context.Context, spin func(string)) ([]*item, error) {
 	}
 }
 
-// status reads the repository's open issues and pull requests from GitHub
+// status reads the repository's open issues and pull requests from the local copy
 // and its plan files from disk.
 func (e *env) status(ctx context.Context) ([]*item, error) {
 	worktrees, err := e.git.WorktreePaths(e.dir)

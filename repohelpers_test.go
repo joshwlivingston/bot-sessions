@@ -182,6 +182,8 @@ func testEnv(t *testing.T, dir string) *env {
 	}
 	e.killProcess = func(int) error { return errors.New("tests end no process") }
 	e.notices = io.Discard
+	// A watch redraws on its interval only, unless a test reads the copy.
+	e.copyTick = 0
 	return e
 }
 

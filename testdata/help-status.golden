@@ -12,7 +12,7 @@ Flags:
   -c, --chain               with issue numbers, also list every open issue they wait on: blockers, parents' blockers and sub-issues, at every level
   -e, --expand              with issue numbers, also list each named parent's open sub-issues, at every level
   -h, --help                help for status
-  -i, --interval duration   time between refreshes with --watch (default 30s)
+  -i, --interval duration   time between redraws with --watch; the view also redraws when the local copy of GitHub changes (default 30s)
       --issues-only         leave pull requests out of the numbers and ranges
   -l, --label string        list only issues with this label, ignoring case
   -M, --md                  print the view as Markdown

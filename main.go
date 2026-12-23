@@ -290,6 +290,9 @@ type env struct {
 	// refreshInterval is how long the background refresh waits between
 	// passes.
 	refreshInterval time.Duration
+	// copyTick is how often status --watch reads the local copy's
+	// generation, or 0 to redraw on the interval only.
+	copyTick time.Duration
 	// processAlive reports whether process pid, started at started, runs.
 	processAlive func(pid int, started time.Time) bool
 	// notices receives the lines that a read prints about the local copy.
@@ -389,6 +392,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		killProcess:        defaultKillProcess,
 		refreshInterval:    refreshInterval,
 		processAlive:       runner.Alive,
+		copyTick:           time.Second,
 		notices:            os.Stderr,
 		version:            version,
 	}
