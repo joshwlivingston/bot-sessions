@@ -53,7 +53,30 @@ func main() {
 		fmt.Fprintf(os.Stderr, "bot-sessions: %v\n", err)
 		os.Exit(1)
 	}
-	os.Exit(e.run(os.Args[1:], os.Stdout, os.Stderr))
+	args, err := mainArgs(os.Args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bot-sessions gh: %v\n", err)
+		os.Exit(1)
+	}
+	os.Exit(e.run(args, os.Stdout, os.Stderr))
+}
+
+// mainArgs returns the arguments that bot-sessions runs for the command
+// line argv. Run as gh, the shim on a session's PATH, it runs bot-sessions gh
+// with argv's arguments.
+func mainArgs(argv []string) ([]string, error) {
+	if strings.TrimSuffix(strings.ToLower(filepath.Base(argv[0])), ".exe") != "gh" {
+		return argv[1:], nil
+	}
+	if os.Getenv(gh.GHPathEnv) == "" {
+		// gh on PATH would find the shim itself.
+		real, err := gh.LookPathOutside(filepath.Dir(argv[0]))
+		if err != nil {
+			return nil, err
+		}
+		os.Setenv(gh.GHPathEnv, real)
+	}
+	return append([]string{"gh"}, argv[1:]...), nil
 }
 
 // env is what one run reads from its process: the folder it runs in, its
@@ -111,6 +134,9 @@ type env struct {
 	goos string
 	// lookPath finds a program on PATH.
 	lookPath func(file string) (string, error)
+	// ghShim makes the gh shim that runs self as bot-sessions gh, and
+	// returns its folder.
+	ghShim func(e *env, self string) (string, error)
 	// selfPath is the bot-sessions program that each tab runs.
 	selfPath func() (string, error)
 	// pathBinaries lists each executable named name on PATH.
@@ -328,6 +354,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		stdin:              stdin,
 		goos:               runtime.GOOS,
 		lookPath:           exec.LookPath,
+		ghShim:             defaultGhShim,
 		selfPath:           os.Executable,
 		pathBinaries:       binariesOnPath,
 		toolVersion:        defaultToolVersion,

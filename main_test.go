@@ -875,3 +875,23 @@ func TestShortFlagForms(t *testing.T) {
 		}
 	}
 }
+
+func TestMainArgsRunsGhAsShim(t *testing.T) {
+	t.Setenv(gh.GHPathEnv, "real-gh")
+	for _, argv0 := range []string{filepath.Join("bin", "gh.exe"), filepath.Join("bin", "gh"), "bot-sessions"} {
+		argv := []string{argv0, "issue", "view", "1"}
+		if argv0 == "bot-sessions" {
+			argv = []string{argv0, "gh", "issue", "view", "1"}
+		}
+		args, err := mainArgs(argv)
+		if err != nil {
+			t.Fatalf("%s: %v", argv0, err)
+		}
+		e := testEnv(t, t.TempDir())
+		calls := stubGhCommand(e, "", false)
+		var stdout, stderr bytes.Buffer
+		if code := e.run(args, &stdout, &stderr); code != 0 || len(*calls) != 1 || strings.Join((*calls)[0], " ") != "issue view 1" {
+			t.Errorf("%s: exit code = %d, stderr = %q, gh calls = %q, want one gh issue view 1", argv0, code, stderr.String(), *calls)
+		}
+	}
+}

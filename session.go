@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
@@ -238,6 +241,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 	// A later value wins, so a mode or worktree inherited from an outer
 	// session is replaced.
 	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.AgentEnv+"="+approvals.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
+	cmd.Env = append(cmd.Env, e.ghShimEnv(self, stderr)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err
@@ -551,6 +555,93 @@ func (e *env) startOver(root string, n int, mode, chosenAgent, worktree, base st
 		return fmt.Errorf("%v; run %s", err, again)
 	}
 	return nil
+}
+
+// ghShimEnv returns the environment entries that put the gh shim first on
+// a session's PATH, and name the real gh in gh.GHPathEnv. In the session, a
+// plain gh write then fails and names bot-sessions gh. A failure warns, and
+// the session starts without the shim.
+func (e *env) ghShimEnv(self string, stderr io.Writer) []string {
+	// An outer session's PATH starts with its shim.
+	real := os.Getenv(gh.GHPathEnv)
+	if real == "" {
+		var err error
+		if real, err = e.lookPath("gh"); err != nil {
+			// Without gh, a plain gh write fails anyway.
+			return nil
+		}
+	}
+	bin, err := e.ghShim(e, self)
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions session: warning: the session starts without the gh shim, so plain gh writes run: %v\n", err)
+		return nil
+	}
+	if bin == "" {
+		return nil
+	}
+	return []string{gh.GHPathEnv + "=" + real, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+}
+
+// defaultGhShim makes the gh shim in the bin folder of the folder that
+// holds the session records.
+func defaultGhShim(e *env, self string) (string, error) {
+	dir, err := e.sessionsDir(e)
+	if err != nil {
+		return "", err
+	}
+	return ensureGhShim(filepath.Join(dir, "bin"), self)
+}
+
+// ensureGhShim makes gh in bin, or gh.exe on Windows, a hard link to self,
+// or a copy when linking fails, and returns bin. It keeps a gh that is
+// self, or that holds self's bytes.
+func ensureGhShim(bin, self string) (string, error) {
+	name := "gh"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := filepath.Join(bin, name)
+	selfInfo, err := os.Stat(self)
+	if err != nil {
+		return "", err
+	}
+	if info, err := os.Stat(path); err == nil {
+		if os.SameFile(info, selfInfo) || sameBytes(path, self) {
+			return bin, nil
+		}
+		// Windows refuses to delete a running program, but renames it.
+		old := path + ".old-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+		if err := os.Rename(path, old); err != nil {
+			return "", err
+		}
+	}
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		return "", err
+	}
+	// An old shim that still runs stays until a later start removes it.
+	if olds, _ := filepath.Glob(path + ".old-*"); len(olds) > 0 {
+		for _, old := range olds {
+			_ = os.Remove(old)
+		}
+	}
+	if err := os.Link(self, path); err == nil {
+		return bin, nil
+	}
+	data, err := os.ReadFile(self)
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, data, 0o755); err != nil {
+		return "", err
+	}
+	return bin, nil
+}
+
+// sameBytes reports whether the files a and b hold the same bytes.
+func sameBytes(a, b string) bool {
+	ad, aErr := os.ReadFile(a)
+	bd, bErr := os.ReadFile(b)
+	return aErr == nil && bErr == nil && bytes.Equal(ad, bd)
 }
 
 // sessionCommand builds the command that runs argv through its agent.

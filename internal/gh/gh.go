@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,6 +48,24 @@ func (g GH) command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = dir
 	return cmd
+}
+
+// LookPathOutside finds gh on PATH, skipping the folder skip, which holds
+// the shim that runs bot-sessions gh.
+func LookPathOutside(skip string) (string, error) {
+	skipInfo, skipErr := os.Stat(skip)
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir == "" {
+			continue
+		}
+		if info, err := os.Stat(dir); err == nil && skipErr == nil && os.SameFile(info, skipInfo) {
+			continue
+		}
+		if path, err := exec.LookPath(filepath.Join(dir, "gh")); err == nil {
+			return path, nil
+		}
+	}
+	return "", ErrNotInstalled
 }
 
 // TokenEnv names the environment variable that holds bot-sessions' own

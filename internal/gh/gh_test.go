@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -555,5 +557,26 @@ func TestProbeTokens(t *testing.T) {
 		if got := slices.Contains(cmd.Env, "GH_TOKEN=bot"); got != tc.want {
 			t.Errorf("session %v: environment holds GH_TOKEN=bot = %v, want %v", tc.session, got, tc.want)
 		}
+	}
+}
+
+func TestLookPathOutsideSkipsShim(t *testing.T) {
+	shim, real := t.TempDir(), t.TempDir()
+	name := "gh"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	for _, dir := range []string{shim, real} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+real)
+	if got, err := LookPathOutside(shim); err != nil || got != filepath.Join(real, name) {
+		t.Errorf("LookPathOutside = %q, %v, want the gh in %s", got, err, real)
+	}
+	t.Setenv("PATH", shim)
+	if _, err := LookPathOutside(shim); !errors.Is(err, ErrNotInstalled) {
+		t.Errorf("LookPathOutside with only the shim = %v, want %v", err, ErrNotInstalled)
 	}
 }

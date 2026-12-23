@@ -51,7 +51,8 @@ var readCommands = map[string][]string{
 	"release":  {"list", "view", "download"},
 	"label":    {"list"},
 	"workflow": {"list", "view"},
-	"auth":     {"status"},
+	// git runs gh auth git-credential as its credential helper.
+	"auth": {"status", "token", "git-credential"},
 }
 
 // readAny lists the gh commands whose every subcommand reads.

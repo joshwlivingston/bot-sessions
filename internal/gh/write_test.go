@@ -46,6 +46,7 @@ func TestParseWrite(t *testing.T) {
 		{"api --method GET repos/o/r/issues/5 -F per_page=1", "", Write{}},
 		{"api graphql -f query={viewer{login}}", "", Write{}},
 		{"issue close 12 --help", "", Write{}},
+		{"auth git-credential get", "", Write{}},
 	}
 	for _, tt := range tests {
 		fields := strings.Fields(tt.line)

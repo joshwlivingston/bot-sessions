@@ -181,6 +181,8 @@ func testEnv(t *testing.T, dir string) *env {
 		return 0, time.Time{}, errors.New("tests start no background refresh")
 	}
 	e.killProcess = func(int) error { return errors.New("tests end no process") }
+	// A session starts without the gh shim, unless a test sets its own.
+	e.ghShim = func(*env, string) (string, error) { return "", nil }
 	e.notices = io.Discard
 	// A write leaves the copy as it is, unless a test sets its own update.
 	e.updateCopy = func(*env, string, []copyTarget) error { return nil }

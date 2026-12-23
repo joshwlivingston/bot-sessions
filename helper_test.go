@@ -174,6 +174,11 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+		ghVars := os.Getenv(gh.GHPathEnv) + "\n" + os.Getenv("PATH")
+		if err := os.WriteFile(file+".gh", []byte(ghVars), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		tokens := "GH_TOKEN=" + os.Getenv("GH_TOKEN") + " GH_ENTERPRISE_TOKEN=" + os.Getenv("GH_ENTERPRISE_TOKEN")
 		if err := os.WriteFile(file+".tokens", []byte(tokens), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)
