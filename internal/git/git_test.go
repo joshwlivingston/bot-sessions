@@ -450,7 +450,11 @@ func checkFiles(t *testing.T, dir string) {
 		t.Errorf("WorktreePaths in %s = %q, %v, want %q, %v", dir, gotPaths, gotErr, wantPaths, wantErr)
 	}
 	gotMain, gotErr := f.MainWorktree()
-	if wantMain := wantPaths[:min(1, len(wantPaths))]; !samePaths([]string{gotMain}[:len(wantMain)], wantMain) || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
+	wantMain := ""
+	if len(wantPaths) > 0 {
+		wantMain = wantPaths[0]
+	}
+	if (wantMain == "") != (gotMain == "") || wantMain != "" && !samePath(gotMain, wantMain) || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
 		t.Errorf("MainWorktree in %s = %q, %v, want %q, %v", dir, gotMain, gotErr, wantMain, wantErr)
 	}
 	wantRemotes, err := g.Remotes(dir)
