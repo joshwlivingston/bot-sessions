@@ -1139,7 +1139,9 @@ func writesToTerminal(w io.Writer) bool {
 const minTitleWidth = 20
 
 // wrapNoteWidth is the state column's width when titles need more room. A
-// long list of blockers then wraps instead of pushing the titles to wrap.
+// long list of blockers then wraps instead of pushing the titles to wrap. The
+// column never gets narrower than its longest word, which keeps an issue
+// reference in another repository on one line.
 const wrapNoteWidth = 20
 
 // writeStatus prints the number, the state, the labels and then the title.
@@ -1156,11 +1158,14 @@ func writeStatus(w io.Writer, items []*item, width int, f statusFilter) {
 	}
 	// text/tabwriter would align each group on its own, because the group
 	// headings end its column blocks.
-	numWidth, noteWidth, labelWidth, longestLabel, longest := 0, 0, 0, 0, 0
+	numWidth, noteWidth, longestNoteWord, labelWidth, longestLabel, longest := 0, 0, 0, 0, 0, 0
 	for _, g := range gs {
 		for _, e := range g.entries {
 			numWidth = max(numWidth, len(e.number()))
 			noteWidth = max(noteWidth, utf8.RuneCountInString(e.note()))
+			for _, word := range strings.Fields(e.note()) {
+				longestNoteWord = max(longestNoteWord, utf8.RuneCountInString(word))
+			}
 			labelWidth = max(labelWidth, utf8.RuneCountInString(strings.Join(e.labels(), ", ")))
 			for _, l := range e.labels() {
 				longestLabel = max(longestLabel, utf8.RuneCountInString(l))
@@ -1177,7 +1182,7 @@ func writeStatus(w io.Writer, items []*item, width int, f statusFilter) {
 	}
 	wrap := false
 	if width > 0 && titleWidth(noteWidth, labelWidth) < longest {
-		narrow := min(noteWidth, wrapNoteWidth)
+		narrow := min(noteWidth, max(wrapNoteWidth, longestNoteWord))
 		if wrap = titleWidth(narrow, longestLabel) >= minTitleWidth; wrap {
 			noteWidth, labelWidth = narrow, longestLabel
 		}
