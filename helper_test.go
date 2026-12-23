@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/gittest"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
@@ -43,11 +42,6 @@ func TestMain(m *testing.M) {
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
 		os.Unsetenv(gh.TokenEnv)
-		// CI runs as an administrator, who can grant every folder. Without
-		// this, a codex session that a test starts under a TEMP that the
-		// user can't grant, such as C:\WINDOWS\TEMP, changes TEMP for every
-		// later test.
-		codex.CanGrant = func(string) bool { return true }
 		os.Exit(gittest.Run(func() int { return runWithFixtures(m) }))
 	case "report-pid":
 		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS"), []byte(fmt.Sprint(os.Getpid())), 0o644); err != nil {
