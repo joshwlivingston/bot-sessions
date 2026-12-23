@@ -389,11 +389,21 @@ func TestTestAgentNeedsDraft(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	recordDrafts(e)
-	want := "bot-sessions test: --draft-agent and --draft-agent-args need --draft\nusage: " + testSynopsis + "\n"
-	for _, args := range [][]string{{"--draft-agent", "codex"}, {"--draft-agent-args", "--model x"}} {
+	want := "bot-sessions test: --draft-agent, --draft-agent-args and --draft-auto need --draft\nusage: " + testSynopsis + "\n"
+	for _, args := range [][]string{{"--draft-agent", "codex"}, {"--draft-agent-args", "--model x"}, {"--draft-auto", "plan"}} {
 		if code, _, stderr := runTestCmd(t, e, args...); code != 2 || stderr != want {
 			t.Errorf("test %q = %d %q, want 2 %q", args, code, stderr, want)
 		}
+	}
+}
+
+func TestTestRefusesUnknownDraftAuto(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	drafts := recordDrafts(e)
+	code, _, stderr := runTestCmd(t, e, "--draft", "--draft-auto", "bogus")
+	if want := "bot-sessions test: --draft-auto: " + checkAutoName("bogus").Error(); code != 2 || !strings.HasPrefix(stderr, want) || len(*drafts) != 0 {
+		t.Errorf("test --draft-auto bogus = %d %q with drafts %+v, want 2 %q and none", code, stderr, *drafts, want)
 	}
 }
 
@@ -496,6 +506,28 @@ func TestStartDraftRunsDraftWithoutSessionVariables(t *testing.T) {
 	}
 	if mode, wt := readFile(t, file+".mode"), readFile(t, file+".worktree"); mode != "" || wt != "" {
 		t.Errorf("draft got mode %q and worktree %q, want neither", mode, wt)
+	}
+}
+
+func TestStartDraftPassesDraftAuto(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "args.json")
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-args")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	for _, c := range []struct{ list, want string }{{"plan,build", "--auto=plan,build"}, {"", "--auto="}} {
+		e := testEnv(t, newRepo(t))
+		recordDrafts(e)
+		e.selfPath = func() (string, error) { return os.Args[0], nil }
+		e.startDraft = defaultStartDraft
+		if code, _, stderr := runTestCmd(t, e, "--draft", "--draft-auto", c.list); code != 0 {
+			t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
+		}
+		var got []string
+		if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 6 || got[5] != c.want {
+			t.Errorf("--draft-auto %q: args = %q, want %s last", c.list, got, c.want)
+		}
 	}
 }
 

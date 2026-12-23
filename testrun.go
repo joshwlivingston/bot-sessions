@@ -19,7 +19,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION] | --draft [--draft-agent NAME] [--draft-agent-args ARGS]]"
+const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION] | --draft [--draft-agent NAME] [--draft-agent-args ARGS] [--draft-auto LIST]]"
 
 func newTestCmd(e *env) *cobra.Command {
 	var opts testOptions
@@ -37,7 +37,7 @@ test prints the commit it tested and the result. It exits 0 when the tests pass,
 
 With --watch, test fetches REF every --interval and tests its newest commit when that commit has no result yet. The results stay in memory until test exits. A failed fetch prints the error, and the next poll tries again. When REF names neither a branch nor a commit hash before its first test, test exits 1. Ctrl+C stops the watch, and test exits 0.
 
-With --draft, test opens one bot-sessions draft session and leaves the tests to it. The session runs the bot-sessions test command with the same --repo and --ref, and drafts an issue for each failure in its output. When the tests pass, the session files nothing. Without --repo, the draft session opens in the repository in the current folder. With --repo, the draft session opens in a new clone in a temporary folder, which is removed after the last session in it ends. --draft-agent chooses the draft session's agent, and --draft-agent-args passes flags to it. --draft can't be used with --watch.`,
+With --draft, test opens one bot-sessions draft session and leaves the tests to it. The session runs the bot-sessions test command with the same --repo and --ref, and drafts an issue for each failure in its output. When the tests pass, the session files nothing. Without --repo, the draft session opens in the repository in the current folder. With --repo, the draft session opens in a new clone in a temporary folder, which is removed after the last session in it ends. --draft-agent chooses the draft session's agent, and --draft-agent-args passes flags to it. --draft-auto gives each issue that the draft session files a plans/N.auto with LIST, as bot-sessions draft --auto does. --draft can't be used with --watch.`,
 		Annotations: withoutApproval(toolsAnnotation("git")),
 		Args:        cobra.NoArgs,
 	}
@@ -51,8 +51,8 @@ With --draft, test opens one bot-sessions draft session and leaves the tests to 
 				return 2
 			}
 		}
-		if !opts.draft && (e.agent != "" || e.argsSet) {
-			fmt.Fprintf(stderr, "bot-sessions test: --draft-agent and --draft-agent-args need --draft\nusage: %s\n", testSynopsis)
+		if !opts.draft && (e.agent != "" || e.argsSet || e.autoSet) {
+			fmt.Fprintf(stderr, "bot-sessions test: --draft-agent, --draft-agent-args and --draft-auto need --draft\nusage: %s\n", testSynopsis)
 			return 2
 		}
 		if opts.draft && opts.watch {
@@ -74,6 +74,7 @@ With --draft, test opens one bot-sessions draft session and leaves the tests to 
 	cmd.Flags().BoolVar(&opts.watch, "watch", false, "keep testing each new commit on REF until Ctrl+C")
 	cmd.Flags().BoolVar(&opts.draft, "draft", false, "open a bot-sessions draft session that runs the tests and drafts an issue for each failure")
 	addPrefixedAgentFlags(cmd, e, "draft-")
+	addNamedAutoFlag(cmd, e, "draft-auto", "write plans/N.auto for each issue that the draft session files")
 	// The old names refuse, so a command line that used them fails loudly.
 	for _, name := range []string{"agent", "agent-args"} {
 		cmd.Flags().String(name, "", "")
@@ -235,6 +236,10 @@ func defaultStartDraft(e *env, dir, message string, stdout, stderr io.Writer) er
 		return err
 	}
 	args := e.withAgentArgs([]string{"draft", "--file", file.Name()})
+	if e.autoSet {
+		// The = form keeps an empty list as one argument.
+		args = append(args, "--auto="+strings.Join(e.autoList, ","))
+	}
 	cmd := exec.Command(self, append([]string{"-C", dir}, args...)...)
 	// A test that runs inside a session would pass on that session's
 	// worktree and mode.

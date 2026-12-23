@@ -194,27 +194,32 @@ const issueAutoHelp = "write plans/N.auto for each issue"
 // addAutoFlag adds --auto with help before the list's description. Add it
 // after addAgentFlags, whose PreRunE it wraps.
 func addAutoFlag(cmd *cobra.Command, e *env, help string) {
+	addNamedAutoFlag(cmd, e, "auto", help)
+}
+
+// addNamedAutoFlag is addAutoFlag with the flag called name.
+func addNamedAutoFlag(cmd *cobra.Command, e *env, name, help string) {
 	f := cmd.Flags()
-	list := f.String("auto", "", help+`: the comma-separated commands that run without a prompt for the issue, such as "submit,review,merge,end"; "" makes every command ask`)
+	list := f.String(name, "", help+`: the comma-separated commands that run without a prompt for the issue, such as "submit,review,merge,end"; "" makes every command ask`)
 	agentPreRun := cmd.PreRunE
 	cmd.PreRunE = func(c *cobra.Command, args []string) error {
 		if err := agentPreRun(c, args); err != nil {
 			return err
 		}
-		e.autoSet = f.Changed("auto")
+		e.autoSet = f.Changed(name)
 		e.autoList = nil
 		if !e.autoSet {
 			return nil
 		}
-		for _, name := range strings.Split(*list, ",") {
-			name = strings.TrimSpace(name)
-			if name == "" {
+		for _, command := range strings.Split(*list, ",") {
+			command = strings.TrimSpace(command)
+			if command == "" {
 				continue
 			}
-			if err := checkAutoName(name); err != nil {
-				return fmt.Errorf("--auto: %w", err)
+			if err := checkAutoName(command); err != nil {
+				return fmt.Errorf("--%s: %w", name, err)
 			}
-			e.autoList = append(e.autoList, name)
+			e.autoList = append(e.autoList, command)
 		}
 		return nil
 	}
