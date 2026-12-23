@@ -16,9 +16,14 @@ import (
 // next tool's hook has read it.
 const DenyUnshown = "The run tool blocked this command, because bot-sessions show hasn't shown its current title, body or plan. Run the command that the Next line names with the run tool, copy its draft into your chat message, then call the run tool again with the same arguments."
 
-// DenyUnknown is the hook's message when a write's title or body is one that
-// the hook can't read, so neither the chat nor the prompt can show it.
-const DenyUnknown = "bot-sessions approval blocked this write, because it can't read the write's title or body, and the permission prompt must show the full text. bot-sessions can't read a title or body that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write the body to a file first: in Bash with a quoted here-document, or in PowerShell with an @'...'@ here-string piped to Set-Content."
+// DenyUnknown starts the denial of a command whose title, body or file
+// bot-sessions can't read, because the permission prompt must show the full
+// text.
+const DenyUnknown = "The run tool blocked this command, because bot-sessions can't read its title, body or file, and the permission prompt must show the full text."
+
+// DenyUnread follows DenyUnknown when the shell, standard input or a missing
+// file is the cause.
+const DenyUnread = "bot-sessions can't read a title or body that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write the body to a file first: in Bash with a quoted here-document, or in PowerShell with an @'...'@ here-string piped to Set-Content."
 
 // Unshown returns "" when shown reports each of drafts that holds a title,
 // body or plan. Otherwise it returns the denial: DenyUnshown, then the

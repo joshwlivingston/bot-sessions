@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 	"github.com/joshwlivingston/bot-sessions/internal/words"
 )
 
@@ -72,5 +73,24 @@ func TestReadCallText(t *testing.T) {
 	raw, _ := json.Marshal(string(text))
 	if got, err := ReadCall(raw); err != nil || strings.Join(got.Args, " ") != "merge 4" {
 		t.Errorf("ReadCall(%s) = %q, %v, want merge 4", raw, got.Args, err)
+	}
+}
+
+func TestUnreadable(t *testing.T) {
+	t.Parallel()
+	known := []chatcheck.Text{{Text: "T", Known: true}}
+	for _, tc := range []struct {
+		name string
+		a    Action
+		want string
+	}{
+		{"readable", Action{Args: []string{"issue"}, Drafts: []chatcheck.Draft{{Titles: known, Bodies: known}}}, ""},
+		{"shell", Action{Args: []string{"issue"}, Drafts: []chatcheck.Draft{{Titles: known, Bodies: []chatcheck.Text{{}}}}}, chatcheck.DenyUnknown + " " + chatcheck.DenyUnread},
+		{"source", Action{Args: []string{"submit", "3"}, Targets: Targets{Issues: []int{3}}, Drafts: []chatcheck.Draft{{Titles: []chatcheck.Text{{Source: "comes from /r/plans/3.pr.md, which bot-sessions can't read"}}}}}, chatcheck.DenyUnknown + " Its title or body comes from /r/plans/3.pr.md, which bot-sessions can't read."},
+		{"draft file", Action{Args: []string{"draft", "--file", "x.md"}, Targets: Targets{Files: map[string]string{}}}, chatcheck.DenyUnknown + " Pass --file a file that bot-sessions can read."},
+	} {
+		if got := Unreadable(tc.a); got != tc.want {
+			t.Errorf("%s: Unreadable = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
