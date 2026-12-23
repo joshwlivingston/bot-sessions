@@ -480,7 +480,7 @@ func (Codex) Settings(l agent.Launch) (agent.Start, error) {
 	}
 	turn := ""
 	if l.Step != nil && !l.InPlace {
-		turn = HookProgram(l.Self) + " session-hook --codex"
+		turn = turnHook(runtime.GOOS, l.Self, l.Worktree)
 	}
 	// The wrapper process runs one session, and the probe and Codex inherit
 	// its environment, so both see the changed TEMP and TMP. The user and

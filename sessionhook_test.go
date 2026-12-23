@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -317,6 +318,36 @@ func TestCodexPlanTurns(t *testing.T) {
 	e.now = func() time.Time { return time.Now().Add(time.Minute) }
 	check(turnInput("UserPromptSubmit", dir, ""), false)
 	check(done, false)
+}
+
+func TestCodexHookWorktreeFlag(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	dir := gateRepo(t, e, "main")
+	t.Setenv(worktreeEnv, "")
+	waitRecords(t, e, session.Session{Agent: "codex", Issue: 14, Mode: "plan", Worktree: dir})
+	setIssueStates(t, e, map[int]string{14: "OPEN"})
+	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan")
+	done := turnInput("Stop", t.TempDir(), "Ready.")
+	var stdout, stderr bytes.Buffer
+	e.stdin = strings.NewReader(done)
+	if code := e.run([]string{"session-hook", "--codex"}, &stdout, &stderr); code != 0 || stderr.String() != "bot-sessions session-hook: "+agent.ErrNoWorktree.Error()+"\n" {
+		t.Fatalf("without the flag: exit %d, stderr %q, want %v", code, stderr.String(), agent.ErrNoWorktree)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 || records[0].Ready() {
+		t.Fatalf("without the flag: records %v, %v, want one unready record", records, err)
+	}
+	e.stdin = strings.NewReader(done)
+	stderr.Reset()
+	if code := e.run([]string{"session-hook", "--codex", "--worktree", dir}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("with the flag: exit %d, stderr %q", code, stderr.String())
+	}
+	if records, err = e.loadSessions(); err != nil || len(records) != 1 || !records[0].Ready() {
+		t.Errorf("with the flag: records %v, %v, want the session ready", records, err)
+	}
 }
 
 func TestCodexReviewStops(t *testing.T) {

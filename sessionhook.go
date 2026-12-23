@@ -21,17 +21,22 @@ import (
 
 func newSessionHookCmd(e *env) *cobra.Command {
 	var fromCodex bool
+	var worktree string
 	cmd := &cobra.Command{
 		Use:    "session-hook",
 		Short:  "record whether a session is ready for the next step",
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE: runE(func(_ []string, stdout, stderr io.Writer) int {
-			return e.runSessionHook(fromCodex, stdout, stderr)
+			return e.runSessionHook(fromCodex, worktree, stdout, stderr)
 		}),
 		Annotations: withoutApproval(nil),
 	}
 	cmd.Flags().BoolVar(&fromCodex, "codex", false, "read a Codex turn in the wrapper's worktree")
+	// A hook in Codex's shared server runs with the server's environment,
+	// which lacks the session's worktree variable.
+	cmd.Flags().StringVar(&worktree, "worktree", "", "read a Codex turn in this worktree")
+	_ = cmd.Flags().MarkHidden("worktree")
 	return cmd
 }
 
@@ -40,10 +45,16 @@ func newSessionHookCmd(e *env) *cobra.Command {
 // message. A turn whose last message shows a hand-off command that
 // bot-sessions lacks a record of keeps going once. Any failure leaves the
 // record as it is and exits 0, so a broken hook never traps a session.
-func (e *env) runSessionHook(fromCodex bool, stdout, stderr io.Writer) int {
+// worktree, when set, names a Codex session's worktree.
+func (e *env) runSessionHook(fromCodex bool, worktree string, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "bot-sessions session-hook: %v\n", err)
 		return 0
+	}
+	if fromCodex && worktree != "" {
+		if err := os.Setenv(worktreeEnv, worktree); err != nil {
+			return fail(err)
+		}
 	}
 	ev, err := e.hookAgent(fromCodex).ReadTurnEvent(e.stdin)
 	if errors.Is(err, agent.ErrNoWorktree) {

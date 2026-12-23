@@ -118,11 +118,28 @@ func (Codex) Args(name, prompt string, extra []string) []string {
 // quoted path as a string unless the call operator & comes first, and
 // single quotes keep it from expanding $ in the path. PowerShell reads
 // each typographic single quote as ' too.
-func HookProgram(self string) string {
-	if runtime.GOOS == "windows" {
-		return "& '" + powershellQuotes.Replace(self) + "'"
+func HookProgram(self string) string { return hookProgram(runtime.GOOS, self) }
+
+func hookProgram(goos, self string) string {
+	if goos == "windows" {
+		return "& " + hookWord(goos, self)
 	}
-	return "'" + strings.ReplaceAll(self, "'", `'\''`) + "'"
+	return hookWord(goos, self)
+}
+
+// hookWord is word, quoted as one literal word for the shell that runs a
+// Codex hook's command on goos.
+func hookWord(goos, word string) string {
+	if goos == "windows" {
+		return "'" + powershellQuotes.Replace(word) + "'"
+	}
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+}
+
+// turnHook is the command of the hook that records a session's turns in
+// worktree, on goos.
+func turnHook(goos, self, worktree string) string {
+	return hookProgram(goos, self) + " session-hook --codex --worktree " + hookWord(goos, worktree)
 }
 
 var powershellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
