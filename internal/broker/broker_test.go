@@ -152,7 +152,7 @@ func TestBranchBuild(t *testing.T) {
 		}
 		return
 	case "copy":
-		r, live, err := Invoke(agents, t.TempDir(), []string{"draft", "x"}, false)
+		r, live, err := Invoke(agents, t.TempDir(), []string{"draft", "x"}, false, true)
 		if strings.HasPrefix(filepath.Base(os.Args[0]), "bot-sessions") {
 			if err != nil || !live || r.Self != os.Getenv("BOT_SESSIONS_TEST_EXE") {
 				t.Fatalf("branch build: %+v, live %v, error %v", r, live, err)
@@ -206,7 +206,7 @@ func TestHelperChain(t *testing.T) {
 
 func TestLostWrapper(t *testing.T) {
 	t.Setenv(runner.AgentEnv, "missing")
-	if _, _, err := Invoke(agents, t.TempDir(), []string{"plan", "4"}, false); err != ErrApproval {
+	if _, _, err := Invoke(agents, t.TempDir(), []string{"plan", "4"}, false, false); err != ErrApproval {
 		t.Fatalf("lost wrapper: %v", err)
 	}
 }
@@ -214,10 +214,10 @@ func TestLostWrapper(t *testing.T) {
 func TestStandaloneClaude(t *testing.T) {
 	switch stage := os.Getenv("BOT_SESSIONS_STANDALONE"); stage {
 	case "child":
-		if _, live, err := Invoke(agents, t.TempDir(), []string{"plan", "4"}, false); err != nil || live {
+		if _, live, err := Invoke(agents, t.TempDir(), []string{"plan", "4"}, false, false); err != nil || live {
 			t.Fatalf("standalone Claude: live %v, error %v", live, err)
 		}
-		if _, _, err := Invoke(agents, t.TempDir(), []string{"issue"}, false); err == nil {
+		if _, _, err := Invoke(agents, t.TempDir(), []string{"issue"}, false, false); err == nil {
 			t.Fatal("filed from an unverified draft session")
 		}
 	case "":
@@ -239,6 +239,63 @@ func TestStandaloneClaude(t *testing.T) {
 		if out, err := exec.Command(stage, "-test.run", "^TestStandaloneClaude$").CombinedOutput(); err != nil {
 			t.Fatalf("child: %v %s", err, out)
 		}
+	}
+}
+
+// TestStandaloneClaudeCode runs copies of the test binary as Claude Code,
+// which approves through the bot-sessions MCP server, in a session that
+// lacks the server. Each copy runs the next path in
+// BOT_SESSIONS_CODE_CHAIN, and the last one asks the broker.
+func TestStandaloneClaudeCode(t *testing.T) {
+	code := []agent.Agent{stub{name: "claude", helpers: []string{"claude"}}, helped}
+	relay := func(t *testing.T, paths []string) {
+		t.Helper()
+		cmd := exec.Command(paths[0], "-test.run", "^TestStandaloneClaudeCode$")
+		cmd.Env = append(os.Environ(), "BOT_SESSIONS_CODE_CHAIN="+strings.Join(paths[1:], string(os.PathListSeparator)))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v %s", paths[0], err, out)
+		}
+	}
+	if paths := filepath.SplitList(os.Getenv("BOT_SESSIONS_CODE_CHAIN")); len(paths) > 0 {
+		relay(t, paths)
+		return
+	}
+	dir := t.TempDir()
+	switch os.Getenv("BOT_SESSIONS_CODE") {
+	case "free":
+		if r, live, err := Invoke(code, dir, []string{"draft", "x"}, false, true); err != nil || live || r.OK {
+			t.Fatalf("draft: %+v, live %v, error %v", r, live, err)
+		}
+		for _, args := range [][]string{{"plan", "4"}, {"issue"}} {
+			if _, _, err := Invoke(code, dir, args, false, false); err != ErrApproval {
+				t.Fatalf("%v: error %v, want ErrApproval", args, err)
+			}
+		}
+		return
+	case "wrapped":
+		if _, _, err := Invoke(code, dir, []string{"draft", "x"}, false, true); err != ErrApproval {
+			t.Fatalf("draft under a wrapper: error %v, want ErrApproval", err)
+		}
+		return
+	}
+	// A bot-sessions process above the test would count as a wrapper.
+	if chain, _ := runner.Ancestry(os.Getpid()); slices.ContainsFunc(chain, func(p runner.Process) bool { return p.Program() == "bot-sessions" }) {
+		t.Skip("a bot-sessions process runs above the test")
+	}
+	t.Setenv(runner.AgentEnv, "")
+	claude, wrapper := copyTest(t, "claude"), copyTest(t, "bot-sessions")
+	for _, c := range []struct {
+		name, want string
+		paths      []string
+	}{
+		{"shell", "free", []string{claude, os.Args[0]}},
+		{"test --draft", "free", []string{claude, wrapper, os.Args[0]}},
+		{"wrapper", "wrapped", []string{wrapper, claude, os.Args[0]}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("BOT_SESSIONS_CODE", c.want)
+			relay(t, c.paths)
+		})
 	}
 }
 
@@ -285,14 +342,14 @@ func TestHelperProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 		args := []string{"plan", "4"}
-		if _, _, err := Invoke(agents, dir, []string{"plan", "5"}, false); err != ErrApproval {
+		if _, _, err := Invoke(agents, dir, []string{"plan", "5"}, false, false); err != ErrApproval {
 			t.Fatalf("another issue: %v, want ErrApproval", err)
 		}
-		r, live, err := Invoke(agents, dir, args, false)
+		r, live, err := Invoke(agents, dir, args, false, false)
 		if err != nil || r.Action == nil || r.Mode != "build" || !live {
 			t.Fatalf("approved command: %+v, %v, %v", r, live, err)
 		}
-		if _, _, err := Invoke(agents, dir, args, false); err != ErrApproval {
+		if _, _, err := Invoke(agents, dir, args, false, false); err != ErrApproval {
 			t.Fatalf("replayed an invocation: %v", err)
 		}
 		return
@@ -464,7 +521,7 @@ func TestDirectBroker(t *testing.T) {
 			_ = json.NewEncoder(c).Encode(Response{OK: true, Action: &approval.Action{Args: r.Args}})
 		}
 	case "probe":
-		if _, _, err := Invoke(agents, dir, []string{"plan", "4"}, false); err != ErrApproval {
+		if _, _, err := Invoke(agents, dir, []string{"plan", "4"}, false, false); err != ErrApproval {
 			t.Fatalf("plan 4: %v, want ErrApproval", err)
 		}
 	case "server":
@@ -486,18 +543,23 @@ func TestDirectBroker(t *testing.T) {
 			dir  string
 			args []string
 		}{{dir, []string{"plan", "5"}}, {t.TempDir(), []string{"plan", "4"}}, {dir, []string{"build", "9"}}} {
-			if _, _, err := Invoke(agents, c.dir, c.args, false); err != ErrApproval {
+			if _, _, err := Invoke(agents, c.dir, c.args, false, false); err != ErrApproval {
 				t.Errorf("%v in %s: %v, want ErrApproval", c.args, c.dir, err)
 			}
 		}
-		r, live, err := Invoke(agents, dir, []string{"plan", "4"}, false)
+		// The broker refuses session, so it stays refused when the caller
+		// counts it as unprotected.
+		if _, _, err := Invoke(agents, dir, []string{"session", "x"}, false, true); err != ErrApproval {
+			t.Errorf("session: %v, want ErrApproval", err)
+		}
+		r, live, err := Invoke(agents, dir, []string{"plan", "4"}, false, false)
 		if err != nil || r.Action == nil || r.Mode != "" || !live {
 			t.Fatalf("approved command: %+v, live %v, error %v", r, live, err)
 		}
-		if _, _, err := Invoke(agents, dir, []string{"plan", "4"}, false); err != ErrApproval {
+		if _, _, err := Invoke(agents, dir, []string{"plan", "4"}, false, false); err != ErrApproval {
 			t.Fatalf("second invoke: %v, want ErrApproval", err)
 		}
-		r, live, err = Invoke(agents, dir, []string{"issue"}, false)
+		r, live, err = Invoke(agents, dir, []string{"issue"}, false, false)
 		if err != nil || !live || r.Mode != "" || session.DenyIssueCreate(r.Mode) == "" {
 			t.Fatalf("issue: %+v, live %v, error %v", r, live, err)
 		}

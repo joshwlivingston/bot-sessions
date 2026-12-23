@@ -224,6 +224,44 @@ func TestQueuePollerSkipsBroker(t *testing.T) {
 	}
 }
 
+// TestDraftWithoutMCPServer runs copies of the test binary as Claude Code
+// and as bot-sessions in a session that bot-sessions didn't start, and so
+// lacks the bot-sessions MCP server.
+func TestDraftWithoutMCPServer(t *testing.T) {
+	// A bot-sessions process above the test would count as a session's wrapper.
+	if chain, _ := runner.Ancestry(os.Getpid()); slices.ContainsFunc(chain, func(p runner.Process) bool { return p.Program() == "bot-sessions" }) {
+		t.Skip("a bot-sessions process runs above the test")
+	}
+	t.Setenv(runner.AgentEnv, "")
+	t.Setenv("BOT_SESSIONS_HELPER", "shell")
+	code, self := copyTestBinary(t, claude.Program), copyTestBinary(t, "bot-sessions")
+	finding := filepath.Join(t.TempDir(), "finding.md")
+	if err := os.WriteFile(finding, []byte("A finding"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		paths  []string
+		args   []string
+		refuse bool
+	}{
+		{"draft", []string{code, self}, []string{"draft", "A finding"}, false},
+		{"test --draft", []string{code, self, self}, []string{"draft", "--file", finding}, false},
+		{"merge", []string{code, self}, []string{"merge", "5"}, true},
+		{"session", []string{code, self}, []string{"session", "--issue", "5", "--mode", "build", "--", "claude"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(tc.paths[0], tc.args...)
+			cmd.Dir = t.TempDir()
+			cmd.Env = append(os.Environ(), "BOT_SESSIONS_RELAY="+strings.Join(tc.paths[1:], string(os.PathListSeparator)))
+			out, err := cmd.CombinedOutput()
+			if refused := strings.Contains(string(out), broker.ErrApproval.Error()); refused != tc.refuse || (err != nil) != tc.refuse {
+				t.Fatalf("error %v, output %s", err, out)
+			}
+		})
+	}
+}
+
 func TestApprovalHandOffLine(t *testing.T) {
 	t.Parallel()
 	const line = "Session: when this session's step is done"
