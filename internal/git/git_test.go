@@ -143,6 +143,28 @@ func TestParseWorktrees(t *testing.T) {
 	}
 }
 
+func TestBranchWorktree(t *testing.T) {
+	t.Parallel()
+	dir := commitRepo(t)
+	linked := filepath.Join(t.TempDir(), "linked")
+	mustGit(t, dir, "worktree", "add", "-q", "-b", "feat/x", linked)
+	mustGit(t, dir, "branch", "feat/y")
+	g := Git{}
+	for _, tc := range []struct{ branch, want string }{
+		{"feat/x", linked},
+		{"main", dir},
+		{"feat/y", ""},
+	} {
+		got, err := g.BranchWorktree(dir, tc.branch)
+		if err != nil {
+			t.Fatalf("BranchWorktree(%s): %v", tc.branch, err)
+		}
+		if !samePath(got, tc.want) {
+			t.Errorf("BranchWorktree(%s) = %q, want %q", tc.branch, got, tc.want)
+		}
+	}
+}
+
 func TestPruneWorktrees(t *testing.T) {
 	t.Parallel()
 	dir := commitRepo(t)
