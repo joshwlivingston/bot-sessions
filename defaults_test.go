@@ -234,29 +234,46 @@ func TestDefaultsSetCommitReview(t *testing.T) {
 		extra    []string
 		code     int
 		want     [][]string
+		wantErr  string
 	}{
-		{"yes", true, "y\n", nil, 0, set("--local")},
-		{"no", true, "n\n", nil, 0, nil},
-		{"account with --yes", false, "", []string{"--account", "--yes"}, 0, set("--global")},
-		{"no terminal", false, "", nil, 1, nil},
+		{"yes", true, "y\n", nil, 0, set("--local"), ""},
+		{"no", true, "n\n", nil, 0, nil, ""},
+		{"account with --yes", false, "", []string{"--account", "--yes"}, 0, set("--global"), ""},
+		{"no terminal", false, "", nil, 1, nil, "bot-sessions defaults set: the question needs a terminal; run it again with --yes\n"},
 	} {
-		e, root := defaultsRepo(t, "", "")
-		calls := stubRoborevConfig(e, nil)
-		e.stdinIsTerminal = func() bool { return tc.terminal }
-		e.stdin = strings.NewReader(tc.input)
-		code, stdout, stderr := runDefaultsCode(e, append(args, tc.extra...)...)
-		if code != tc.code || !slices.EqualFunc(*calls, tc.want, slices.Equal) {
-			t.Errorf("%s: exit code = %d, roborev = %q, stderr = %q, want %d and %q", tc.name, code, *calls, stderr, tc.code, tc.want)
-		}
-		file := filepath.Join(root, ".roborev.toml")
-		if slices.Contains(tc.extra, "--account") {
-			file = filepath.Join(".roborev", "config.toml")
-		}
-		if !strings.Contains(stdout, "roborev config set review_agent codex") || !strings.Contains(stdout, file) {
-			t.Errorf("%s: stdout = %q, want the roborev commands and %s", tc.name, stdout, file)
-		}
-		if tc.name == "no terminal" && !strings.Contains(stderr, "run it again with --yes") {
-			t.Errorf("%s: stderr = %q, want it to name --yes", tc.name, stderr)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			e, root := defaultsRepo(t, "", "")
+			calls := stubRoborevConfig(e, nil)
+			e.stdinIsTerminal = func() bool { return tc.terminal }
+			e.stdin = strings.NewReader(tc.input)
+			code, stdout, stderr := runDefaultsCode(e, append(args, tc.extra...)...)
+			if code != tc.code || stderr != tc.wantErr || !slices.EqualFunc(*calls, tc.want, slices.Equal) {
+				t.Errorf("exit code = %d, roborev = %q, stderr = %q, want %d, %q and %q", code, *calls, stderr, tc.code, tc.want, tc.wantErr)
+			}
+			file := filepath.Join(root, ".roborev.toml")
+			if slices.Contains(tc.extra, "--account") {
+				file = filepath.Join(".roborev", "config.toml")
+			}
+			if !strings.Contains(stdout, "roborev config set review_agent codex") || !strings.Contains(stdout, file) {
+				t.Errorf("stdout = %q, want the roborev commands and %s", stdout, file)
+			}
+		})
+	}
+}
+
+func TestDefaultsPrintsWithoutRoborevSettings(t *testing.T) {
+	t.Parallel()
+	e, _ := defaultsRepo(t, "", "")
+	stubRoborevConfig(e, nil)
+	code, stdout, stderr := runDefaultsCode(e)
+	if want := "commit-review roborev's default agent\n"; code != 0 || !strings.Contains(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	e.roborev.Command = func(context.Context, string, ...string) *exec.Cmd {
+		return helperCommand("stderr", "daemon is not running")
+	}
+	code, stdout, _ = runDefaultsCode(e)
+	if code != 1 || !strings.Contains(stdout, "commit-review unknown: roborev config get review_agent") || !strings.HasSuffix(stdout, "pr-review     claude\n") {
+		t.Errorf("exit code = %d, stdout = %q, want 1, the error on the commit-review line and every other line", code, stdout)
 	}
 }

@@ -252,27 +252,39 @@ func (e *env) defaultsRoot() string {
 	return root
 }
 
-// printDefaults prints one line for each step and reviewer.
+// printDefaults prints one line for each step and reviewer. A failed
+// reviewer lookup prints its error on the reviewer's line, and the other
+// lines still print.
 func (e *env) printDefaults(stdout io.Writer) error {
 	root := e.defaultsRoot()
 	dir := root
 	if dir == "" {
 		dir = e.dir
 	}
+	var lookupErr error
 	for _, name := range defaultNames {
-		var c choice
-		var err error
-		if name == commitReview {
-			c, err = e.reviewer().CommitDefault(dir)
-		} else {
-			c, err = e.stepDefault(root, name)
+		if name != commitReview {
+			c, err := e.stepDefault(root, name)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(stdout, "%-14s%s\n", name, describeChoice(c))
+			continue
 		}
-		if err != nil {
-			return err
+		r := e.reviewer()
+		c, err := r.CommitDefault(dir)
+		switch {
+		case err != nil:
+			lookupErr = err
+			fmt.Fprintf(stdout, "%-14sunknown: %v\n", name, err)
+		case c.Agent == "":
+			c.Agent = r.Name() + "'s default agent"
+			fallthrough
+		default:
+			fmt.Fprintf(stdout, "%-14s%s\n", name, describeChoice(c))
 		}
-		fmt.Fprintf(stdout, "%-14s%s\n", name, describeChoice(c))
 	}
-	return nil
+	return lookupErr
 }
 
 // describeChoice names c's agent, and its model and effort when they are
