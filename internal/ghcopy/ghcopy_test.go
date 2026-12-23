@@ -28,6 +28,7 @@ func openTest(t *testing.T) *DB {
 }
 
 func TestOpenMapsTheDatabase(t *testing.T) {
+	t.Parallel()
 	d := openTest(t)
 	var size int
 	if err := d.db.QueryRow("PRAGMA mmap_size").Scan(&size); err != nil || size != mmapSize {
@@ -215,6 +216,7 @@ func TestReads(t *testing.T) {
 }
 
 func TestOpenWorkMatchesItems(t *testing.T) {
+	t.Parallel()
 	d := filled(t)
 	save(t, d, app, Item{Number: 7, State: "OPEN", Title: "two comments", Comments: []gh.ItemComment{
 		{Author: "ann", Body: "a", URL: "c2", CreatedAt: *at(4)},
