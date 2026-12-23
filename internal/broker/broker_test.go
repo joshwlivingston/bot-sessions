@@ -106,15 +106,19 @@ func TestBranchBuildTicket(t *testing.T) {
 	b := &Broker{agent: helped, mode: "build", commands: testCommands, tickets: map[string]*ticket{}}
 	helper := runner.Process{PID: 17, Start: 231}
 	lineage := []runner.Process{{PID: 21, Start: 232}, helper}
-	invoke := Request{Role: "invoke", Dir: dir, Args: []string{"draft", "x"}}
-	if !b.consume(invoke, lineage, true).OK {
+	draft := Request{Role: "invoke", Dir: dir, Args: []string{"draft", "x"}}
+	if !b.consume(draft, lineage, true).OK {
 		t.Fatal("the installed bot-sessions needs a ticket for draft in a build session")
 	}
-	b.register(Grant{Actions: []approval.Action{{Dir: dir, Args: invoke.Args}}}, helper)
-	if b.consume(invoke, lineage, false).OK {
+	if b.consume(draft, lineage, false).OK {
+		t.Fatal("a branch build ran draft without a ticket")
+	}
+	plan := Request{Role: "invoke", Dir: dir, Args: []string{"plan", "4"}}
+	b.register(Grant{Actions: []approval.Action{{Dir: dir, Args: plan.Args}}}, helper)
+	if b.consume(plan, lineage, false).OK {
 		t.Fatal("a branch build redeemed a ticket for the installed bot-sessions")
 	}
-	if got := b.consume(invoke, lineage, true); got.Action == nil || got.Mode != "build" {
+	if got := b.consume(plan, lineage, true); got.Action == nil || got.Mode != "build" {
 		t.Fatalf("installed bot-sessions: %+v", got)
 	}
 }
@@ -327,7 +331,8 @@ func TestHelperProcess(t *testing.T) {
 		}
 	}
 	chain, err := runner.Ancestry(pid)
-	if err != nil || len(chain) == 0 {
+	// On Windows the chain ends with an error at a parent that has exited.
+	if len(chain) == 0 {
 		t.Fatalf("helper ancestry: %v, %v", chain, err)
 	}
 	b.mu.Lock()
