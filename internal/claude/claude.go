@@ -1,5 +1,4 @@
-// Package claude runs Claude Code, builds its command line and finds its
-// transcripts.
+// Package claude runs Claude Code and builds its command line.
 package claude
 
 import (
