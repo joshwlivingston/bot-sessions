@@ -1,5 +1,118 @@
 # Changelog
 
+## v0.6.0-alpha
+
+### Breaking changes
+
+- Run an issue's next workflow step with `bot-sessions N` and remove `continue` ([#502](https://github.com/joshwlivingston/bot-sessions/issues/502)).
+- Move issue filing back to `bot-sessions` issue and remove issue create and issue draft ([#565](https://github.com/joshwlivingston/bot-sessions/issues/565)).
+- Choose a workflow provider and a roborev reviewer provider ([#577](https://github.com/joshwlivingston/bot-sessions/issues/577)).
+- Require a rendered plan form before starting a build ([#613](https://github.com/joshwlivingston/bot-sessions/issues/613)).
+- Use “agent” consistently for Claude Code and Codex CLI sessions ([#629](https://github.com/joshwlivingston/bot-sessions/issues/629)).
+- Approve protected `bot-sessions` commands through an MCP tool instead of parsing shell commands ([#681](https://github.com/joshwlivingston/bot-sessions/issues/681)).
+- Move starting over from restart --fresh to its own command, `bot-sessions` replan ([#702](https://github.com/joshwlivingston/bot-sessions/issues/702)).
+- `bot-sessions` test --draft fails to start its draft session when the test output is long ([#719](https://github.com/joshwlivingston/bot-sessions/issues/719)).
+
+### Features
+
+- Cut a release in any repository with `bot-sessions` release ([#319](https://github.com/joshwlivingston/bot-sessions/issues/319)).
+- Report in doctor whether each GitHub token has the recommended access ([#536](https://github.com/joshwlivingston/bot-sessions/issues/536)).
+- Help a repository adopt `bot-sessions` with a setup session ([#537](https://github.com/joshwlivingston/bot-sessions/issues/537)).
+- Run Claude Code in the session wrapper without an issue or a mode ([#543](https://github.com/joshwlivingston/bot-sessions/issues/543)).
+- Submit the pull request at the end of the build session, and review its title and body in the branch review ([#551](https://github.com/joshwlivingston/bot-sessions/issues/551)).
+- Name each write access area in doctor's session token warning ([#572](https://github.com/joshwlivingston/bot-sessions/issues/572)).
+- Open, track and close Codex CLI sessions ([#578](https://github.com/joshwlivingston/bot-sessions/issues/578)).
+- Check that a Codex draft session showed the issue before filing it ([#580](https://github.com/joshwlivingston/bot-sessions/issues/580)).
+- Enforce roborev reviews and advance the workflow in Codex sessions ([#581](https://github.com/joshwlivingston/bot-sessions/issues/581)).
+- Load `bot-sessions` rules and approvals in Codex sessions opened outside `bot-sessions` ([#582](https://github.com/joshwlivingston/bot-sessions/issues/582)).
+- Set up and check a repository with Codex CLI ([#583](https://github.com/joshwlivingston/bot-sessions/issues/583)).
+- Apply shared rules and require maintainer approval across providers ([#589](https://github.com/joshwlivingston/bot-sessions/issues/589)).
+- Open each session's worktree under .bot-sessions/worktrees ([#594](https://github.com/joshwlivingston/bot-sessions/issues/594)).
+- Run a branch build of `bot-sessions` for a protected command in a live session ([#604](https://github.com/joshwlivingston/bot-sessions/issues/604)).
+- Report Codex sandbox settings that keep sessions from saving drafts in `bot-sessions doctor` ([#627](https://github.com/joshwlivingston/bot-sessions/issues/627)).
+- Auto mode: choose which `bot-sessions` commands need sign-off, per user, repository or command ([#641](https://github.com/joshwlivingston/bot-sessions/issues/641)).
+- Show the queue as a table, and print the poller's log with `bot-sessions` queue --log ([#648](https://github.com/joshwlivingston/bot-sessions/issues/648)).
+- Check the pull request's CI run and conflicts with main before a review session hands it over ([#653](https://github.com/joshwlivingston/bot-sessions/issues/653)).
+- Print only the table from `bot-sessions` queue ([#683](https://github.com/joshwlivingston/bot-sessions/issues/683)).
+- Deny build and approve while the chat lacks the plan ([#686](https://github.com/joshwlivingston/bot-sessions/issues/686)).
+- Skip a failed or cancelled CI check with `bot-sessions` merge --skip-check ([#688](https://github.com/joshwlivingston/bot-sessions/issues/688)).
+- Report a Codex daemon that runs an old `bot-sessions` program in `bot-sessions doctor` ([#693](https://github.com/joshwlivingston/bot-sessions/issues/693)).
+- Show the run tool's command on one line in the approval prompt ([#697](https://github.com/joshwlivingston/bot-sessions/issues/697)).
+- Name a summary that replaced the draft in the run tool's denial ([#698](https://github.com/joshwlivingston/bot-sessions/issues/698)).
+- Treat a deviation that the pull request lists as approved in the branch review ([#704](https://github.com/joshwlivingston/bot-sessions/issues/704)).
+- Show a draft in chat and mark it as shown with `bot-sessions` show ([#713](https://github.com/joshwlivingston/bot-sessions/issues/713)).
+
+### Fixes
+
+- Issues and comments from anyone can steer plan and execute sessions in a public repository ([#206](https://github.com/joshwlivingston/bot-sessions/issues/206)).
+- Guard learns which `bot-sessions` commands to ask about from the commands instead of its own lists ([#501](https://github.com/joshwlivingston/bot-sessions/issues/501)).
+- A plan, build or review session can't end itself after its issue is closed ([#533](https://github.com/joshwlivingston/bot-sessions/issues/533)).
+- A draft session's hand-off to plan waits until the maintainer exits the session ([#539](https://github.com/joshwlivingston/bot-sessions/issues/539)).
+- Draft sessions run `bot-sessions` issue create without showing the body in chat ([#540](https://github.com/joshwlivingston/bot-sessions/issues/540)).
+- Status misses outside changes that the plan stale check finds ([#546](https://github.com/joshwlivingston/bot-sessions/issues/546)).
+- Require the pull request's title-and-body review before `bot-sessions` merge ([#554](https://github.com/joshwlivingston/bot-sessions/issues/554)).
+- Ten tests fail on `main` at 51ec942 after the ready label and the build-session submit ([#562](https://github.com/joshwlivingston/bot-sessions/issues/562)).
+- A draft session can't end without filing an issue ([#569](https://github.com/joshwlivingston/bot-sessions/issues/569)).
+- The approval prompt asks before a dry run of the next workflow step ([#587](https://github.com/joshwlivingston/bot-sessions/issues/587)).
+- Codex sessions fail to start when `bot-sessions` can't find its required hooks ([#593](https://github.com/joshwlivingston/bot-sessions/issues/593)).
+- Codex sessions fail to start because the approval server closes during the MCP handshake ([#600](https://github.com/joshwlivingston/bot-sessions/issues/600)).
+- Codex sessions fail to start because the SessionStart rules hook exits with code 1 ([#602](https://github.com/joshwlivingston/bot-sessions/issues/602)).
+- Codex turn hooks fail on Windows when the `bot-sessions` path needs quotes ([#603](https://github.com/joshwlivingston/bot-sessions/issues/603)).
+- Codex sessions on Windows receive only the first line of their first prompt ([#606](https://github.com/joshwlivingston/bot-sessions/issues/606)).
+- The approval broker on macOS treats any file named `bot-sessions` as the wrapper's own file ([#608](https://github.com/joshwlivingston/bot-sessions/issues/608)).
+- Check Codex access for issue, plan, and pull request drafts ([#614](https://github.com/joshwlivingston/bot-sessions/issues/614)).
+- Apply the same command approval policy in Codex and Claude Code ([#615](https://github.com/joshwlivingston/bot-sessions/issues/615)).
+- Run workflow handoff commands in the same turn ([#616](https://github.com/joshwlivingston/bot-sessions/issues/616)).
+- Use the same workflow session names in Codex and Claude Code ([#617](https://github.com/joshwlivingston/bot-sessions/issues/617)).
+- A Codex session that can't save its drafts leaves the maintainer without a fix ([#626](https://github.com/joshwlivingston/bot-sessions/issues/626)).
+- Deny an unshown issue draft on every run, not only the first ([#630](https://github.com/joshwlivingston/bot-sessions/issues/630)).
+- The large-range prompt in `bot-sessions` continue reads as a count of sessions to start ([#631](https://github.com/joshwlivingston/bot-sessions/issues/631)).
+- review fails when git still lists a deleted worktree on the issue's branch ([#635](https://github.com/joshwlivingston/bot-sessions/issues/635)).
+- The large-range prompt in `bot-sessions` continue hides how many sessions it will act on ([#636](https://github.com/joshwlivingston/bot-sessions/issues/636)).
+- `bot-sessions` help lets long descriptions spill to the first column ([#640](https://github.com/joshwlivingston/bot-sessions/issues/640)).
+- golangci-lint fails the macOS check on the deprecated SYS_PROC_INFO syscall ([#642](https://github.com/joshwlivingston/bot-sessions/issues/642)).
+- Protected `bot-sessions` commands fail after approval in a Codex session opened directly ([#644](https://github.com/joshwlivingston/bot-sessions/issues/644)).
+- Codex sessions fail to start on Windows because the hook flags exceed the cmd.exe command-line limit ([#647](https://github.com/joshwlivingston/bot-sessions/issues/647)).
+- The CI run on `main` at 285a776 fails on Linux, macOS and Windows ([#654](https://github.com/joshwlivingston/bot-sessions/issues/654)).
+- A failed Codex draft start leaves its worktree when the sandbox setup helper outlives the probe ([#655](https://github.com/joshwlivingston/bot-sessions/issues/655)).
+- `bot-sessions end` inside a ready session hands off that session when the command names only other sessions ([#656](https://github.com/joshwlivingston/bot-sessions/issues/656)).
+- The queue merges a pull request whose review predates its blocker ([#658](https://github.com/joshwlivingston/bot-sessions/issues/658)).
+- Codex hook error compares the required rules hook with a different rules hook ([#660](https://github.com/joshwlivingston/bot-sessions/issues/660)).
+- Codex sessions fail to start on Windows when TEMP points at C:\WINDOWS\TEMP ([#667](https://github.com/joshwlivingston/bot-sessions/issues/667)).
+- Codex app server and sandbox check still start through cmd.exe on Windows ([#669](https://github.com/joshwlivingston/bot-sessions/issues/669)).
+- TestDirectBroker fails on Windows in CI on `main` ([#674](https://github.com/joshwlivingston/bot-sessions/issues/674)).
+- Tree.End leaves orphan processes running on Windows ([#675](https://github.com/joshwlivingston/bot-sessions/issues/675)).
+- `bot-sessions status` shows auto mode notes on every issue ([#682](https://github.com/joshwlivingston/bot-sessions/issues/682)).
+- Report an auto file's error in `bot-sessions doctor` and the approval prompt ([#687](https://github.com/joshwlivingston/bot-sessions/issues/687)).
+- Run automatically protected commands that the auto file lists, even when their draft is missing from the chat ([#696](https://github.com/joshwlivingston/bot-sessions/issues/696)).
+- `bot-sessions` queue fails after approval through the run tool ([#703](https://github.com/joshwlivingston/bot-sessions/issues/703)).
+- `bot-sessions` queue --all queues nothing after approval through the run tool ([#705](https://github.com/joshwlivingston/bot-sessions/issues/705)).
+- `bot-sessions` show refuses plans, so agents paste them by hand ([#715](https://github.com/joshwlivingston/bot-sessions/issues/715)).
+- `bot-sessions` show sends its draft to Claude Code as prefixed, unrendered lines ([#716](https://github.com/joshwlivingston/bot-sessions/issues/716)).
+- The run tool denies a plan that the chat shows when Claude Code writes it to the transcript late ([#721](https://github.com/joshwlivingston/bot-sessions/issues/721)).
+- The run tool's denial of `bot-sessions` submit leaves out why plans/N.pr.md can't be used ([#722](https://github.com/joshwlivingston/bot-sessions/issues/722)).
+- `bot-sessions` draft refuses in a session started from the Claude app ([#725](https://github.com/joshwlivingston/bot-sessions/issues/725)).
+- The CI run on `main` at cb92f4a fails on Linux, macOS and Windows ([#726](https://github.com/joshwlivingston/bot-sessions/issues/726)).
+- The CI run on `main` at fa40883 fails on Linux and Windows ([#729](https://github.com/joshwlivingston/bot-sessions/issues/729)).
+
+### Documentation
+
+- Require Problem, Desired outcome and Acceptance criteria headings in every issue body ([#538](https://github.com/joshwlivingston/bot-sessions/issues/538)).
+- Describe the README diagram in the README rule without listing its nodes and arrows ([#555](https://github.com/joshwlivingston/bot-sessions/issues/555)).
+- Remove the paid model call rule from AGENTS.md ([#591](https://github.com/joshwlivingston/bot-sessions/issues/591)).
+- Open plan sessions for a new issue's blockers, and queue the issue, when a draft session files a blocked issue ([#645](https://github.com/joshwlivingston/bot-sessions/issues/645)).
+
+### Refactoring
+
+- Put the Claude Code and Codex CLI differences behind one provider interface ([#595](https://github.com/joshwlivingston/bot-sessions/issues/595)).
+
+### CI
+
+- Test on macOS and against the latest git and gh releases ([#72](https://github.com/joshwlivingston/bot-sessions/issues/72)).
+- Run CI on each push to main and each pull request instead of on a schedule ([#549](https://github.com/joshwlivingston/bot-sessions/issues/549)).
+- Remove the real-gh check from the latest-tools CI job ([#677](https://github.com/joshwlivingston/bot-sessions/issues/677)).
+- Run the macOS CI jobs only outside pull requests ([#709](https://github.com/joshwlivingston/bot-sessions/issues/709)).
+
 ## v0.5.0-alpha
 
 ### Breaking changes
