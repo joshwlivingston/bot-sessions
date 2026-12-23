@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -169,6 +170,16 @@ func testEnv(t *testing.T, dir string) *env {
 	e.renameThread = func(string, string, string) error { return errors.New("tests rename no Codex thread") }
 	// A test that queues an issue sets its own poller.
 	e.startPoller = func(*env, string) (int, time.Time, error) { return 0, time.Time{}, errors.New("tests start no poller") }
+	// Each test has its own local copy, and starts no background refresh
+	// unless it sets its own start.
+	copyDir := t.TempDir()
+	e.copyDir = func() (string, error) { return copyDir, nil }
+	e.startRefresher = func(*env) (int, time.Time, error) {
+		return 0, time.Time{}, errors.New("tests start no background refresh")
+	}
+	e.killProcess = func(int) error { return errors.New("tests end no process") }
+	e.copyPoll = time.Millisecond
+	e.notices = io.Discard
 	return e
 }
 

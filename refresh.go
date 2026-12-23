@@ -1,0 +1,429 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
+	"github.com/spf13/cobra"
+)
+
+func newRefreshCmd(e *env) *cobra.Command {
+	var opts refreshOptions
+	cmd := &cobra.Command{
+		Use:         strings.TrimPrefix(refreshSynopsis, "bot-sessions "),
+		Short:       refreshSummary,
+		Long:        refreshSummary + "\n\n" + refreshHelp,
+		Args:        cobra.NoArgs,
+		Annotations: withoutApproval(toolsAnnotation("git", "gh")),
+	}
+	cmd.RunE = runE(func(_ []string, stdout, stderr io.Writer) int {
+		opts.intervalSet = cmd.Flags().Changed("interval")
+		return e.runRefresh(opts, stdout, stderr)
+	})
+	flags := cmd.Flags()
+	flags.DurationVar(&opts.interval, "interval", refreshInterval, "wait `DURATION` between the background refresh's passes, such as 30s, 2m or 1h30m; the local copy keeps it")
+	flags.BoolVar(&opts.stop, "stop", false, "stop the background refresh, and leave the local copy as it is")
+	flags.BoolVar(&opts.log, "log", false, "print the background refresh's log")
+	// The process that refresh starts runs the refresh loop with --poll.
+	flags.BoolVar(&opts.poll, "poll", false, "run the background refresh")
+	_ = flags.MarkHidden("poll")
+	return cmd
+}
+
+const refreshSummary = "keep the local copy of GitHub that bot-sessions reads current"
+
+const refreshHelp = `bot-sessions reads issues, pull requests and CI checks from a local copy of GitHub instead of the network. The copy is one database for the account, bot-sessions.db in the bot-sessions folder of the user's cache folder, and every clone of every repository shares it.
+
+refresh adds this clone's repository to the copy, refreshes the copy once in the terminal, and starts the background refresh when it is not running. The background refresh asks GitHub every 2 minutes, or at the interval that --interval saved, whether each repository's issues, pull requests and CI runs changed, and reads only what changed. It runs until refresh --stop or until the computer restarts. Each read starts it again when it is not running, and the first read of a repository waits until the copy holds it. It writes its output and errors to refresh.log, next to the database.
+
+--interval DURATION sets how long the background refresh waits between its passes. DURATION is a Go duration, such as 30s, 2m or 1h30m. The copy keeps the interval, and a running refresh uses it after its current wait.
+
+With --stop, refresh stops the background refresh, and the copy stays as it is.
+
+With --log, refresh prints the background refresh's log.`
+
+const refreshSynopsis = "bot-sessions refresh [--interval DURATION | --stop | --log]"
+
+const refreshUsage = "usage: " + refreshSynopsis
+
+// refreshInterval is how long the background refresh waits between its
+// passes when the copy lacks a saved interval.
+const refreshInterval = 2 * time.Minute
+
+const (
+	refreshLog  = "refresh.log"
+	refreshLock = "refresh.lock"
+)
+
+type refreshOptions struct {
+	stop, log, poll bool
+	interval        time.Duration
+	intervalSet     bool
+}
+
+func (e *env) runRefresh(opts refreshOptions, stdout, stderr io.Writer) int {
+	fail := func(err error) int {
+		fmt.Fprintf(stderr, "bot-sessions refresh: %v\n", err)
+		return 1
+	}
+	switch {
+	case opts.poll:
+		return e.refreshLoop(stdout, stderr)
+	case opts.stop && opts.log, (opts.stop || opts.log) && opts.intervalSet:
+		fmt.Fprintf(stderr, "bot-sessions refresh: --interval, --stop and --log go alone\n%s\n", refreshUsage)
+		return 2
+	case opts.intervalSet && opts.interval <= 0:
+		fmt.Fprintf(stderr, "bot-sessions refresh: --interval %s isn't more than 0\n%s\n", opts.interval, refreshUsage)
+		return 2
+	case opts.log:
+		return e.printRefreshLog(stdout, stderr)
+	case opts.stop:
+		return e.stopRefresher(stdout, stderr)
+	}
+	root, err := e.startRoot()
+	if err != nil {
+		return fail(err)
+	}
+	r, err := e.cloneRepo(root, e.upstreamRemote(root))
+	if err != nil {
+		return fail(err)
+	}
+	db, err := e.openCopy()
+	if err != nil {
+		return fail(err)
+	}
+	defer db.Close()
+	if err := db.Track(r); err != nil {
+		return fail(err)
+	}
+	if opts.intervalSet {
+		if err := db.SetInterval(opts.interval); err != nil {
+			return fail(err)
+		}
+	}
+	code := 0
+	if err := e.refresher(db).Pass(context.Background()); err != nil {
+		fmt.Fprintf(stderr, "bot-sessions refresh: %v\n", err)
+		code = 1
+	} else {
+		fmt.Fprintf(stdout, "refreshed the local copy of %s\n", r)
+	}
+	pid, started, err := e.ensureRefresher()
+	log, _ := e.copyPath(refreshLog)
+	switch {
+	case err != nil:
+		return fail(err)
+	case started:
+		fmt.Fprintf(stdout, "started the background refresh as process %d; its log is %s\n", pid, log)
+	default:
+		fmt.Fprintf(stdout, "the background refresh runs as process %d; its log is %s\n", pid, log)
+	}
+	return code
+}
+
+// refresher refreshes db through e's gh.
+func (e *env) refresher(db *ghcopy.DB) ghcopy.Refresher {
+	return ghcopy.Refresher{DB: db, GH: e.gh, Now: e.now}
+}
+
+// copyPath is the file name in the folder that holds the copy.
+func (e *env) copyPath(name string) (string, error) {
+	dir, err := e.copyDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, name), nil
+}
+
+// openCopy opens the account's copy. The caller closes it.
+func (e *env) openCopy() (*ghcopy.DB, error) {
+	path, err := e.copyPath(ghcopy.FileName)
+	if err != nil {
+		return nil, err
+	}
+	return ghcopy.Open(path)
+}
+
+// cloneRepo is the repository of the clone's remote.
+func (e *env) cloneRepo(root, remote string) (ghcopy.Repo, error) {
+	host, repo, err := e.ghRepo(e, root, remote)
+	return ghcopy.Repo{Host: host, Name: strings.TrimPrefix(repo, host+"/")}, err
+}
+
+// refresherRunning reports whether a background refresh holds the lock.
+func (e *env) refresherRunning() (bool, error) {
+	path, err := e.copyPath(refreshLock)
+	if err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return false, err
+	}
+	unlock, busy, err := tryLock(path)
+	if err != nil {
+		return false, err
+	}
+	if !busy {
+		unlock()
+	}
+	return busy, nil
+}
+
+// ensureRefresher starts the background refresh when none runs, and
+// returns the process that runs. A second refresh that two commands start
+// at once finds the lock taken and exits.
+func (e *env) ensureRefresher() (pid int, started bool, err error) {
+	running, err := e.refresherRunning()
+	if err != nil {
+		return 0, false, err
+	}
+	if running {
+		db, err := e.openCopy()
+		if err != nil {
+			return 0, false, err
+		}
+		defer db.Close()
+		m, err := db.Meta()
+		return m.PID, false, err
+	}
+	pid, _, err = e.startRefresher(e)
+	if err != nil {
+		return 0, false, fmt.Errorf("can't start the background refresh: %v", err)
+	}
+	return pid, true, nil
+}
+
+// defaultStartRefresher starts bot-sessions refresh --poll as a process
+// that outlives this one. Its output goes to the refresh log.
+func defaultStartRefresher(e *env) (int, time.Time, error) {
+	self, err := e.selfPath()
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	dir, err := e.copyDir()
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return 0, time.Time{}, err
+	}
+	log, err := os.OpenFile(filepath.Join(dir, refreshLog), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	defer log.Close()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	defer null.Close()
+	cmd, err := startDetached(func() *exec.Cmd {
+		cmd := exec.Command(self, "refresh", "--poll")
+		cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, null, log, log
+		return cmd
+	})
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	started := time.Now()
+	pid := cmd.Process.Pid
+	_ = cmd.Process.Release()
+	return pid, started, nil
+}
+
+// refreshLoop is the background refresh. It holds the lock while it runs,
+// so that one refresh runs for the account, and exits when refresh --stop
+// clears its record.
+func (e *env) refreshLoop(stdout, stderr io.Writer) int {
+	stdout = &timeWriter{w: stdout, now: e.now}
+	stderr = &timeWriter{w: stderr, now: e.now}
+	fail := func(err error) int {
+		fmt.Fprintf(stderr, "bot-sessions refresh: %v\n", err)
+		return 1
+	}
+	path, err := e.copyPath(refreshLock)
+	if err != nil {
+		return fail(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fail(err)
+	}
+	unlock, busy, err := tryLock(path)
+	if err != nil {
+		return fail(err)
+	}
+	if busy {
+		fmt.Fprintln(stdout, "another background refresh runs; this one exits")
+		return 0
+	}
+	defer unlock()
+	db, err := e.openCopy()
+	if err != nil {
+		return fail(err)
+	}
+	defer db.Close()
+	pid := os.Getpid()
+	if err := db.SetRefresher(pid, e.now()); err != nil {
+		return fail(err)
+	}
+	fmt.Fprintf(stdout, "the background refresh started as process %d\n", pid)
+	for {
+		m, err := db.Meta()
+		if err != nil {
+			return fail(err)
+		}
+		if m.PID != pid {
+			fmt.Fprintln(stdout, "the background refresh was stopped; this one exits")
+			return 0
+		}
+		if err := e.refresher(db).Pass(context.Background()); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions refresh: %v\n", err)
+		}
+		wait := m.Interval
+		if wait <= 0 {
+			wait = e.refreshInterval
+		}
+		if !e.sleep(context.Background(), wait) {
+			return 0
+		}
+	}
+}
+
+// stopRefresher clears the background refresh's record, which makes it
+// exit, and ends its process.
+func (e *env) stopRefresher(stdout, stderr io.Writer) int {
+	fail := func(err error) int {
+		fmt.Fprintf(stderr, "bot-sessions refresh: %v\n", err)
+		return 1
+	}
+	running, err := e.refresherRunning()
+	if err != nil {
+		return fail(err)
+	}
+	if !running {
+		fmt.Fprintln(stdout, "the background refresh is not running")
+		return 0
+	}
+	db, err := e.openCopy()
+	if err != nil {
+		return fail(err)
+	}
+	defer db.Close()
+	m, err := db.Meta()
+	if err != nil {
+		return fail(err)
+	}
+	if err := db.ClearRefresher(m.PID); err != nil {
+		return fail(err)
+	}
+	if err := e.killProcess(m.PID); err != nil {
+		return fail(err)
+	}
+	fmt.Fprintf(stdout, "stopped the background refresh, process %d\n", m.PID)
+	return 0
+}
+
+// defaultKillProcess ends process pid.
+func defaultKillProcess(pid int) error {
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	return proc.Kill()
+}
+
+// printRefreshLog copies the background refresh's log to stdout.
+func (e *env) printRefreshLog(stdout, stderr io.Writer) int {
+	path, err := e.copyPath(refreshLog)
+	if err == nil {
+		var f *os.File
+		f, err = os.Open(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintln(stdout, "the background refresh has written no log")
+			return 0
+		}
+		if err == nil {
+			_, err = io.Copy(stdout, f)
+			f.Close()
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions refresh: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// localCopy opens the copy for the repository of the clone's remote, adds
+// that repository as tracked, and starts the background refresh when it is
+// not running. When the copy lacks the repository, localCopy waits until
+// the background refresh fills it. The caller closes the copy.
+func localCopy(e *env, root, remote string) (*ghcopy.DB, ghcopy.Repo, error) {
+	r, err := e.cloneRepo(root, remote)
+	if err != nil {
+		return nil, r, err
+	}
+	db, err := e.openCopy()
+	if err != nil {
+		return nil, r, err
+	}
+	if err := e.waitForCopy(db, r); err != nil {
+		db.Close()
+		return nil, r, err
+	}
+	return db, r, nil
+}
+
+// fillTimeout is how long a read waits for the first fill of a repository.
+const fillTimeout = 10 * time.Minute
+
+func (e *env) waitForCopy(db *ghcopy.DB, r ghcopy.Repo) error {
+	if err := db.Track(r); err != nil {
+		return err
+	}
+	_, _, startErr := e.ensureRefresher()
+	filled, err := db.Filled(r)
+	if err != nil || filled {
+		return err
+	}
+	if startErr != nil {
+		return startErr
+	}
+	fmt.Fprintf(e.notices, "bot-sessions: filling the local copy of %s; later reads use it at once\n", r)
+	deadline := e.now().Add(fillTimeout)
+	for {
+		if !e.sleep(context.Background(), e.copyPoll) {
+			return errors.New("stopped waiting for the local copy")
+		}
+		s, _, err := db.State(r)
+		switch {
+		case err != nil:
+			return err
+		case !s.Refreshed.IsZero():
+			return nil
+		case s.Error != "":
+			return fmt.Errorf("the background refresh can't fill the local copy: %s", s.Error)
+		case e.now().After(deadline):
+			return fmt.Errorf("the local copy of %s stayed empty for %s; check bot-sessions refresh --log", r, fillTimeout)
+		}
+	}
+}
+
+// withCopy runs read on the copy of the clone's remote's repository.
+func withCopy[T any](e *env, root, remote string, read func(db *ghcopy.DB, r ghcopy.Repo) (T, error)) (T, error) {
+	db, r, err := e.localCopy(e, root, remote)
+	if err != nil {
+		return *new(T), err
+	}
+	defer db.Close()
+	return read(db, r)
+}

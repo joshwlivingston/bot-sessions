@@ -21,6 +21,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
@@ -272,6 +273,25 @@ type env struct {
 	startPoller func(e *env, root string) (pid int, started time.Time, err error)
 	// queueInterval is how long the poller waits between checks.
 	queueInterval time.Duration
+	// copyDir is the folder that holds the local copy of GitHub, its log
+	// and its lock.
+	copyDir func() (string, error)
+	// localCopy opens the local copy for a remote's repository, as
+	// localCopy does. The caller closes it.
+	localCopy func(e *env, root, remote string) (*ghcopy.DB, ghcopy.Repo, error)
+	// startRefresher starts the background refresh, and returns its process
+	// id and a time after it started.
+	startRefresher func(e *env) (pid int, started time.Time, err error)
+	// killProcess ends a process.
+	killProcess func(pid int) error
+	// refreshInterval is how long the background refresh waits between
+	// passes.
+	refreshInterval time.Duration
+	// copyPoll is how often a read checks whether the first fill is done.
+	copyPoll time.Duration
+	// notices receives the line that a read prints while it waits for the
+	// local copy.
+	notices io.Writer
 	// version is the version that the build set, or "dev".
 	version string
 }
@@ -360,6 +380,13 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		startDraft:         defaultStartDraft,
 		startPoller:        defaultStartPoller,
 		queueInterval:      queueInterval,
+		copyDir:            ghcopy.Dir,
+		localCopy:          localCopy,
+		startRefresher:     defaultStartRefresher,
+		killProcess:        defaultKillProcess,
+		refreshInterval:    refreshInterval,
+		copyPoll:           500 * time.Millisecond,
+		notices:            os.Stderr,
 		version:            version,
 	}
 }
@@ -447,6 +474,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newPlanCmd(e),
 		newPruneCmd(e),
 		newQueueCmd(e),
+		newRefreshCmd(e),
 		newReleaseCmd(e),
 		newRenderPlanCmd(e),
 		newReplanCmd(e),

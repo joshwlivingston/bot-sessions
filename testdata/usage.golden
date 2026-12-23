@@ -51,6 +51,7 @@ Available Commands:
   plan          open a plan session for each issue, or for the issues a pull request closes
   prune         close each closed issue's sessions, remove their worktrees, and drop git's entries for deleted worktrees
   queue         keep a list of blocked issues, and run each one's next step when its blockers close
+  refresh       keep the local copy of GitHub that bot-sessions reads current
   release       cut, tag and push a release, one stage each run
   render-plan   check issue N's plan form and render it as the plan draft
   replan        start each issue over in a new plan session, and close the old session
