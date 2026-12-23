@@ -58,6 +58,8 @@ Available Commands:
   gh            run gh, and update the local copy with each
                 issue and pull request that a write touched
   help          Help about any command
+  info          print an issue or a pull request from the
+                local copy of GitHub
   issue         file an issue with its labels, blockers and
                 parent
   merge         squash-merge each pull request, or the open
