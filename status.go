@@ -27,7 +27,7 @@ import (
 
 func newStatusCmd(e *env) *cobra.Command {
 	var opts statusOptions
-	const summary = "show which open issues are building, ready, blocked or not ready"
+	const summary = "show which open issues are ready, in progress, blocked or not ready"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(statusUsage, "bot-sessions "),
 		Short:       summary,

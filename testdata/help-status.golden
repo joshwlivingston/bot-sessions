@@ -1,4 +1,4 @@
-show which open issues are building, ready, blocked or not ready
+show which open issues are ready, in progress, blocked or not ready
 
 Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready to plan and Ready to build list only issues with the bot-sessions label. Not ready lists the open issues without it that lack a running session, an open pull request and blockers.
 
