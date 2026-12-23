@@ -146,6 +146,9 @@ func testEnv(t *testing.T, dir string) *env {
 	e.listBranchPRs = func(*env, string, string, string) ([]gh.BranchPR, error) { return nil, nil }
 	// Every issue is open, unless a test sets its own lookup.
 	e.fetchIssueStates = func(*env, string, string, []int) (map[int]string, error) { return map[int]string{}, nil }
+	// Every issue lacks changes after its plan, unless a test sets its own
+	// lookup.
+	e.fetchChanges = func(*env, string, string, int, time.Time) ([]gh.Change, error) { return nil, nil }
 	// Every issue has gh.ReadyLabel, unless a test sets its own lookup.
 	e.fetchUnlabeled = func(*env, string, string, []int) ([]int, string, error) { return nil, "o/r", nil }
 	// The developer's own rules would change what rules prints.

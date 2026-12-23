@@ -122,11 +122,13 @@ type MergeTarget struct {
 
 const refFields = `number state repository { nameWithOwner }`
 
-// changeItemTypes are the timeline's item types that change an issue.
+// changeItemTypes are the timeline's item types that change an issue. Every
+// change counts, including a mention from another issue, pull request or
+// commit, because a plan session checks each one against the plan.
 // ISSUE_COMMENT is left out, because comments(last: 100) reads comments.
-// Mentions, subscriptions and references are left out, because another
-// issue or comment causes them without a change to this issue.
-const changeItemTypes = `ADDED_TO_PROJECT_EVENT ADDED_TO_PROJECT_V2_EVENT ASSIGNED_EVENT CLOSED_EVENT COMMENT_DELETED_EVENT CONNECTED_EVENT CONVERTED_FROM_DRAFT_EVENT CONVERTED_NOTE_TO_ISSUE_EVENT CONVERTED_TO_DISCUSSION_EVENT DEMILESTONED_EVENT DISCONNECTED_EVENT LABELED_EVENT LOCKED_EVENT MARKED_AS_DUPLICATE_EVENT MILESTONED_EVENT MOVED_COLUMNS_IN_PROJECT_EVENT PINNED_EVENT PROJECT_V2_ITEM_STATUS_CHANGED_EVENT REMOVED_FROM_PROJECT_EVENT REMOVED_FROM_PROJECT_V2_EVENT RENAMED_TITLE_EVENT REOPENED_EVENT TRANSFERRED_EVENT UNASSIGNED_EVENT UNLABELED_EVENT UNLOCKED_EVENT USER_BLOCKED_EVENT UNMARKED_AS_DUPLICATE_EVENT UNPINNED_EVENT ISSUE_COMMENT_PINNED_EVENT ISSUE_COMMENT_UNPINNED_EVENT ISSUE_TYPE_ADDED_EVENT ISSUE_TYPE_REMOVED_EVENT ISSUE_TYPE_CHANGED_EVENT ISSUE_FIELD_ADDED_EVENT ISSUE_FIELD_REMOVED_EVENT ISSUE_FIELD_CHANGED_EVENT SUB_ISSUE_ADDED_EVENT SUB_ISSUE_REMOVED_EVENT PARENT_ISSUE_ADDED_EVENT PARENT_ISSUE_REMOVED_EVENT BLOCKED_BY_ADDED_EVENT BLOCKING_ADDED_EVENT BLOCKED_BY_REMOVED_EVENT BLOCKING_REMOVED_EVENT`
+// Subscriptions are left out, because they change who gets notified and
+// leave the issue as it is.
+const changeItemTypes = `ADDED_TO_PROJECT_EVENT ADDED_TO_PROJECT_V2_EVENT ASSIGNED_EVENT CLOSED_EVENT COMMENT_DELETED_EVENT CONNECTED_EVENT CONVERTED_FROM_DRAFT_EVENT CONVERTED_NOTE_TO_ISSUE_EVENT CONVERTED_TO_DISCUSSION_EVENT DEMILESTONED_EVENT DISCONNECTED_EVENT LABELED_EVENT LOCKED_EVENT MARKED_AS_DUPLICATE_EVENT MILESTONED_EVENT MOVED_COLUMNS_IN_PROJECT_EVENT PINNED_EVENT PROJECT_V2_ITEM_STATUS_CHANGED_EVENT REMOVED_FROM_PROJECT_EVENT REMOVED_FROM_PROJECT_V2_EVENT RENAMED_TITLE_EVENT REOPENED_EVENT TRANSFERRED_EVENT UNASSIGNED_EVENT UNLABELED_EVENT UNLOCKED_EVENT USER_BLOCKED_EVENT UNMARKED_AS_DUPLICATE_EVENT UNPINNED_EVENT ISSUE_COMMENT_PINNED_EVENT ISSUE_COMMENT_UNPINNED_EVENT ISSUE_TYPE_ADDED_EVENT ISSUE_TYPE_REMOVED_EVENT ISSUE_TYPE_CHANGED_EVENT ISSUE_FIELD_ADDED_EVENT ISSUE_FIELD_REMOVED_EVENT ISSUE_FIELD_CHANGED_EVENT SUB_ISSUE_ADDED_EVENT SUB_ISSUE_REMOVED_EVENT PARENT_ISSUE_ADDED_EVENT PARENT_ISSUE_REMOVED_EVENT BLOCKED_BY_ADDED_EVENT BLOCKING_ADDED_EVENT BLOCKED_BY_REMOVED_EVENT BLOCKING_REMOVED_EVENT CROSS_REFERENCED_EVENT REFERENCED_EVENT`
 
 // changeFields read ChangeTimes. The filtered timeline's updatedAt skips
 // comments, which comments(last: 100) reads.
@@ -659,4 +661,202 @@ func parsePageNumbers(out []byte, field string, first, last int) (numbers []int,
 		return numbers, "", nil
 	}
 	return numbers, issues.PageInfo.EndCursor, nil
+}
+
+// Change is one change made to an issue: its kind in plain words, when it
+// happened, and the comment, label, issue, pull request or commit that it
+// involves.
+type Change struct {
+	Kind    string
+	At      time.Time
+	Subject string
+}
+
+// referenced reads the issue or pull request that a ReferencedSubject names.
+const referenced = `source { __typename ... on Issue { number repository { nameWithOwner } } ... on PullRequest { number repository { nameWithOwner } } }`
+
+// changeSubjects are the fields that name what a timeline item involves, by
+// the item's type.
+var changeSubjects = map[string]string{
+	"LabeledEvent":            `label { name }`,
+	"UnlabeledEvent":          `label { name }`,
+	"RenamedTitleEvent":       `previousTitle currentTitle`,
+	"SubIssueAddedEvent":      `subIssue { number }`,
+	"SubIssueRemovedEvent":    `subIssue { number }`,
+	"ParentIssueAddedEvent":   `parent { number }`,
+	"ParentIssueRemovedEvent": `parent { number }`,
+	"BlockedByAddedEvent":     `blockingIssue { number }`,
+	"BlockedByRemovedEvent":   `blockingIssue { number }`,
+	"BlockingAddedEvent":      `blockedIssue { number }`,
+	"BlockingRemovedEvent":    `blockedIssue { number }`,
+	"CrossReferencedEvent":    referenced,
+	"ConnectedEvent":          referenced,
+	"DisconnectedEvent":       referenced,
+	"ReferencedEvent":         `commit { abbreviatedOid }`,
+}
+
+// changeKinds name a timeline item's type in plain words. A type missing
+// here gets the words of its name.
+var changeKinds = map[string]string{
+	"LabeledEvent":            "label added",
+	"UnlabeledEvent":          "label removed",
+	"RenamedTitleEvent":       "title changed",
+	"SubIssueAddedEvent":      "sub-issue added",
+	"SubIssueRemovedEvent":    "sub-issue removed",
+	"ParentIssueAddedEvent":   "parent added",
+	"ParentIssueRemovedEvent": "parent removed",
+	"BlockedByAddedEvent":     "blocker added",
+	"BlockedByRemovedEvent":   "blocker removed",
+	"BlockingAddedEvent":      "now blocks",
+	"BlockingRemovedEvent":    "no longer blocks",
+	"CrossReferencedEvent":    "mentioned in",
+	"ConnectedEvent":          "linked to",
+	"DisconnectedEvent":       "unlinked from",
+	"ReferencedEvent":         "mentioned in",
+}
+
+// timelineTypeName returns the GraphQL type of a timeline item type, such
+// as LabeledEvent for LABELED_EVENT.
+func timelineTypeName(itemType string) string {
+	var b strings.Builder
+	for _, w := range strings.Split(itemType, "_") {
+		b.WriteString(w[:1] + strings.ToLower(w[1:]))
+	}
+	return b.String()
+}
+
+// changeKind returns typename in plain words.
+func changeKind(typename string) string {
+	if k, ok := changeKinds[typename]; ok {
+		return k
+	}
+	var words []string
+	start := 0
+	name := strings.TrimSuffix(typename, "Event")
+	for i := 1; i <= len(name); i++ {
+		if i == len(name) || 'A' <= name[i] && name[i] <= 'Z' {
+			words = append(words, strings.ToLower(name[start:i]))
+			start = i
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// changesQuery reads issue n's changes at or after since.
+func changesQuery(n int, since time.Time) string {
+	var fragments strings.Builder
+	for _, t := range strings.Fields(changeItemTypes) {
+		name := timelineTypeName(t)
+		fmt.Fprintf(&fragments, " ... on %s { createdAt %s }", name, changeSubjects[name])
+	}
+	return repositoryQuery(fmt.Sprintf(` nameWithOwner issue(number: %d) { lastEditedAt comments(last: 100) { nodes { url createdAt lastEditedAt } } timelineItems(since: %q, last: 100, itemTypes: [%s]) { nodes { __typename%s } } }`,
+		n, since.UTC().Format(time.RFC3339), changeItemTypes, fragments.String()))
+}
+
+// Changes reads the changes made to issue n in repo at or after since,
+// oldest first.
+func (g GH) Changes(ctx context.Context, host, repo string, n int, since time.Time) ([]Change, error) {
+	out, err := g.Query(ctx, host, repo, changesQuery(n, since), nil)
+	if err != nil {
+		return nil, err
+	}
+	return parseChanges(out, since)
+}
+
+type numberRef struct {
+	Number int `json:"number"`
+}
+
+func parseChanges(out []byte, since time.Time) ([]Change, error) {
+	type subjectRef struct {
+		Typename   string `json:"__typename"`
+		Number     int    `json:"number"`
+		Repository struct {
+			NameWithOwner string `json:"nameWithOwner"`
+		} `json:"repository"`
+	}
+	var resp struct {
+		Data struct {
+			Repository *struct {
+				NameWithOwner string `json:"nameWithOwner"`
+				Issue         *struct {
+					LastEditedAt *time.Time `json:"lastEditedAt"`
+					Comments     struct {
+						Nodes []struct {
+							URL          string     `json:"url"`
+							CreatedAt    time.Time  `json:"createdAt"`
+							LastEditedAt *time.Time `json:"lastEditedAt"`
+						} `json:"nodes"`
+					} `json:"comments"`
+					Timeline struct {
+						Nodes []struct {
+							Typename      string                 `json:"__typename"`
+							CreatedAt     time.Time              `json:"createdAt"`
+							Label         *struct{ Name string } `json:"label"`
+							PreviousTitle string                 `json:"previousTitle"`
+							CurrentTitle  string                 `json:"currentTitle"`
+							SubIssue      *numberRef             `json:"subIssue"`
+							Parent        *numberRef             `json:"parent"`
+							BlockingIssue *numberRef             `json:"blockingIssue"`
+							BlockedIssue  *numberRef             `json:"blockedIssue"`
+							Source        *subjectRef            `json:"source"`
+							Commit        *struct {
+								AbbreviatedOid string `json:"abbreviatedOid"`
+							} `json:"commit"`
+						} `json:"nodes"`
+					} `json:"timelineItems"`
+				} `json:"issue"`
+			} `json:"repository"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, fmt.Errorf("reading the gh api graphql output: %v", err)
+	}
+	r := resp.Data.Repository
+	if r == nil || r.Issue == nil {
+		return nil, errors.New("the gh api graphql output lacks the issue")
+	}
+	var changes []Change
+	add := func(kind string, at *time.Time, subject string) {
+		if at != nil && !at.Before(since) {
+			changes = append(changes, Change{Kind: kind, At: *at, Subject: subject})
+		}
+	}
+	add("body edited", r.Issue.LastEditedAt, "")
+	for _, c := range r.Issue.Comments.Nodes {
+		add("comment added", &c.CreatedAt, c.URL)
+		add("comment edited", c.LastEditedAt, c.URL)
+	}
+	for _, it := range r.Issue.Timeline.Nodes {
+		var subject string
+		issue := func(ref *numberRef) {
+			if ref != nil {
+				subject = fmt.Sprintf("#%d", ref.Number)
+			}
+		}
+		issue(it.SubIssue)
+		issue(it.Parent)
+		issue(it.BlockingIssue)
+		issue(it.BlockedIssue)
+		switch {
+		case it.Label != nil:
+			subject = it.Label.Name
+		case it.Typename == "RenamedTitleEvent":
+			subject = fmt.Sprintf("%q to %q", it.PreviousTitle, it.CurrentTitle)
+		case it.Source != nil:
+			kind := "issue"
+			if it.Source.Typename == "PullRequest" {
+				kind = "pull request"
+			}
+			subject = fmt.Sprintf("%s #%d", kind, it.Source.Number)
+			if !strings.EqualFold(it.Source.Repository.NameWithOwner, r.NameWithOwner) {
+				subject = fmt.Sprintf("%s %s#%d", kind, it.Source.Repository.NameWithOwner, it.Source.Number)
+			}
+		case it.Commit != nil:
+			subject = "commit " + it.Commit.AbbreviatedOid
+		}
+		add(changeKind(it.Typename), &it.CreatedAt, subject)
+	}
+	sort.SliceStable(changes, func(i, j int) bool { return changes[i].At.Before(changes[j].At) })
+	return changes, nil
 }

@@ -23,7 +23,7 @@ Each session ends with the command that opens the next step. The session shows t
         - Don't plan the issues.
 3. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.
-    - If `plans/N.md` already exists, compare it with #N as it is now, and revise `plans/N.json`.
+    - When #N changed after `plans/N.md` was saved, the session's first prompt lists each change. Check each listed change against the plan. Revise `plans/N.json` for each change that affects the plan, and name each change that leaves the plan as it is. When `plans/N.md` exists and the first prompt lacks the list, compare the plan with #N as it is now, and revise `plans/N.json`.
     - A plan session that `restart` opened has a reason in its first prompt. It revises `plans/N.json` for that reason. After `replan`, `plans/N.md` and `plans/N.json` are gone, and the session writes a new plan.
     - If [Choosing the next issue](#checklists) would skip #N, name the dependency. If the dependency isn't recorded as a blocker, show the blocker's draft and add it, as [Drafts and writes](#drafts-and-writes) describes. Then stop.
     - If an answer would change the plan, ask and wait.

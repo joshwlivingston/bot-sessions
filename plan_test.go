@@ -889,3 +889,74 @@ func TestInvalidStoredAgent(t *testing.T) {
 		t.Fatalf("stderr %q, tabs %q", stderr, *tabs)
 	}
 }
+
+func TestPlanListsChangesAfterSavedPlan(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	saved := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	planSavedAt(t, dir, 12, saved)
+	var since time.Time
+	e.fetchChanges = func(_ *env, _, _ string, n int, at time.Time) ([]gh.Change, error) {
+		since = at
+		return []gh.Change{
+			{Kind: "label added", At: saved.Add(time.Hour), Subject: "bug"},
+			{Kind: "body edited", At: saved.Add(2 * time.Hour)},
+			{Kind: "mentioned in", At: saved.Add(3 * time.Hour), Subject: "pull request #30"},
+		}, nil
+	}
+	if code, _, stderr := runPlanCode(e, "12"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !since.Equal(saved) {
+		t.Errorf("changes since %v, want %v", since, saved)
+	}
+	argv := (*argvs)[0]
+	i := slices.Index(argv, "--prompt-file")
+	if i < 0 {
+		t.Fatalf("tab command = %q, want --prompt-file", argv)
+	}
+	assertGolden(t, "plan-changes-prompt", readFile(t, argv[i+1]))
+}
+
+func TestPlanWithoutSavedPlanSkipsChanges(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	e.fetchChanges = func(*env, string, string, int, time.Time) ([]gh.Change, error) {
+		t.Error("fetchChanges ran for an issue without a saved plan")
+		return nil, nil
+	}
+	if code, _, stderr := runPlanCode(e, "12"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 12"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	if slices.Contains((*argvs)[0], "--prompt-file") {
+		t.Errorf("tab command = %q, want it without --prompt-file", (*argvs)[0])
+	}
+}
+
+func TestPlanOpensWhenChangesFail(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	planSavedAt(t, dir, 12, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC))
+	e.fetchChanges = func(*env, string, string, int, time.Time) ([]gh.Change, error) {
+		return nil, errors.New("gh api graphql: HTTP 502")
+	}
+	code, stdout, stderr := runPlanCode(e, "12")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "#12: the first prompt lacks the changes after the saved plan, because reading them failed: gh api graphql: HTTP 502\n"; !strings.HasPrefix(stdout, want) {
+		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+	}
+	if got, want := prompts(*argvs), "plan 12"; got != want || slices.Contains((*argvs)[0], "--prompt-file") {
+		t.Errorf("prompts = %q, tab command = %q, want %q without --prompt-file", got, (*argvs)[0], want)
+	}
+}
