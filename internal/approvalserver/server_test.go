@@ -344,7 +344,7 @@ func TestRulesTool(t *testing.T) {
 func TestRunDescription(t *testing.T) {
 	t.Parallel()
 	got := RunDescription(approval.Commands{"": {HandOff: true}, "merge": {}, "status": {NoApproval: true}, "review-gate": {NoApproval: true}})
-	if want := "never from a shell: bot-sessions N, merge, review-gate --skip, draft in a setup session. "; !strings.Contains(got, want) {
+	if want := "never from a shell: bot-sessions N, merge, gh with a write, review-gate --skip, draft in a setup session. "; !strings.Contains(got, want) {
 		t.Errorf("description = %q, want it to contain %q", got, want)
 	}
 }

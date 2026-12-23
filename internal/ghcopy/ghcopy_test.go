@@ -73,6 +73,7 @@ func filled(t *testing.T) *DB {
 }
 
 func TestReads(t *testing.T) {
+	t.Parallel()
 	d := filled(t)
 	// The blocker closes after #1 was saved.
 	save(t, d, app, Item{Number: 3, State: "CLOSED", Title: "blocker"})
@@ -241,6 +242,7 @@ func TestOpenWorkMatchesItems(t *testing.T) {
 }
 
 func TestBlockerInAnotherRepository(t *testing.T) {
+	t.Parallel()
 	d := filled(t)
 	save(t, d, lib, Item{Number: 9, State: "CLOSED", Title: "lib blocker"})
 	work, err := d.OpenWork(app)
@@ -253,6 +255,7 @@ func TestBlockerInAnotherRepository(t *testing.T) {
 }
 
 func TestRepositoriesKeepTheirOwnRows(t *testing.T) {
+	t.Parallel()
 	d := openTest(t)
 	save(t, d, app, Item{Number: 1, State: "OPEN", Title: "app one"})
 	save(t, d, other, Item{Number: 1, State: "CLOSED", Title: "other one"}, Item{Number: 2, State: "OPEN", Title: "other two"})
@@ -273,6 +276,7 @@ func TestRepositoriesKeepTheirOwnRows(t *testing.T) {
 }
 
 func TestSaveAddsReferencedRepository(t *testing.T) {
+	t.Parallel()
 	d := openTest(t)
 	if err := d.Track(app); err != nil {
 		t.Fatal(err)
@@ -299,6 +303,7 @@ func TestSaveAddsReferencedRepository(t *testing.T) {
 }
 
 func TestSaveRaisesGenerationAndRemovesGone(t *testing.T) {
+	t.Parallel()
 	d := filled(t)
 	before, err := d.Generation()
 	if err != nil {
@@ -320,6 +325,7 @@ func TestSaveRaisesGenerationAndRemovesGone(t *testing.T) {
 }
 
 func TestOldVersionEmptiesTables(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), FileName)
 	d, err := Open(path)
 	if err != nil {
@@ -355,6 +361,7 @@ func TestOldVersionEmptiesTables(t *testing.T) {
 }
 
 func TestMissingRepository(t *testing.T) {
+	t.Parallel()
 	d := filled(t)
 	if err := d.Track(other); err != nil {
 		t.Fatal(err)
@@ -372,7 +379,24 @@ func TestMissingRepository(t *testing.T) {
 	}
 }
 
+func TestPullRequestClosingsInUnfilledRepository(t *testing.T) {
+	t.Parallel()
+	d := openTest(t)
+	items := []Item{{Number: 9, State: "OPEN"}, pr(7, "OPEN", "feat/x", "o/lib", gh.Ref("o/lib", 9, "OPEN"))}
+	if err := d.Save(lib, items, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.PullRequestClosings(lib, []int{7, 9, 10})
+	if want := map[int][]int{7: {9}}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("PullRequestClosings = %v, %v, want %v", got, err, want)
+	}
+	if _, err := d.IssueStates(lib, []int{9}); !errors.Is(err, ErrMissing) {
+		t.Errorf("IssueStates error = %v, want ErrMissing", err)
+	}
+}
+
 func TestMeta(t *testing.T) {
+	t.Parallel()
 	d := openTest(t)
 	if err := d.SetRefresher(42, t0); err != nil {
 		t.Fatal(err)
@@ -399,6 +423,7 @@ func TestMeta(t *testing.T) {
 }
 
 func TestRefreshClearsErrorAndSavesFeeds(t *testing.T) {
+	t.Parallel()
 	d := filled(t)
 	if err := d.SetError(app, "HTTP 502"); err != nil {
 		t.Fatal(err)

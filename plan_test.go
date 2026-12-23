@@ -921,7 +921,7 @@ func TestPlanListsChangesAfterSavedPlan(t *testing.T) {
 
 func TestPlanWithoutSavedPlanSkipsChanges(t *testing.T) {
 	t.Parallel()
-	dir := newStartRepo(t)
+	dir := newUnplannedRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeStart(t, e, "windows")
 	e.fetchChanges = func(*env, string, string, int, time.Time) ([]gh.Change, error) {

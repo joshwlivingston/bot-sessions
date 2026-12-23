@@ -607,25 +607,14 @@ func defaultUpdateCopy(e *env, root string, targets []copyTarget) error {
 		return err
 	}
 	defer db.Close()
-	upstream, upErr := ghcopy.Repo{}, errors.New("no clone names the repository")
-	if root != "" {
-		upstream, upErr = e.cloneRepo(root, e.upstreamRemote(root))
-	}
+	resolve := e.copyRepos(root)
 	var errs []error
 	byRepo := map[ghcopy.Repo][]int{}
 	for _, t := range targets {
-		r := upstream
-		switch parts := strings.Split(t.repo, "/"); {
-		case len(parts) == 3:
-			r = ghcopy.Repo{Host: parts[0], Name: parts[1] + "/" + parts[2]}
-		case len(parts) == 2:
-			r = ghcopy.Repo{Host: "github.com", Name: t.repo}
-			if upErr == nil {
-				r.Host = upstream.Host
-			}
-		case upErr != nil:
-			if !slices.Contains(errs, upErr) {
-				errs = append(errs, upErr)
+		r, err := resolve(t.repo)
+		if err != nil {
+			if !slices.Contains(errs, err) {
+				errs = append(errs, err)
 			}
 			continue
 		}
@@ -642,6 +631,29 @@ func defaultUpdateCopy(e *env, root string, targets []copyTarget) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// copyRepos returns a function that names the local copy's repository for a
+// copyTarget's repo. The upstream remote in the clone at root gives the
+// host of OWNER/NAME, and the repository for "".
+func (e *env) copyRepos(root string) func(repo string) (ghcopy.Repo, error) {
+	upstream, upErr := ghcopy.Repo{}, errors.New("no clone names the repository")
+	if root != "" {
+		upstream, upErr = e.cloneRepo(root, e.upstreamRemote(root))
+	}
+	return func(repo string) (ghcopy.Repo, error) {
+		switch parts := strings.Split(repo, "/"); len(parts) {
+		case 3:
+			return ghcopy.Repo{Host: parts[0], Name: parts[1] + "/" + parts[2]}, nil
+		case 2:
+			r := ghcopy.Repo{Host: "github.com", Name: repo}
+			if upErr == nil {
+				r.Host = upstream.Host
+			}
+			return r, nil
+		}
+		return upstream, upErr
+	}
 }
 
 // updateWithClosings reads numbers in r from GitHub into db, and then each

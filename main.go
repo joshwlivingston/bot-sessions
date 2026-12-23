@@ -60,7 +60,40 @@ func main() {
 		fmt.Fprintf(os.Stderr, "bot-sessions: %v\n", err)
 		os.Exit(1)
 	}
-	os.Exit(e.run(os.Args[1:], os.Stdout, os.Stderr))
+	exe, _ := os.Executable()
+	args, err := mainArgs(os.Args, exe)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bot-sessions gh: %v\n", err)
+		os.Exit(1)
+	}
+	os.Exit(e.run(args, os.Stdout, os.Stderr))
+}
+
+// mainArgs returns the arguments that bot-sessions runs for the command
+// line argv. Run as gh, the shim on a session's PATH, it runs bot-sessions gh
+// with argv's arguments. exe is the running program's file. argv[0] can be
+// a bare gh, which names no folder.
+func mainArgs(argv []string, exe string) ([]string, error) {
+	if strings.TrimSuffix(strings.ToLower(filepath.Base(argv[0])), ".exe") != "gh" {
+		return argv[1:], nil
+	}
+	// bot-sessions gh runs the gh in gh.GHPathEnv, so the shim there, or
+	// first on PATH, would run itself without end.
+	if path := os.Getenv(gh.GHPathEnv); path == "" || sameFile(path, exe) {
+		real, err := gh.LookPathOutside(filepath.Dir(exe))
+		if err != nil {
+			return nil, err
+		}
+		os.Setenv(gh.GHPathEnv, real)
+	}
+	return append([]string{"gh"}, argv[1:]...), nil
+}
+
+// sameFile reports whether a and b name the same file.
+func sameFile(a, b string) bool {
+	ai, aErr := os.Stat(a)
+	bi, bErr := os.Stat(b)
+	return aErr == nil && bErr == nil && os.SameFile(ai, bi)
 }
 
 // env is what one run reads from its process: the folder it runs in, its
@@ -127,6 +160,9 @@ type env struct {
 	goos string
 	// lookPath finds a program on PATH.
 	lookPath func(file string) (string, error)
+	// ghShim makes the gh shim that runs self as bot-sessions gh, and
+	// returns its folder.
+	ghShim func(e *env, self string) (string, error)
 	// selfPath is the bot-sessions program that each tab runs.
 	selfPath func() (string, error)
 	// pathBinaries lists each executable named name on PATH.
@@ -344,6 +380,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		stdin:              stdin,
 		goos:               runtime.GOOS,
 		lookPath:           exec.LookPath,
+		ghShim:             defaultGhShim,
 		selfPath:           os.Executable,
 		pathBinaries:       binariesOnPath,
 		toolVersion:        defaultToolVersion,
@@ -501,6 +538,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newDoctorCmd(e),
 		newDraftCmd(e),
 		newEndCmd(e),
+		newGhCmd(e),
 		newApprovalCmd(e),
 		newInterruptCmd(e),
 		newIssueCmd(e),

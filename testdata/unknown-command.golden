@@ -1,4 +1,8 @@
 bot-sessions: unknown command "x" for "bot-sessions"
+
+Did you mean this?
+	gh
+
 Usage:
   bot-sessions [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)
   bot-sessions [command]
@@ -10,6 +14,7 @@ Available Commands:
   doctor        check the tools that bot-sessions needs, and how to fix them
   draft         open a session that drafts an issue, or a set of linked issues, from a message and files them
   end           close each issue's sessions and remove their worktrees
+  gh            run gh, and update the local copy with each issue and pull request that a write touched
   help          Help about any command
   issue         file an issue with its labels, blockers and parent
   merge         squash-merge each pull request, or the open pull request that closes each issue

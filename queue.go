@@ -17,6 +17,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -69,7 +70,7 @@ With --stop, queue stops the poller, and the queue stays as it is. Only queue N.
 
 With --log, queue prints the poller's log.
 
-Inside a session whose step is done and that waits for no other command, queue N... and queue --all --yes wait for the session's turn to end, close the session, and then run in the session's tab. Otherwise they run at once.`
+Inside a session whose step is done and that waits for no other command, queue N... and queue --all --yes wait for the session's turn to end, close the session, and then run in the session's tab. Otherwise they run at once. Inside a draft session that has filed no issue, queue runs at once.`
 
 const queueSynopsis = "bot-sessions queue [[N... | --all [--yes]] [--interval DURATION] | --remove (N... | --all) | --refresh | --stop | --log]"
 
@@ -201,13 +202,21 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 	}
 	// Inside a ready session, the session's tab runs the command after the
 	// session's turn ends. --all without --yes asks, and nobody may be at
-	// the tab to answer.
+	// the tab to answer. A draft session that has filed no issue queues as
+	// part of its work, before it files.
 	if !opts.all || opts.yes {
-		if ok, err := e.handOff(stdout); err != nil {
+		unfiled, err := e.inUnfiledDraft()
+		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
 			return 1
-		} else if ok {
-			return 0
+		}
+		if !unfiled {
+			if ok, err := e.handOff(stdout); err != nil {
+				fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+				return 1
+			} else if ok {
+				return 0
+			}
 		}
 	}
 	// The interval is saved before the poller starts, so that its first wait
@@ -910,4 +919,23 @@ func defaultStartPoller(e *env, root string) (int, time.Time, error) {
 	pid := cmd.Process.Pid
 	_ = cmd.Process.Release()
 	return pid, started, nil
+}
+
+// inUnfiledDraft reports whether the command runs inside a draft session
+// that has filed no issue.
+func (e *env) inUnfiledDraft() (bool, error) {
+	wt := os.Getenv(worktreeEnv)
+	if wt == "" {
+		return false, nil
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wt) })
+	if i < 0 {
+		return false, nil
+	}
+	d, ok := records[i].Step().(session.Draft)
+	return ok && !d.Filed(), nil
 }

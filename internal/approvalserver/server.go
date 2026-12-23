@@ -115,7 +115,7 @@ func RunDescription(commands approval.Commands) string {
 		}
 	}
 	sort.Strings(names)
-	names = append(names, "review-gate --skip", "draft in a setup session")
+	names = append(names, "gh with a write", "review-gate --skip", "draft in a setup session")
 	return "Runs a protected bot-sessions command after the maintainer approves it, and returns its exit code and output. " +
 		"In a session, these commands run only through this tool, never from a shell: " + strings.Join(names, ", ") + ". " +
 		"Before each call, show the command line in chat in a fenced code block, such as bot-sessions -C C:\\projects\\app merge 157, and show each title and body that it sends. " +
