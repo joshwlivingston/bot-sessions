@@ -184,6 +184,43 @@ func TestBuildSavedPlanWithoutSession(t *testing.T) {
 	}
 }
 
+func TestBuildWithoutSessionChecksAgentAndWritesAuto(t *testing.T) {
+	t.Parallel()
+	saved := func(t *testing.T) (*env, string, *[][]string) {
+		dir := newStartRepo(t)
+		e := testEnv(t, dir)
+		argvs := fakeStart(t, e, "windows")
+		writeRendered(t, dir, 14, planFile(14), "Plan")
+		setChanged(t, e, time.Now().Add(-time.Hour), nil)
+		return e, dir, argvs
+	}
+	t.Run("missing agent", func(t *testing.T) {
+		t.Parallel()
+		e, _, argvs := saved(t)
+		e.lookPath = missingTool("codex")
+		code, _, stderr := runBuildCode(e, "14", "--agent", "codex")
+		if code != 1 || !strings.Contains(stderr, "codex is not installed") {
+			t.Errorf("exit code = %d, stderr = %q, want 1 and codex named as missing", code, stderr)
+		}
+		if len(*argvs) != 0 {
+			t.Errorf("commands = %q, want none", *argvs)
+		}
+	})
+	t.Run("auto", func(t *testing.T) {
+		t.Parallel()
+		e, dir, argvs := saved(t)
+		if code, _, stderr := runBuildCode(e, "14", "--auto", "merge"); code != 0 {
+			t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+		}
+		if got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(autoFile(14)))); err != nil || string(got) != "merge\n" {
+			t.Errorf("%s = %q, %v, want %q", autoFile(14), got, err, "merge\n")
+		}
+		if got, want := prompts(*argvs), "build 14"; got != want {
+			t.Errorf("prompts = %q, want %q", got, want)
+		}
+	})
+}
+
 func TestBuildRejectsArguments(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())

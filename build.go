@@ -69,9 +69,19 @@ func (e *env) build(issues []int, all, ask bool, earlier error, stdout io.Writer
 	}
 	// An issue without a recorded session has no draft to approve, and
 	// readyToBuild checks its saved plan.
-	recorded := slices.DeleteFunc(slices.Clone(issues), func(n int) bool {
-		return !slices.ContainsFunc(records, func(r session.Session) bool { return r.Issue == n })
-	})
+	isRecorded := func(n int) bool {
+		return slices.ContainsFunc(records, func(r session.Session) bool { return r.Issue == n })
+	}
+	recorded := slices.DeleteFunc(slices.Clone(issues), func(n int) bool { return !isRecorded(n) })
+	if unrecorded := slices.DeleteFunc(slices.Clone(issues), isRecorded); len(unrecorded) > 0 {
+		// approve does both for the recorded issues.
+		if err := e.resolveAgents(records, unrecorded); err != nil {
+			return errors.Join(earlier, err)
+		}
+		if err := e.writeAutoFiles(unrecorded); err != nil {
+			return errors.Join(earlier, err)
+		}
+	}
 	var missing []int
 	if all || len(recorded) > 0 {
 		if missing, err = e.approve(recorded, all, false, stdout); err != nil {
@@ -89,10 +99,10 @@ func (e *env) build(issues []int, all, ask bool, earlier error, stdout io.Writer
 // startBuildSessions opens a build session for each recorded plan session
 // whose plan file is saved and current, among the named issues or, with all,
 // among every recorded plan session. A named issue without a recorded
-// session gets a build session when its saved plan is current. A plan session that another process is
-// closing stays as it is. With ask false, it skips the opt-in question.
-// earlier is an error from before startBuildSessions, which it reports with
-// its own.
+// session gets a build session when its saved plan is current. A plan
+// session that another process is closing stays as it is. With ask false,
+// it skips the opt-in question. earlier is an error from before
+// startBuildSessions, which it reports with its own.
 func (e *env) startBuildSessions(issues []int, all, ask bool, earlier error, stdout io.Writer) error {
 	ready, onBranch, err := e.readyToBuild(issues, all, stdout)
 	if err != nil {
