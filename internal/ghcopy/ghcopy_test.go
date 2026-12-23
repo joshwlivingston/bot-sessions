@@ -27,6 +27,14 @@ func openTest(t *testing.T) *DB {
 	return d
 }
 
+func TestOpenMapsTheDatabase(t *testing.T) {
+	d := openTest(t)
+	var size int
+	if err := d.db.QueryRow("PRAGMA mmap_size").Scan(&size); err != nil || size != mmapSize {
+		t.Errorf("mmap_size = %d, %v, want %d", size, err, mmapSize)
+	}
+}
+
 func save(t *testing.T, d *DB, r Repo, items ...Item) {
 	t.Helper()
 	if err := d.Save(r, items, nil, &Refresh{At: t0}); err != nil {
