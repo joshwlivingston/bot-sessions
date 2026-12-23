@@ -69,6 +69,8 @@ Available Commands:
                 deleted worktrees
   queue         keep a list of blocked issues, and run each
                 one's next step when its blockers close
+  refresh       keep the local copy of GitHub that
+                bot-sessions reads current
   release       cut, tag and push a release, one stage each
                 run
   render-plan   check issue N's plan form and render it as

@@ -17,6 +17,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -28,18 +29,24 @@ func fakeStatusTools(t *testing.T, e *env) {
 	e.toolVersion, e.ghAuth = fakeVersions, ghSignedIn
 }
 
-// setPages makes e's gh.GraphQL return one page per call, in order.
+// setPages makes e's loadRepo return one page per call, in order. Each page
+// is a repoResponse.
 func setPages(t *testing.T, e *env, pages ...[]byte) {
 	t.Helper()
 	fakeStatusTools(t, e)
 	stubGhRepo(t, e)
 	calls := 0
-	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	e.loadRepo = func(*env, context.Context, string, string) (gh.Repo, error) {
 		calls++
 		if calls > len(pages) {
-			t.Fatalf("GraphQL called %d times, want %d", calls, len(pages))
+			t.Fatalf("loadRepo called %d times, want %d", calls, len(pages))
 		}
-		return pages[calls-1], nil
+		var resp repoResponse
+		if err := json.Unmarshal(pages[calls-1], &resp); err != nil {
+			return gh.Repo{}, err
+		}
+		r := resp.Data.Repository
+		return gh.Repo{Name: r.NameWithOwner, Issues: r.Issues.Nodes, PRs: r.PullRequests.Nodes}, nil
 	}
 	setProjects(t, e, t.TempDir())
 }
@@ -51,7 +58,8 @@ func stubGhRepo(t *testing.T, e *env) {
 	e.ghRepo = func(_ *env, root, remote string) (string, string, error) { return "github.com", "github.com/o/r", nil }
 }
 
-// repoResponse is one page of the output that gh.OpenWork reads.
+// repoResponse is one page of open issues and pull requests, as setPages
+// reads it.
 type repoResponse struct {
 	Data struct {
 		Repository struct {
@@ -146,7 +154,6 @@ func TestStatusRecordedSessions(t *testing.T) {
 
 func TestStatusClosedIssueSession(t *testing.T) {
 	t.Parallel()
-	closed := []byte(`{"data":{"repository":{"i6":{"number":6,"title":"Issue 6","state":"CLOSED","labels":{"nodes":[]}}}}}`)
 	for _, tc := range []struct {
 		name   string
 		record func(e *env, projects, root string)
@@ -169,14 +176,13 @@ func TestStatusClosedIssueSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			setRepo(t, e, []gh.Issue{issue(9)}, nil)
-			repoPage := e.gh.GraphQL
 			closedCalls := 0
-			e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
-				if strings.Contains(query, "i6: issue(number: 6)") {
-					closedCalls++
-					return closed, nil
+			e.fetchClosedIssues = func(_ *env, _, _ string, numbers []int) ([]gh.Issue, error) {
+				closedCalls++
+				if !slices.Equal(numbers, []int{6}) {
+					t.Errorf("closed issues asked for %v, want [6]", numbers)
 				}
-				return repoPage(ctx, host, repo, query, vars)
+				return []gh.Issue{{Number: 6, Title: "Issue 6"}}, nil
 			}
 			projects := t.TempDir()
 			setProjects(t, e, projects)
@@ -304,7 +310,7 @@ func TestStatusRecordOverridesBuildTranscript(t *testing.T) {
 	}
 }
 
-// setRepo makes e's gh.GraphQL return the issues and pull requests of repository o/r.
+// setRepo makes e's loadRepo return the issues and pull requests of repository o/r.
 func setRepo(t *testing.T, e *env, issues []gh.Issue, prs []gh.PR) {
 	t.Helper()
 	var resp repoResponse
@@ -1093,33 +1099,6 @@ func TestStatusBuildingNote(t *testing.T) {
 	}
 }
 
-func TestStatusReadsEveryPage(t *testing.T) {
-	t.Parallel()
-	e := testEnv(t, newRepo(t))
-	page := func(n int, next bool) []byte {
-		var resp repoResponse
-		resp.Data.Repository.NameWithOwner = "o/r"
-		resp.Data.Repository.Issues.Nodes = []gh.Issue{issue(n)}
-		resp.Data.Repository.Issues.PageInfo.HasNextPage = next
-		resp.Data.Repository.Issues.PageInfo.EndCursor = "after-" + strconv.Itoa(n)
-		b, _ := json.Marshal(resp)
-		return b
-	}
-	setPages(t, e, page(1, true), page(2, false))
-	var cursors []string
-	inner := e.gh.GraphQL
-	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
-		cursors = append(cursors, vars["cursor"])
-		return inner(ctx, host, repo, query, vars)
-	}
-	out := runStatusOK(t, e)
-	statusLine(t, out, 1)
-	statusLine(t, out, 2)
-	if got := strings.Join(cursors, ","); got != ",after-1" {
-		t.Errorf("cursors = %q, want %q", got, ",after-1")
-	}
-}
-
 // setNumbersRepo names #1, #6, #10 and #21 in the tests that use it.
 func setNumbersRepo(t *testing.T) *env {
 	e := testEnv(t, newRepo(t))
@@ -1157,15 +1136,16 @@ func TestStatusAuto(t *testing.T) {
 	t.Parallel()
 	e := setNumbersRepo(t)
 	// Each run of status reads the fake's one page again.
-	first, page := e.gh.GraphQL, []byte(nil)
-	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	first, page := e.loadRepo, (*gh.Repo)(nil)
+	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
 		if page == nil {
-			var err error
-			if page, err = first(ctx, host, repo, query, vars); err != nil {
-				return nil, err
+			r, err := first(le, ctx, root, remote)
+			if err != nil {
+				return gh.Repo{}, err
 			}
+			page = &r
 		}
-		return page, nil
+		return *page, nil
 	}
 	args := [][]string{{}, {"3"}, {"21"}, {"--md", "21"}}
 	var without []string
@@ -1677,14 +1657,14 @@ func TestStatusWatchPlainFailedRefresh(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	setPages(t, e, repoPage(t, issue(1)))
-	inner := e.gh.GraphQL
+	inner := e.loadRepo
 	calls := 0
-	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
 		calls++
 		if calls == 2 {
-			return nil, errors.New("gh api graphql: exit status 1: rate limited")
+			return gh.Repo{}, errors.New("gh api graphql: exit status 1: rate limited")
 		}
-		return inner(ctx, host, repo, query, vars)
+		return inner(le, ctx, root, remote)
 	}
 	setWatchClock(t, e, 1)
 	setTerminal(t, e, false)
@@ -1704,10 +1684,10 @@ func TestStatusWatchPlainHidesSpinner(t *testing.T) {
 	setWatchClock(t, e, 0)
 	setTerminal(t, e, false)
 	e.spinEvery = time.Millisecond
-	inner := e.gh.GraphQL
-	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	inner := e.loadRepo
+	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
 		time.Sleep(50 * time.Millisecond)
-		return inner(ctx, host, repo, query, vars)
+		return inner(le, ctx, root, remote)
 	}
 	out := runStatusOK(t, e, "--watch")
 	want := "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\nReady to plan\n  #1  unplanned  Issue 1\n"
@@ -1730,10 +1710,10 @@ func TestStatusWatchIntervalIncludesFetchTime(t *testing.T) {
 	setPages(t, e, repoPage(t, issue(1)), repoPage(t, issue(1)))
 	clock := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local)
 	e.now = func() time.Time { return clock }
-	inner := e.gh.GraphQL
-	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	inner := e.loadRepo
+	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
 		clock = clock.Add(3 * time.Second)
-		return inner(ctx, host, repo, query, vars)
+		return inner(le, ctx, root, remote)
 	}
 	var waits []time.Duration
 	e.sleep = func(ctx context.Context, d time.Duration) bool {
@@ -1751,14 +1731,14 @@ func TestStatusWatchKeepsViewAfterFailedRefresh(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	setPages(t, e, repoPage(t, issue(1)))
-	inner := e.gh.GraphQL
+	inner := e.loadRepo
 	calls := 0
-	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
 		calls++
 		if calls == 2 {
-			return nil, errors.New("gh api graphql: exit status 1: rate limited")
+			return gh.Repo{}, errors.New("gh api graphql: exit status 1: rate limited")
 		}
-		return inner(ctx, host, repo, query, vars)
+		return inner(le, ctx, root, remote)
 	}
 	setWatchClock(t, e, 1)
 	out := runStatusOK(t, e, "--watch", "--interval", "10s")
@@ -1777,15 +1757,15 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
 	setPages(t, e, repoPage(t, issue(1)))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	inner := e.gh.GraphQL
+	inner := e.loadRepo
 	calls := 0
-	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
 		calls++
 		if calls == 2 {
 			cancel()
-			return nil, errors.New("gh api graphql: exit status 1: interrupted")
+			return gh.Repo{}, errors.New("gh api graphql: exit status 1: interrupted")
 		}
-		return inner(ctx, host, repo, query, vars)
+		return inner(le, ctx, root, remote)
 	}
 	setWatchClock(t, e, 1)
 	var stdout, stderr bytes.Buffer
@@ -1807,16 +1787,16 @@ func TestStatusWatchStopsWithoutWaitingForAHungRefresh(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	release := make(chan struct{})
 	defer close(release)
-	inner := e.gh.GraphQL
+	inner := e.loadRepo
 	calls := 0
-	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
 		calls++
 		if calls == 2 {
 			cancel()
 			<-release
-			return nil, errors.New("gh api graphql: interrupted")
+			return gh.Repo{}, errors.New("gh api graphql: interrupted")
 		}
-		return inner(ctx, host, repo, query, vars)
+		return inner(le, ctx, root, remote)
 	}
 	setWatchClock(t, e, 1)
 	code := make(chan int, 1)
@@ -1837,10 +1817,10 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringFirstFetch(t *testing.T) {
 	setProjects(t, e, t.TempDir())
 	stubGhRepo(t, e)
 	ctx, cancel := context.WithCancel(context.Background())
-	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
 		cancel()
 		<-ctx.Done()
-		return nil, errors.New("gh api graphql: exit status 1: interrupted")
+		return gh.Repo{}, errors.New("gh api graphql: exit status 1: interrupted")
 	}
 	setWatchClock(t, e, 0)
 	var stdout, stderr bytes.Buffer
@@ -1858,10 +1838,10 @@ func TestStatusWatchSpinnerTurnsDuringASlowRefresh(t *testing.T) {
 	setPages(t, e, repoPage(t, issue(1)))
 	setWatchClock(t, e, 0)
 	e.spinEvery = time.Millisecond
-	inner := e.gh.GraphQL
-	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	inner := e.loadRepo
+	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
 		time.Sleep(50 * time.Millisecond)
-		return inner(ctx, host, repo, query, vars)
+		return inner(le, ctx, root, remote)
 	}
 	out := runStatusOK(t, e, "--watch")
 	if want := "Refreshing |\rRefreshing /\rRefreshing -\rRefreshing \\"; !strings.HasPrefix(out, want) {
@@ -1874,8 +1854,8 @@ func TestStatusWatchFirstFetchFails(t *testing.T) {
 	e := testEnv(t, newRepo(t))
 	fakeStatusTools(t, e)
 	stubGhRepo(t, e)
-	e.gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
-		return nil, gh.ErrNotInstalled
+	e.loadRepo = func(*env, context.Context, string, string) (gh.Repo, error) {
+		return gh.Repo{}, gh.ErrNotInstalled
 	}
 	setProjects(t, e, t.TempDir())
 	setWatchClock(t, e, 0)
@@ -2133,10 +2113,14 @@ func TestStatusReadsUpstreamRepository(t *testing.T) {
 	setPages(t, e, repoPage(t, issue(1)))
 	e.ghRepo = defaultGhRepo
 	var repos []string
-	inner := e.gh.GraphQL
-	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	inner := e.loadRepo
+	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
+		_, repo, err := le.ghRepo(le, root, remote)
+		if err != nil {
+			return gh.Repo{}, err
+		}
 		repos = append(repos, repo)
-		return inner(ctx, host, repo, query, vars)
+		return inner(le, ctx, root, remote)
 	}
 	runStatusOK(t, e)
 	if got := strings.Join(repos, ","); got != "github.com/o/u" {
@@ -2241,5 +2225,100 @@ func TestStatusUnblockedNoMatch(t *testing.T) {
 				t.Errorf("status %v %v output = %q, want it to end with %q", args, c.flags, got, c.want)
 			}
 		}
+	}
+}
+
+func TestStatusWatchRedrawsWhenCopyChanges(t *testing.T) {
+	t.Parallel()
+	for _, changed := range []bool{true, false} {
+		e := testEnv(t, newRepo(t))
+		pages := [][]byte{repoPage(t, issue(1))}
+		if changed {
+			pages = append(pages, repoPage(t, issue(1), issue(2)))
+		}
+		setPages(t, e, pages...)
+		setTerminal(t, e, false)
+		e.spinEvery = time.Hour
+		e.copyTick = time.Second
+		clock := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local)
+		e.now = func() time.Time { return clock }
+		r := ghcopy.Repo{Host: "github.com", Name: "o/r"}
+		db := openTestCopy(t, e)
+		if err := db.Track(r); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Save(r, nil, nil, &ghcopy.Refresh{At: clock.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		sleeps := 0
+		e.sleep = func(_ context.Context, d time.Duration) bool {
+			sleeps++
+			if sleeps > 3 {
+				return false
+			}
+			clock = clock.Add(d)
+			if changed && sleeps == 1 {
+				if err := db.Save(r, []ghcopy.Item{{Number: 2, State: "OPEN"}}, nil, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return true
+		}
+		out := runStatusOK(t, e, "--watch")
+		first := "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n" +
+			"The local copy of github.com/o/r was refreshed at 15:03:05.\n\n" +
+			"Ready to plan\n  #1  unplanned  Issue 1\n"
+		if !strings.HasPrefix(out, first) {
+			t.Errorf("changed %v: output = %q, want it to start with %q", changed, out, first)
+		}
+		redrawn := strings.Contains(out, "Updated 15:04:06.") && strings.Contains(out, "#2  unplanned  Issue 2")
+		if redrawn != changed || (!changed && out != first) {
+			t.Errorf("changed %v: output = %q, redrawn after 1s: %v", changed, out, redrawn)
+		}
+	}
+}
+
+func TestStatusWatchFailedRefreshWaitsForNextChange(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t, issue(1)))
+	inner, loads := e.loadRepo, 0
+	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
+		loads++
+		if loads > 1 {
+			return gh.Repo{}, errors.New("database is locked")
+		}
+		return inner(le, ctx, root, remote)
+	}
+	setTerminal(t, e, false)
+	e.spinEvery = time.Hour
+	e.copyTick = time.Second
+	clock := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local)
+	e.now = func() time.Time { return clock }
+	r := ghcopy.Repo{Host: "github.com", Name: "o/r"}
+	db := openTestCopy(t, e)
+	if err := db.Track(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Save(r, nil, nil, &ghcopy.Refresh{At: clock}); err != nil {
+		t.Fatal(err)
+	}
+	sleeps := 0
+	e.sleep = func(_ context.Context, d time.Duration) bool {
+		sleeps++
+		if sleeps > 4 {
+			return false
+		}
+		clock = clock.Add(d)
+		if sleeps == 1 {
+			if err := db.Save(r, []ghcopy.Item{{Number: 2, State: "OPEN"}}, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return true
+	}
+	runStatusOK(t, e, "--watch")
+	if loads != 2 {
+		t.Errorf("loads = %d, want 2: the first and the one after the change", loads)
 	}
 }

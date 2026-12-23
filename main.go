@@ -21,6 +21,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
@@ -161,6 +162,9 @@ type env struct {
 	// loadRepo reads the open issues and pull requests of a remote's
 	// repository.
 	loadRepo func(e *env, ctx context.Context, root, remote string) (gh.Repo, error)
+	// fetchClosedIssues returns each of the numbers that names a closed
+	// issue, with its title and labels, in the order of numbers.
+	fetchClosedIssues func(e *env, root, remote string, numbers []int) ([]gh.Issue, error)
 	// rangeIssues lists, sorted, the issues numbered from first to last.
 	rangeIssues func(e *env, first, last int) ([]int, error)
 	// rangePRs lists, sorted, the pull requests numbered from first to
@@ -272,6 +276,36 @@ type env struct {
 	startPoller func(e *env, root string) (pid int, started time.Time, err error)
 	// queueInterval is how long the poller waits between checks.
 	queueInterval time.Duration
+	// copyDir is the folder that holds the local copy of GitHub, its log
+	// and its lock.
+	copyDir func() (string, error)
+	// localCopy opens the local copy for a remote's repository, as
+	// localCopy does. The caller closes it.
+	localCopy func(e *env, root, remote string) (*ghcopy.DB, ghcopy.Repo, error)
+	// startRefresher starts the background refresh, and returns its process
+	// id and a time after it started.
+	startRefresher func(e *env) (pid int, started time.Time, err error)
+	// killProcess ends a process.
+	killProcess func(pid int) error
+	// refreshInterval is how long the background refresh waits between
+	// passes.
+	refreshInterval time.Duration
+	// checkCopy refreshes the local copy of a remote's repository in the
+	// foreground, before a command decides from it.
+	checkCopy func(e *env, root, remote string) error
+	// fetchHeadPRs asks GitHub for the pull requests in a remote's
+	// repository whose head is branch in a repository that headOwner owns.
+	fetchHeadPRs func(e *env, root, remote, branch, headOwner string) ([]gh.HeadPR, error)
+	// updateCopy reads the numbers that a write touched into the local
+	// copy.
+	updateCopy func(e *env, root string, targets []copyTarget) error
+	// copyTick is how often status --watch reads the local copy's
+	// generation, or 0 to redraw on the interval only.
+	copyTick time.Duration
+	// processAlive reports whether process pid, started at started, runs.
+	processAlive func(pid int, started time.Time) bool
+	// notices receives the lines that a read prints about the local copy.
+	notices io.Writer
 	// version is the version that the build set, or "dev".
 	version string
 }
@@ -314,6 +348,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		sleep:              sleepContext,
 		ghRepo:             defaultGhRepo,
 		loadRepo:           defaultLoadRepo,
+		fetchClosedIssues:  defaultFetchClosedIssues,
 		rangeIssues:        defaultRangeIssues,
 		rangePRs:           defaultRangePRs,
 		stdinIsTerminal:    stdinTerminal,
@@ -360,6 +395,17 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		startDraft:         defaultStartDraft,
 		startPoller:        defaultStartPoller,
 		queueInterval:      queueInterval,
+		copyDir:            ghcopy.Dir,
+		localCopy:          localCopy,
+		startRefresher:     defaultStartRefresher,
+		killProcess:        defaultKillProcess,
+		refreshInterval:    refreshInterval,
+		processAlive:       runner.Alive,
+		copyTick:           time.Second,
+		updateCopy:         defaultUpdateCopy,
+		fetchHeadPRs:       defaultFetchHeadPRs,
+		checkCopy:          defaultCheckCopy,
+		notices:            os.Stderr,
 		version:            version,
 	}
 }
@@ -447,6 +493,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newPlanCmd(e),
 		newPruneCmd(e),
 		newQueueCmd(e),
+		newRefreshCmd(e),
 		newReleaseCmd(e),
 		newRenderPlanCmd(e),
 		newReplanCmd(e),

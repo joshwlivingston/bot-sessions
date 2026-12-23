@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -144,6 +145,9 @@ func testEnv(t *testing.T, dir string) *env {
 	// local folder, which remoteGitHubRepo can't read. A test that needs a
 	// pull request sets its own lookup.
 	e.listBranchPRs = func(*env, string, string, string) ([]gh.BranchPR, error) { return nil, nil }
+	// Every recorded session's issue is open, unless a test sets its own
+	// lookup.
+	e.fetchClosedIssues = func(*env, string, string, []int) ([]gh.Issue, error) { return nil, nil }
 	// Every issue is open, unless a test sets its own lookup.
 	e.fetchIssueStates = func(*env, string, string, []int) (map[int]string, error) { return map[int]string{}, nil }
 	// Every issue lacks changes after its plan, unless a test sets its own
@@ -169,6 +173,22 @@ func testEnv(t *testing.T, dir string) *env {
 	e.renameThread = func(string, string, string) error { return errors.New("tests rename no Codex thread") }
 	// A test that queues an issue sets its own poller.
 	e.startPoller = func(*env, string) (int, time.Time, error) { return 0, time.Time{}, errors.New("tests start no poller") }
+	// Each test has its own local copy, and starts no background refresh
+	// unless it sets its own start.
+	copyDir := t.TempDir()
+	e.copyDir = func() (string, error) { return copyDir, nil }
+	e.startRefresher = func(*env) (int, time.Time, error) {
+		return 0, time.Time{}, errors.New("tests start no background refresh")
+	}
+	e.killProcess = func(int) error { return errors.New("tests end no process") }
+	e.notices = io.Discard
+	// A write leaves the copy as it is, unless a test sets its own update.
+	e.updateCopy = func(*env, string, []copyTarget) error { return nil }
+	// A decision reads the copy as it is, unless a test sets its own check.
+	e.checkCopy = func(*env, string, string) error { return nil }
+	e.fetchHeadPRs = func(*env, string, string, string, string) ([]gh.HeadPR, error) { return nil, nil }
+	// A watch redraws on its interval only, unless a test reads the copy.
+	e.copyTick = 0
 	return e
 }
 

@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"context"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/picker"
@@ -552,11 +552,9 @@ func defaultRangeIssues(e *env, first, last int) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	host, repo, err := e.ghRepo(e, root, e.upstreamRemote(root))
-	if err != nil {
-		return nil, err
-	}
-	return e.gh.IssueNumbers(context.Background(), host, repo, first, last)
+	return withCopy(e, root, e.upstreamRemote(root), func(db *ghcopy.DB, r ghcopy.Repo) ([]int, error) {
+		return db.IssueNumbers(r, first, last)
+	})
 }
 
 // defaultRangePRs lists, sorted, the pull requests in this repository
@@ -566,11 +564,9 @@ func defaultRangePRs(e *env, first, last int) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	host, repo, err := e.ghRepo(e, root, e.upstreamRemote(root))
-	if err != nil {
-		return nil, err
-	}
-	return e.gh.PullRequestNumbers(context.Background(), host, repo, first, last)
+	return withCopy(e, root, e.upstreamRemote(root), func(db *ghcopy.DB, r ghcopy.Repo) ([]int, error) {
+		return db.PullRequestNumbers(r, first, last)
+	})
 }
 
 // recordedRangeIssues lists the issue numbers of the recorded sessions from first

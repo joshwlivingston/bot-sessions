@@ -324,6 +324,11 @@ func (e *env) prGateLines(dir string, issue int, head string) ([]string, error) 
 		return nil, fmt.Errorf("git rev-parse --abbrev-ref HEAD: %v", err)
 	}
 	remote := e.upstreamRemote(root)
+	// A gate that can't see GitHub's changes blocks, because an old copy
+	// could show CI that has since failed.
+	if err := e.checkCopy(e, root, remote); err != nil {
+		return []string{fmt.Sprintf("bot-sessions can't check GitHub for changes to this branch's pull request: %v. Wait a minute, then end the turn again.", err)}, nil
+	}
 	prs, err := e.listBranchPRs(e, root, remote, branch)
 	if err != nil {
 		return nil, fmt.Errorf("gh pr list: %v", err)

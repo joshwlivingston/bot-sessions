@@ -12,3 +12,4 @@ ok   token: BOT_SESSIONS_GH_TOKEN is unset, and bot-sessions uses the session's 
 warn opt-in: bot-sessions hooks not found in .claude/settings.json
      -> bot-sessions opt-in
 ok   auto: no auto file exists
+ok   local copy: bot-sessions.db is missing, and the first read fills it

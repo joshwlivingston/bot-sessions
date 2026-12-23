@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
-
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
+	"github.com/spf13/cobra"
 )
 
 func newPlanCmd(e *env) *cobra.Command {
@@ -78,13 +78,16 @@ func (e *env) checkLabeled(issues []int, stderr io.Writer) bool {
 	return len(unlabeled) == 0
 }
 
-// defaultFetchUnlabeled asks GitHub for each issue's state and labels.
+// defaultFetchUnlabeled reads each issue's state and labels from the local
+// copy.
 func defaultFetchUnlabeled(e *env, root, remote string, issues []int) ([]int, string, error) {
-	host, repo, err := e.ghRepo(e, root, remote)
+	_, repo, err := e.ghRepo(e, root, remote)
 	if err != nil {
 		return nil, "", err
 	}
-	targets, err := e.gh.MergeTargets(context.Background(), host, repo, issues)
+	targets, err := withNumbers(e, root, remote, issues, func(db *ghcopy.DB, r ghcopy.Repo) (map[int]gh.MergeTarget, error) {
+		return db.MergeTargets(r, issues)
+	})
 	if err != nil {
 		return nil, "", err
 	}

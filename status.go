@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/spf13/cobra"
@@ -43,7 +44,7 @@ func newStatusCmd(e *env) *cobra.Command {
 	addKindFlags(flags, &opts.kinds)
 	flags.BoolVarP(&opts.md, "md", "M", false, "print the view as Markdown")
 	flags.BoolVarP(&opts.watch, "watch", "w", false, "keep the view open and refresh it; arrow keys, Page Up, Page Down, Home and End scroll it, and q stops it")
-	flags.DurationVarP(&opts.interval, "interval", "i", 30*time.Second, "time between refreshes with --watch")
+	flags.DurationVarP(&opts.interval, "interval", "i", 30*time.Second, "time between redraws with --watch; the view also redraws when the local copy of GitHub changes")
 	flags.StringVarP(&opts.filter.search, "search", "S", "", "list only issues whose title contains this text, ignoring case")
 	flags.StringVarP(&opts.filter.label, "label", "l", "", "list only issues with this label, ignoring case")
 	flags.StringVarP(&opts.blockedBy, "blocked-by", "B", "", "list only issues that this issue blocks directly")
@@ -405,6 +406,9 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 			}()
 		}
 	}
+	readStamp, closeCopy := e.watchedCopy()
+	defer closeCopy()
+	stamp := readStamp()
 	start := e.now()
 	items, err := e.refresh(ctx, spin)
 	// Ctrl+C also stops gh and git, and the error they leave means only that
@@ -421,14 +425,40 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 	if !reportMissing(stderr, items, f.typed) {
 		return 2
 	}
-	// The interval runs from the start of each refresh, because a fetch
-	// takes seconds and the header promises the interval.
-	wait := func() bool { return e.sleep(ctx, interval-e.now().Sub(start)) }
+	// The interval runs from the start of each refresh, because a read
+	// takes time and the header promises the interval. The wait ends early
+	// when the local copy's generation changes. A file's modification time
+	// would miss a write that stays in the WAL until a checkpoint.
+	wait := func() bool {
+		deadline := start.Add(interval)
+		for {
+			step := deadline.Sub(e.now())
+			if e.copyTick > 0 && step > e.copyTick {
+				step = e.copyTick
+			}
+			if !e.sleep(ctx, step) {
+				return false
+			}
+			if e.copyTick <= 0 || !e.now().Before(deadline) {
+				return true
+			}
+			if next := readStamp(); next.read && stamp.read && next.generation != stamp.generation {
+				return true
+			}
+		}
+	}
 	updated := e.now()
 	// draw shows the last view, with note under it when note is set.
 	draw := func(note string) {
 		var frame bytes.Buffer
-		fmt.Fprintf(&frame, "Updated %s. Refreshes every %v. %s\n\n", updated.Format("15:04:05"), interval, hint)
+		fmt.Fprintf(&frame, "Updated %s. Refreshes every %v. %s\n", updated.Format("15:04:05"), interval, hint)
+		if stamp.ok && !stamp.state.Refreshed.IsZero() {
+			fmt.Fprintf(&frame, "The local copy of %s was refreshed at %s.\n", stamp.state.Repo, stamp.state.Refreshed.Local().Format("15:04:05"))
+		}
+		if stamp.ok && stamp.state.Error != "" {
+			fmt.Fprintf(&frame, "The last refresh failed: %s\n", stamp.state.Error)
+		}
+		frame.WriteString("\n")
 		// The width is read for each frame, so the view follows a resized window.
 		writeStatus(&frame, items, e.termWidth(stdout), f)
 		if note != "" {
@@ -444,9 +474,19 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 	draw("")
 	for wait() {
 		start = e.now()
+		// The stamp is read before the refresh, so a write during the
+		// refresh leads to the next one.
+		pending := readStamp()
 		next, err := e.refresh(ctx, spin)
 		if ctx.Err() != nil {
 			return 0
+		}
+		// After a failed read, the header keeps the last state, and the
+		// generation is unknown until the next read.
+		if pending.read {
+			stamp = pending
+		} else {
+			stamp.read = false
 		}
 		if err != nil {
 			note := fmt.Sprintf("Refresh at %s failed: %v", start.Format("15:04:05"), err)
@@ -464,6 +504,48 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 		draw("")
 	}
 	return 0
+}
+
+// stamp is what the watch reads from the local copy: its generation, and
+// the state of the watched repository. read is false when the read failed,
+// and ok is false when the copy lacks the repository.
+type stamp struct {
+	generation int64
+	state      ghcopy.RepoState
+	read, ok   bool
+}
+
+// watchedCopy opens the local copy for the watch, and returns a function
+// that reads the stamp of the main worktree's upstream repository without
+// GitHub, and one that closes the copy. When git can't name the
+// repository, or the copy fails to open, each stamp is unread.
+func (e *env) watchedCopy() (read func() stamp, closeCopy func()) {
+	none := func() stamp { return stamp{} }
+	worktrees, err := e.git.WorktreePaths(e.dir)
+	if err != nil {
+		return none, func() {}
+	}
+	r, err := e.cloneRepo(worktrees[0], e.upstreamRemote(worktrees[0]))
+	if err != nil {
+		return none, func() {}
+	}
+	db, err := e.openCopy()
+	if err != nil {
+		return none, func() {}
+	}
+	read = func() stamp {
+		var s stamp
+		var err error
+		if s.generation, err = db.Generation(); err != nil {
+			return stamp{}
+		}
+		if s.state, s.ok, err = db.State(r); err != nil {
+			return stamp{}
+		}
+		s.read = true
+		return s
+	}
+	return read, func() { db.Close() }
 }
 
 const spinner = `|/-\`
@@ -502,7 +584,7 @@ func (e *env) refresh(ctx context.Context, spin func(string)) ([]*item, error) {
 	}
 }
 
-// status reads the repository's open issues and pull requests from GitHub
+// status reads the repository's open issues and pull requests from the local copy
 // and its plan files from disk.
 func (e *env) status(ctx context.Context) ([]*item, error) {
 	worktrees, err := e.git.WorktreePaths(e.dir)
@@ -583,11 +665,7 @@ func (e *env) closedSessions(ctx context.Context, root string, repo gh.Repo, run
 		return nil, nil
 	}
 	sort.Ints(numbers)
-	host, name, err := e.ghRepo(e, root, e.upstreamRemote(root))
-	if err != nil {
-		return nil, err
-	}
-	issues, err := e.gh.ClosedIssues(ctx, host, name, numbers)
+	issues, err := e.fetchClosedIssues(e, root, e.upstreamRemote(root), numbers)
 	if err != nil {
 		return nil, err
 	}
@@ -600,13 +678,19 @@ func (e *env) closedSessions(ctx context.Context, root string, repo gh.Repo, run
 }
 
 // defaultLoadRepo reads the open issues and pull requests of the remote's
-// repository.
-func defaultLoadRepo(e *env, ctx context.Context, root, remote string) (gh.Repo, error) {
-	host, repo, err := e.ghRepo(e, root, remote)
-	if err != nil {
-		return gh.Repo{}, err
-	}
-	return e.gh.OpenWork(ctx, host, repo)
+// repository from the local copy.
+func defaultLoadRepo(e *env, _ context.Context, root, remote string) (gh.Repo, error) {
+	return withCopy(e, root, remote, func(db *ghcopy.DB, r ghcopy.Repo) (gh.Repo, error) {
+		return db.OpenWork(r)
+	})
+}
+
+// defaultFetchClosedIssues reads from the local copy each of the numbers
+// that names a closed issue, with its title and labels.
+func defaultFetchClosedIssues(e *env, root, remote string, numbers []int) ([]gh.Issue, error) {
+	return withNumbers(e, root, remote, numbers, func(db *ghcopy.DB, r ghcopy.Repo) ([]gh.Issue, error) {
+		return db.ClosedIssues(r, numbers)
+	})
 }
 
 // modeRank orders the session modes by their step, so that an issue with
