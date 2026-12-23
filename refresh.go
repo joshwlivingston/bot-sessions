@@ -416,8 +416,15 @@ func withNumbers[T any](e *env, root, remote string, numbers []int, read func(db
 		if err != nil {
 			return *new(T), err
 		}
-		if err := e.refresher(db).Update(context.Background(), r, missing); err != nil {
-			fmt.Fprintf(e.notices, "bot-sessions: can't read %s from GitHub: %v\n", refs(missing), err)
+		if len(missing) > 0 {
+			// Only GitHub's failure leaves the read to answer from the copy. A
+			// failed save is the copy's own failure.
+			items, gone, err := e.gh.Items(context.Background(), r.Host, r.String(), missing)
+			if err != nil {
+				fmt.Fprintf(e.notices, "bot-sessions: can't read %s from GitHub: %v\n", refs(missing), err)
+			} else if err := db.Save(r, items, gone, nil); err != nil {
+				return *new(T), err
+			}
 		}
 		return read(db, r)
 	})
