@@ -205,10 +205,25 @@ type RepoState struct {
 	Error string
 }
 
-// Track adds r as a tracked repository, and keeps its rows.
+// Track adds r as a tracked repository, and keeps its rows. A repository
+// that was only referenced holds only its referenced items, so Track clears
+// its refresh time and feeds, and the next refresh fills it.
 func (d *DB) Track(r Repo) error {
-	_, err := d.db.Exec("INSERT INTO repos (host, repo, tracked) VALUES (?, ?, 1) ON CONFLICT (host, repo) DO UPDATE SET tracked = 1", r.Host, r.Name)
-	return err
+	var tracked bool
+	err := d.db.QueryRow("SELECT tracked FROM repos WHERE host = ? AND repo = ?", r.Host, r.Name).Scan(&tracked)
+	if err == nil && tracked {
+		return nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return d.write(func(tx *sql.Tx) error {
+		if _, err := tx.Exec("INSERT INTO repos (host, repo, tracked) VALUES (?, ?, 1) ON CONFLICT (host, repo) DO UPDATE SET tracked = 1, refreshed = CASE WHEN tracked = 1 THEN refreshed ELSE '' END", r.Host, r.Name); err != nil {
+			return err
+		}
+		_, err := tx.Exec("DELETE FROM feeds WHERE host = ? AND repo = ? AND NOT EXISTS (SELECT 1 FROM repos WHERE host = ? AND repo = ? AND refreshed <> '')", r.Host, r.Name, r.Host, r.Name)
+		return err
+	})
 }
 
 // Repos lists every repository, tracked ones first.

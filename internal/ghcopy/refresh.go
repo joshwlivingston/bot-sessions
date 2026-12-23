@@ -74,7 +74,7 @@ func (f Refresher) Check(ctx context.Context, r Repo) error {
 	errs := []error{f.Repo(ctx, r)}
 	refs, err := f.DB.References(r)
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
 	for _, ref := range refs {
 		errs = append(errs, f.Repo(ctx, ref))
@@ -117,6 +117,9 @@ type changes struct {
 	merged bool
 	// shas are the head commits of the CI runs that changed.
 	shas map[string]bool
+	// truncated is true when a feed held more new entries than one pass
+	// reads, so that the repository needs a full fill.
+	truncated bool
 }
 
 func (f Refresher) refresh(ctx context.Context, r Repo) error {
@@ -156,10 +159,8 @@ func (f Refresher) refresh(ctx context.Context, r Repo) error {
 	}
 	done := &Refresh{Feeds: feeds, At: f.Now()}
 	switch {
-	case !filled:
+	case !filled, c.truncated:
 		return f.fill(ctx, r, s.Tracked, done)
-	case len(feeds) == 0:
-		return f.DB.Checked(r, done.At)
 	}
 	if c.merged || len(c.shas) > 0 {
 		prs, err := f.DB.OpenPRs(r)
@@ -178,6 +179,17 @@ func (f Refresher) refresh(ctx context.Context, r Repo) error {
 			return err
 		}
 		maps.DeleteFunc(c.numbers, func(n int, _ bool) bool { return !slices.Contains(refs, n) })
+		// A new reference can name a number whose own feeds stay quiet.
+		unread, err := f.DB.Unread(r)
+		if err != nil {
+			return err
+		}
+		for _, n := range unread {
+			c.numbers[n] = true
+		}
+	}
+	if len(feeds) == 0 && len(c.numbers) == 0 {
+		return f.DB.Checked(r, done.At)
 	}
 	var items []Item
 	var gone []int
@@ -222,19 +234,29 @@ type entry struct {
 	sha    string
 }
 
-// after reports whether key a comes after key b. A longer key is larger,
-// which orders event ids, and every time has the same length.
-func after(a, b string) bool {
+// compareKeys orders feed keys. A longer key is larger, which orders event
+// ids, and every time has the same length.
+func compareKeys(a, b string) int {
 	if len(a) != len(b) {
-		return len(a) > len(b)
+		return len(a) - len(b)
 	}
-	return a > b
+	return strings.Compare(a, b)
+}
+
+// pastMark reports whether key is new since mark. A time has one second's
+// precision, so an entry in the mark's second counts again: GitHub may have
+// changed it after the answer that set the mark. An event id is unique.
+func pastMark(feed, key, mark string) bool {
+	if feed == EventsFeed {
+		return compareKeys(key, mark) > 0
+	}
+	return compareKeys(key, mark) >= 0
 }
 
 // scan reads the feed's entries past mark into c, page by page, and
 // returns the new mark. Without collect, as in a fill, it reads only the
-// first page for its mark. Without a mark, every entry on the first page
-// is new.
+// first page for its mark. Without a mark, every entry is new, so a second
+// page sets c.truncated, as does a new entry past maxPages.
 func (f Refresher) scan(ctx context.Context, r Repo, feed string, a gh.Answer, mark string, collect bool, c *changes) (string, error) {
 	newMark := mark
 	for page := 1; ; page++ {
@@ -244,10 +266,10 @@ func (f Refresher) scan(ctx context.Context, r Repo, feed string, a gh.Answer, m
 		}
 		past := false
 		for _, e := range entries {
-			if after(e.key, newMark) {
+			if compareKeys(e.key, newMark) > 0 {
 				newMark = e.key
 			}
-			if !after(e.key, mark) {
+			if mark != "" && !pastMark(feed, e.key, mark) {
 				continue
 			}
 			past = true
@@ -262,7 +284,11 @@ func (f Refresher) scan(ctx context.Context, r Repo, feed string, a gh.Answer, m
 				c.shas[e.sha] = true
 			}
 		}
-		if !collect || !past || mark == "" || a.Next == "" || page >= maxPages {
+		if !collect || !past || a.Next == "" {
+			return newMark, nil
+		}
+		if mark == "" || page >= maxPages {
+			c.truncated = true
 			return newMark, nil
 		}
 		if a, err = f.GH.Conditional(ctx, r.Host, a.Next, ""); err != nil {

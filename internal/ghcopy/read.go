@@ -507,7 +507,19 @@ func (s snap) openPRs(r Repo) ([]Item, error) {
 }
 
 func (s snap) referenced(r Repo) ([]int, error) {
-	rows, err := s.tx.Query("SELECT DISTINCT ref_number FROM refs WHERE host = ? AND ref_repo = ? AND repo <> ? ORDER BY ref_number", r.Host, r.Name, r.Name)
+	return s.refNumbers(r, "")
+}
+
+// unread lists the numbers in r that an item in another repository names
+// and that the copy lacks.
+func (s snap) unread(r Repo) ([]int, error) {
+	return s.refNumbers(r, " AND NOT EXISTS (SELECT 1 FROM items t WHERE t.host = refs.host AND t.repo = refs.ref_repo AND t.number = refs.ref_number)")
+}
+
+// refNumbers lists the numbers in r that an item in another repository
+// names, and that cond selects.
+func (s snap) refNumbers(r Repo, cond string) ([]int, error) {
+	rows, err := s.tx.Query("SELECT DISTINCT ref_number FROM refs WHERE host = ? AND ref_repo = ? AND repo <> ?"+cond+" ORDER BY ref_number", r.Host, r.Name, r.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -626,4 +638,10 @@ func (d *DB) OpenPRs(r Repo) ([]Item, error) {
 // names.
 func (d *DB) Referenced(r Repo) ([]int, error) {
 	return view(d, func(s snap) ([]int, error) { return s.referenced(r) })
+}
+
+// Unread lists the numbers in r that an item in another repository names
+// and that the copy lacks.
+func (d *DB) Unread(r Repo) ([]int, error) {
+	return view(d, func(s snap) ([]int, error) { return s.unread(r) })
 }

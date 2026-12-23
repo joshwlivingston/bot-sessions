@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,7 +129,7 @@ func (h *hub) graphQL(_ context.Context, _, repo, query string, _ map[string]str
 			h.reads = append(h.reads, name+":all")
 		}
 		nodes := []any{}
-		for _, n := range slices.Sorted(mapsKeys(h.nodes[name])) {
+		for _, n := range slices.Sorted(maps.Keys(h.nodes[name])) {
 			if node := h.nodes[name][n]; node["__typename"] == kind {
 				nodes = append(nodes, node)
 			}
@@ -136,16 +137,6 @@ func (h *hub) graphQL(_ context.Context, _, repo, query string, _ map[string]str
 		fields[field] = map[string]any{"pageInfo": map[string]any{"hasNextPage": false}, "nodes": nodes}
 	}
 	return json.Marshal(map[string]any{"data": map[string]any{"repository": fields}})
-}
-
-func mapsKeys(m map[int]map[string]any) func(func(int) bool) {
-	return func(yield func(int) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}
 }
 
 // feed sets the answer to the feed's request with etag: 304 when body is
@@ -379,5 +370,56 @@ func TestUpdate(t *testing.T) {
 	}
 	if _, ok, _ := h.f.DB.Item(app, 1); ok {
 		t.Error("app#1, which names nothing now, kept its row")
+	}
+}
+
+func TestNewReferenceReadsQuietNumber(t *testing.T) {
+	h := filledHub(t)
+	h.quiet(lib, false)
+	h.feed(app, EventsFeed, "e1", "", "")
+	h.feed(app, RunsFeed, "e1", "", "")
+	h.feed(app, IssuesFeed, "e1", `[{"number":2,"updated_at":"2026-01-01T00:00:00Z"}]`, "e2")
+	h.set(app, issueNode(2, "OPEN", "two", gh.Ref("o/lib", 8, "OPEN")))
+	h.pass()
+	if want := []string{"o/app:2", "o/lib:8"}; !reflect.DeepEqual(h.reads, want) {
+		t.Errorf("reads = %v, want %v", h.reads, want)
+	}
+	if got := h.state(lib, 8); got != "OPEN" {
+		t.Errorf("lib#8 = %s, want OPEN", got)
+	}
+}
+
+func TestTrackingReferencedRepositoryFillsIt(t *testing.T) {
+	h := filledHub(t)
+	if err := h.f.DB.Track(lib); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := h.f.DB.Filled(lib); err != nil || ok {
+		t.Errorf("Filled(lib) after Track = %v, %v, want false", ok, err)
+	}
+	h.quiet(app, true)
+	h.feed(lib, RunsFeed, "", `{"workflow_runs":[]}`, "e1")
+	h.pass()
+	if want := []string{"o/lib:all"}; !reflect.DeepEqual(h.reads, want) {
+		t.Errorf("reads = %v, want %v", h.reads, want)
+	}
+	if got := h.state(lib, 8); got != "OPEN" {
+		t.Errorf("lib#8 = %s, want OPEN after the fill", got)
+	}
+}
+
+func TestTruncatedFeedFillsRepository(t *testing.T) {
+	h := filledHub(t)
+	h.quiet(lib, false)
+	h.feed(app, EventsFeed, "e1", "", "")
+	h.feed(app, RunsFeed, "e1", "", "")
+	// The fill saw an empty feed, so it saved no mark, and every entry is
+	// new. A second page holds more than one pass reads.
+	h.answers[feedURL(app, IssuesFeed)+"|e1"] = "HTTP/2.0 200 OK\r\nEtag: e2\r\nLink: <https://api.github.com/next>; rel=\"next\"\r\n\r\n" + `[{"number":2,"updated_at":"2026-01-01T00:00:00Z"}]`
+	// Setting lib's answer writes the answers file.
+	h.feed(lib, IssuesFeed, "e1", "", "")
+	h.pass()
+	if want := []string{"o/app:all"}; !reflect.DeepEqual(h.reads, want) {
+		t.Errorf("reads = %v, want %v", h.reads, want)
 	}
 }
