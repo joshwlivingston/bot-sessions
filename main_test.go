@@ -380,7 +380,7 @@ func TestDashCPlan(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	e.moveTo(dir)
-	assertGolden(t, "plan-wt", formatArgvs(t, e, *argvs))
+	assertGolden(t, "plan-start", formatArgvs(t, e, *argvs))
 }
 
 func TestDashCApproveThenNext(t *testing.T) {
@@ -548,7 +548,7 @@ func TestDashCIssueDraftReadsFileFromDir(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	e.moveTo(dir)
-	assertGolden(t, "issue-draft-wt", strings.ReplaceAll(formatArgvs(t, e, *argvs), `\`, "/"))
+	assertGolden(t, "issue-draft-start", strings.ReplaceAll(formatArgvs(t, e, *argvs), `\`, "/"))
 	if got, want := readFile(t, draftPromptFile(dir, 1)), "The README skips install.\nIt needs a section."; got != want {
 		t.Errorf("prompt file = %q, want %q", got, want)
 	}

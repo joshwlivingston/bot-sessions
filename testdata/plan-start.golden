@@ -1,10 +1,9 @@
-wt
--w
-bot-sessions
-new-tab
---title
-001/12 (plan)
+tmux
+new-session
 -d
+-s
+001#12
+-c
 <worktrees>/issue-12
 --
 bot-sessions
@@ -22,13 +21,12 @@ auto
 001/12 (plan)
 plan 12
 
-wt
--w
-bot-sessions
-new-tab
---title
-001/14 (plan)
+tmux
+new-session
 -d
+-s
+001#14
+-c
 <worktrees>/issue-14
 --
 bot-sessions

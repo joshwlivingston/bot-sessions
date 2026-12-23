@@ -45,8 +45,12 @@ type Info struct {
 // Multiplexer runs each session in its own tmux session. On Windows, psmux
 // installs a tmux command that accepts the same commands.
 type Multiplexer struct {
-	// Terminal opens tabs until every command starts sessions with Start.
-	Terminal
+	// ConsoleInterrupt sends Ctrl+C to a process's console on Windows. End
+	// sends it before it forces the process to end.
+	ConsoleInterrupt func(pid int) error
+	// KillWait is how long End waits for a process to end. Zero means
+	// DefaultKillWait.
+	KillWait time.Duration
 	// Fields names the user options that List reads, without OptionPrefix,
 	// beside RootOption.
 	Fields []string

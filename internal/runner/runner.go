@@ -7,11 +7,6 @@ import "time"
 
 // Runner opens, finds and ends sessions. Tests replace it with a fake.
 type Runner interface {
-	// Open opens one tab or window for each item in windows, in order, and
-	// calls opened after each one opens. attach is the command that shows
-	// windows that opened detached, or "" when none did. An error names the
-	// program that failed, as in "wt: exit status 1".
-	Open(windows []Window, opened func(i int)) (attach string, err error)
 	// Start starts a session detached in its own multiplexer session.
 	Start(spec Spec) error
 	// List lists the multiplexer sessions of root, the main worktree.
@@ -32,28 +27,14 @@ type Runner interface {
 	End(pid int, started time.Time) error
 }
 
-// Terminal runs sessions in Windows Terminal tabs on Windows and in tmux
-// windows elsewhere. Running and End act as the system that bot-sessions was
-// built for, whatever GOOS says.
-type Terminal struct {
-	// GOOS picks the program that opens windows.
-	GOOS string
-	// Interrupt sends Ctrl+C to a process's console on Windows. End sends
-	// it before it forces the process to end.
-	Interrupt func(pid int) error
-	// KillWait is how long End waits for a process to end. Zero means
-	// DefaultKillWait.
-	KillWait time.Duration
-}
-
-func (Terminal) Running(pid int, started time.Time) bool {
+func (Multiplexer) Running(pid int, started time.Time) bool {
 	return Alive(pid, started)
 }
 
-func (t Terminal) End(pid int, started time.Time) error {
-	wait := t.KillWait
+func (m Multiplexer) End(pid int, started time.Time) error {
+	wait := m.KillWait
 	if wait == 0 {
 		wait = DefaultKillWait
 	}
-	return killTree(pid, started, t.Interrupt, wait)
+	return killTree(pid, started, m.ConsoleInterrupt, wait)
 }

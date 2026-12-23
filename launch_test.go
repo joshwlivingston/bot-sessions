@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -236,6 +237,42 @@ func TestWithKeepAgent(t *testing.T) {
 	} {
 		if got := e.withKeepAgent(tc.args); !slices.Equal(got, tc.want) {
 			t.Errorf("withKeepAgent(%q) = %q, want %q", tc.args, got, tc.want)
+		}
+	}
+}
+
+func TestLaunchStartsNamedSessions(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeStart(t, e, "linux")
+	fake := fakeRunnerOf(t, e)
+	root, err := e.git.Root(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root = filepath.FromSlash(root)
+	repo := filepath.Base(root)
+	// A session that the new one replaces still holds its name.
+	fake.sessions = []runner.Info{{Name: repo + "#12", Options: map[string]string{runner.RootOption: root}}}
+	if code, stdout, stderr := runPlanCode(e, "12"); code != 0 || !strings.HasSuffix(stdout, "attach with: bot-sessions attach 12\n") {
+		t.Fatalf("plan: exit code = %d, stdout = %q, stderr:\n%s", code, stdout, stderr)
+	}
+	if code, stdout, stderr := runDraftCode(e, "x"); code != 0 || !strings.HasSuffix(stdout, "attach with: bot-sessions attach draft-1\n") {
+		t.Fatalf("draft: exit code = %d, stdout = %q, stderr:\n%s", code, stdout, stderr)
+	}
+	worktrees := filepath.Join(root, ".bot-sessions", "worktrees")
+	want := []runner.Info{
+		fake.sessions[0],
+		{Name: repo + "#12-2", Options: map[string]string{runner.RootOption: root, "mode": "plan", "worktree": filepath.Join(worktrees, "issue-12"), "issue": "12"}},
+		{Name: repo + "#draft-1", Options: map[string]string{runner.RootOption: root, "mode": "draft", "worktree": filepath.Join(worktrees, "draft-1")}},
+	}
+	if !reflect.DeepEqual(fake.sessions, want) {
+		t.Errorf("sessions = %+v, want %+v", fake.sessions, want)
+	}
+	for i, argv := range *fake.argvs {
+		if j := slices.Index(argv, "-c"); j < 0 || argv[j+1] != want[i+1].Options["worktree"] || !slices.Contains(argv, "session") {
+			t.Errorf("command %d = %q, want the wrapper in %s", i, argv, want[i+1].Options["worktree"])
 		}
 	}
 }

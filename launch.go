@@ -22,8 +22,8 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
-// opening is a request to open a session's tab. Its flags describe the one
-// tab, and sessions.json never holds them.
+// opening is a request to start a session. Its flags describe the one
+// start, and sessions.json never holds them.
 type opening struct {
 	*session.Session
 	// promptFile holds the session's first prompt, in place of the step's
@@ -46,7 +46,7 @@ type opening struct {
 	messageNamed bool
 }
 
-// title is the tab's name, under root, the main worktree.
+// title is the session's name in the agent, under root, the main worktree.
 func (o opening) title(root string) string {
 	return o.Step().Title(filepath.Base(root))
 }
@@ -60,7 +60,16 @@ func (o opening) issue() int {
 	return o.Issue
 }
 
-// firstPrompt is the prompt on the tab's command line, or "" when the
+// attachLabel names the session in bot-sessions attach: its issue's number,
+// or its worktree's folder for a step without an issue, such as draft-1.
+func (o opening) attachLabel() string {
+	if n := o.issue(); n > 0 {
+		return strconv.Itoa(n)
+	}
+	return filepath.Base(o.Worktree)
+}
+
+// firstPrompt is the prompt on the wrapper's command line, or "" when the
 // prompt file holds it.
 func (o opening) firstPrompt() string {
 	if o.promptFile != "" {
@@ -112,9 +121,9 @@ func (e *env) openNew(root string, sessions []opening, ask bool, before func() e
 }
 
 // launch creates each session's worktree from base, or records the session
-// in its existing worktree, and opens its tab or window. When a tab fails to
-// open, it removes the worktrees, records and prompt files of the sessions
-// that never opened. An existing worktree stays. Inside a batch, launch adds
+// in its existing worktree, and starts its multiplexer session. When a
+// session fails to start, it removes the worktrees, records and prompt files
+// of the sessions that never started. An existing worktree stays. Inside a batch, launch adds
 // the opened sessions to the batch, which waits for them after the last
 // command; otherwise it waits for them itself.
 func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writer) (err error) {
@@ -194,22 +203,39 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 		created++
 	}
 
-	windows := make([]runner.Window, len(sessions))
-	for i, s := range sessions {
-		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, extras[i]...)}
-	}
 	opened := e.now()
 	opening = true
-	attach, err := e.newRunner(e).Open(windows, func(i int) {
-		launched++
-		if prompt := sessions[i].firstPrompt(); prompt == "" {
-			fmt.Fprintf(stdout, "started %s\n", sessions[i].title(root))
-		} else {
-			fmt.Fprintf(stdout, "started %s: %s\n", sessions[i].title(root), prompt)
+	r := e.newRunner(e)
+	taken, err := r.List(root)
+	for i, s := range sessions {
+		if err != nil {
+			break
 		}
-	})
-	if attach != "" {
-		fmt.Fprintf(stdout, "to see the sessions, run: %s\n", attach)
+		label := s.attachLabel()
+		spec := runner.Spec{
+			Name: runner.SessionName(root, label, taken),
+			Dir:  s.Worktree,
+			Argv: sessionArgs(root, self, s, extras[i]...),
+			Options: map[string]string{
+				runner.RootOption: root,
+				"mode":            s.Mode,
+				"worktree":        s.Worktree,
+			},
+		}
+		if n := s.issue(); n > 0 {
+			spec.Options["issue"] = strconv.Itoa(n)
+		}
+		if err = r.Start(spec); err != nil {
+			break
+		}
+		taken = append(taken, runner.Info{Name: spec.Name})
+		launched++
+		if prompt := s.firstPrompt(); prompt == "" {
+			fmt.Fprintf(stdout, "started %s\n", s.title(root))
+		} else {
+			fmt.Fprintf(stdout, "started %s: %s\n", s.title(root), prompt)
+		}
+		fmt.Fprintf(stdout, "attach with: %s\n", e.selfCommand("attach", label))
 	}
 	waiting := make([]openedSession, launched)
 	for i, s := range sessions[:launched] {
@@ -258,7 +284,7 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 	return errors.Join(err, waitErr, finish(results))
 }
 
-// openedSession is a session whose tab opened at opened.
+// openedSession is a session whose multiplexer session started at opened.
 type openedSession struct {
 	opening
 	opened time.Time
@@ -282,7 +308,7 @@ type launchGroup struct {
 	finish   func([]startResult) error
 }
 
-// wait waits once for every session in the batch, so that every tab opens
+// wait waits once for every session in the batch, so that every session starts
 // before the first wait. It prints each command's errors on stderr, and
 // reports false when any session failed to start.
 func (b *launchBatch) wait(e *env, stderr io.Writer) bool {
@@ -318,15 +344,16 @@ func (b *launchBatch) flush(e *env) bool {
 	return len(b.errs) == before
 }
 
-// launchWait is how long launch waits for a new tab's wrapper by default.
+// launchWait is how long launch waits for a new session's wrapper by default.
 const launchWait = 30 * time.Second
 
 // launchPoll is how often launch reads the records while it waits.
 const launchPoll = 200 * time.Millisecond
 
 // waitStarted waits until each wrapper has registered its child since its
-// tab opened, or has recorded why it failed. A terminal can open a tab
-// whose command never runs, and nothing else would report it. A session
+// multiplexer session started, or has recorded why it failed. A session's
+// command can fail before the wrapper runs, and nothing else would report
+// it. A session
 // whose wrapper never starts gets an error on its record, unless an older
 // wrapper that may still run holds the record. results holds one result for
 // each session, and err a failed read of the records.
@@ -378,7 +405,7 @@ func (e *env) waitStarted(sessions []openedSession) (results []startResult, err 
 	}
 	for _, i := range pending {
 		s := sessions[i]
-		reason := fmt.Sprintf("its tab opened, but the session didn't start within %s; the tab may show why", e.launchWait)
+		reason := fmt.Sprintf("its multiplexer session opened, but the session didn't start within %s; bot-sessions attach may show why", e.launchWait)
 		results[i].err = errors.Join(e.failRecord(s.Worktree, 0, reason), failure(s, reason))
 	}
 	return results, nil

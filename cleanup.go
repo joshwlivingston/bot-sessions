@@ -455,7 +455,7 @@ func (e *env) endAgent(rec session.Session) error {
 func (e *env) endSession(rec session.Session) error {
 	r := e.newRunner(e)
 	if e.goos == "windows" && !agentOrDefault(agentList(e.claude), recordedAgent(rec.Agent)).Interruptible() {
-		r = runner.Multiplexer{Terminal: runner.Terminal{KillWait: e.killWait}}
+		r = runner.Multiplexer{KillWait: e.killWait}
 	}
 	if e.goos == "windows" && rec.AgentPID > 0 {
 		// The runner skips Ctrl+C when the agent shares this process's
@@ -481,11 +481,11 @@ func (e *env) endSession(rec session.Session) error {
 // defaultNewRunner starts, finds and ends sessions in tmux, or psmux on
 // Windows.
 func defaultNewRunner(e *env) runner.Runner {
-	t := runner.Terminal{GOOS: e.goos, KillWait: e.killWait}
+	m := runner.Multiplexer{KillWait: e.killWait, Fields: []string{"mode", "worktree", "issue"}}
 	if e.interrupt != nil {
-		t.Interrupt = func(pid int) error { return e.interrupt(e, pid) }
+		m.ConsoleInterrupt = func(pid int) error { return e.interrupt(e, pid) }
 	}
-	return runner.Multiplexer{Terminal: t, Fields: []string{"mode", "worktree", "issue"}}
+	return m
 }
 
 // startGrace is how long a record may wait for its wrapper to start.

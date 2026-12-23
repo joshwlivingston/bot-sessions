@@ -197,7 +197,7 @@ func TestBuildSessionsClosesPlanSession(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("next step: exit code = %d, stderr:\n%s", code, stderr)
 	}
-	want := "closing the plan session for #14\nremoved " + wt + "\nstarted " + filepath.Base(dir) + "/14 (build): build 14\n"
+	want := "closing the plan session for #14\nremoved " + wt + "\nstarted " + filepath.Base(dir) + "/14 (build): build 14\nattach with: bot-sessions attach 14\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}

@@ -84,7 +84,7 @@ func TestReviewOpensSessionOnIssueBranch(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if want := "started " + filepath.Base(dir) + "/14 (review): review 14\n"; stdout != want {
+	if want := "started " + filepath.Base(dir) + "/14 (review): review 14\nattach with: bot-sessions attach 14\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	assertReviewSession(t, e, *argvs, wt, 14)
@@ -621,7 +621,7 @@ func TestReviewReplacesFailedSession(t *testing.T) {
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
 	addRecord(t, e, session.Session{Issue: 14, Mode: "review", Worktree: wt, Started: time.Now(), Error: "its tab opened, but the session didn't start within 30s"})
 	code, stdout, stderr := runReviewCode(e, "14")
-	if want := "started " + filepath.Base(dir) + "/14 (review): review 14\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "started " + filepath.Base(dir) + "/14 (review): review 14\nattach with: bot-sessions attach 14\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 1 {
@@ -642,7 +642,7 @@ func TestReviewSeveralIssues(t *testing.T) {
 	setRangeIssues(t, e, 14, 16, 18)
 	code, stdout, stderr := runReviewCode(e, "14", "18", "15:16")
 	repo := filepath.Base(dir)
-	if want := "started " + repo + "/14 (review): review 14\nstarted " + repo + "/16 (review): review 16\n"; stdout != want {
+	if want := "started " + repo + "/14 (review): review 14\nattach with: bot-sessions attach 14\nstarted " + repo + "/16 (review): review 16\nattach with: bot-sessions attach 16\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if want := "bot-sessions review: #18 has no branch: " + worktreeOf(t, e, 18) + " is missing, and no open pull request closes the issue\n"; code != 1 || stderr != want {
@@ -666,7 +666,7 @@ func TestReviewAll(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if want := "started " + filepath.Base(dir) + "/14 (review): review 14\n"; stdout != want {
+	if want := "started " + filepath.Base(dir) + "/14 (review): review 14\nattach with: bot-sessions attach 14\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if len(*argvs) != 1 {
@@ -686,7 +686,7 @@ func TestReviewInsideBuildSessionGoesLast(t *testing.T) {
 		wantNext []string
 	}{
 		{name: "other issue opens first", other: true,
-			stdout:   "started REPO/16 (review): review 16\nthe build session for #14 closes after this turn when it is ready, and then bot-sessions review 14 runs in its tab\n",
+			stdout:   "started REPO/16 (review): review 16\nattach with: bot-sessions attach 16\nthe build session for #14 closes after this turn when it is ready, and then bot-sessions review 14 runs in its tab\n",
 			wantNext: []string{"review", "14"}},
 		{name: "other issue fails",
 			stderr: "bot-sessions review: #16 has no branch: WT16 is missing, and no open pull request closes the issue\n#14's session stays open, so these errors stay readable; run the command again for #14\n"},
