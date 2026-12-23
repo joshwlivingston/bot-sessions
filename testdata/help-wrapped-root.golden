@@ -104,12 +104,13 @@ Flags:
                             claude for new workflows).
                             Codex CLI 0.176.0 or later
                             requires trusted session hooks
-                            and human approval. A Codex
-                            session runs its own Codex
-                            server with remote control, and
-                            "codex remote-control pair"
-                            pairs a phone once. The MCP
-                            helper ships with bot-sessions.
+                            and human approval. Codex
+                            sessions run in Codex's
+                            background server with remote
+                            control on, and "codex
+                            remote-control pair" pairs a
+                            phone once. The MCP helper
+                            ships with bot-sessions.
                             Install Codex at
                             https://developers.openai.com/codex/cli/
       --agent-args string   pass flags to each session this
