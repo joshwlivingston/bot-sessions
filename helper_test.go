@@ -2,11 +2,14 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha1"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -498,17 +501,27 @@ func fakeRemoteControl() int {
 }
 
 // fakeCodexProxy answers the calls that a session sends through codex
-// app-server proxy, and appends each call to the file that
-// BOT_SESSIONS_ARGS names plus .rpc. With BOT_SESSIONS_HOOK_FAILURE set to
-// thread, thread/start fails.
+// app-server proxy, which relays a WebSocket, and appends each call to the
+// file that BOT_SESSIONS_ARGS names plus .rpc. With
+// BOT_SESSIONS_HOOK_FAILURE set to thread, thread/start fails.
 func fakeCodexProxy() int {
-	in, out := bufio.NewScanner(os.Stdin), json.NewEncoder(os.Stdout)
-	in.Buffer(nil, 1<<24)
-	for in.Scan() {
+	in := bufio.NewReader(os.Stdin)
+	req, err := http.ReadRequest(in)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	sum := sha1.Sum([]byte(req.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	fmt.Printf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", base64.StdEncoding.EncodeToString(sum[:]))
+	for {
+		message, err := readClientFrame(in)
+		if err != nil {
+			return 0
+		}
 		if file := os.Getenv("BOT_SESSIONS_ARGS"); file != "" {
 			f, err := os.OpenFile(file+".rpc", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 			if err == nil {
-				_, err = f.Write(append(slices.Clone(in.Bytes()), '\n'))
+				_, err = f.Write(append(message, '\n'))
 				f.Close()
 			}
 			if err != nil {
@@ -516,33 +529,70 @@ func fakeCodexProxy() int {
 				return 1
 			}
 		}
-		var req struct {
+		var call struct {
 			ID     *int
 			Method string
 		}
-		if err := json.Unmarshal(in.Bytes(), &req); err != nil {
+		if err := json.Unmarshal(message, &call); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		if req.ID == nil {
+		if call.ID == nil {
 			continue
 		}
-		reply := map[string]any{"id": *req.ID, "result": map[string]any{}}
-		switch req.Method {
+		reply := map[string]any{"id": *call.ID, "result": map[string]any{}}
+		switch call.Method {
 		case "thread/start":
 			if os.Getenv("BOT_SESSIONS_HOOK_FAILURE") == "thread" {
-				reply = map[string]any{"id": *req.ID, "error": map[string]any{"code": -32600, "message": "the thread can't start"}}
+				reply = map[string]any{"id": *call.ID, "error": map[string]any{"code": -32600, "message": "the thread can't start"}}
 			} else {
 				reply["result"] = map[string]any{"thread": map[string]string{"id": "thread-1"}}
 			}
 		case "turn/start":
 			reply["result"] = map[string]any{"turn": map[string]string{"id": "turn-1"}}
 		}
-		if err := out.Encode(reply); err != nil {
+		data, _ := json.Marshal(reply)
+		// A server sends each message unmasked, with a 16-bit length.
+		frame := append([]byte{0x81, 126, byte(len(data) >> 8), byte(len(data))}, data...)
+		if _, err := os.Stdout.Write(frame); err != nil {
 			return 1
 		}
 	}
-	return 0
+}
+
+// readClientFrame reads one masked frame that a WebSocket client sends.
+func readClientFrame(r *bufio.Reader) ([]byte, error) {
+	head := make([]byte, 2)
+	if _, err := io.ReadFull(r, head); err != nil {
+		return nil, err
+	}
+	n := int(head[1] & 0x7f)
+	switch n {
+	case 126:
+		ext := make([]byte, 2)
+		if _, err := io.ReadFull(r, ext); err != nil {
+			return nil, err
+		}
+		n = int(ext[0])<<8 | int(ext[1])
+	case 127:
+		ext := make([]byte, 8)
+		if _, err := io.ReadFull(r, ext); err != nil {
+			return nil, err
+		}
+		n = int(ext[4])<<24 | int(ext[5])<<16 | int(ext[6])<<8 | int(ext[7])
+	}
+	mask := make([]byte, 4)
+	payload := make([]byte, n)
+	if _, err := io.ReadFull(r, mask); err != nil {
+		return nil, err
+	}
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return nil, err
+	}
+	for i := range payload {
+		payload[i] ^= mask[i%4]
+	}
+	return payload, nil
 }
 
 // The stand-in exposes the effective definitions through the same two

@@ -296,7 +296,11 @@ func openThread(dir, prompt string, config map[string]any) (t *thread, err error
 			err = fmt.Errorf("codex app-server proxy: no reply within a minute: %w", err)
 		}
 	}()
-	a, err := newAppServer(out, in)
+	r, w, err := proxyMessages(out, in)
+	if err != nil {
+		return nil, err
+	}
+	a, err := newAppServer(r, w)
 	if err != nil {
 		return nil, err
 	}
