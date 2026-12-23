@@ -4,14 +4,14 @@
 
 ### Breaking changes
 
-- `bot-sessions N` runs issue N's next workflow step, and `bot-sessions continue` is gone. Replace `bot-sessions continue` with `bot-sessions` in your commands and scripts ([#502](https://github.com/joshwlivingston/bot-sessions/issues/502)).
-- `bot-sessions issue` files an issue, and `bot-sessions draft` opens the draft session. `bot-sessions issue create` and `bot-sessions issue draft` are gone. Replace `bot-sessions issue create` with `bot-sessions issue`, and `bot-sessions issue draft` with `bot-sessions draft`, in your commands and scripts ([#565](https://github.com/joshwlivingston/bot-sessions/issues/565)).
-- A workflow runs in Claude Code or Codex CLI, and `review-branch` chooses the agent for both roborev reviews, separately from the workflow's agent. `--claude-args` and `--roborev-args` are gone. Replace `--claude-args` with `--agent-args`, and `--roborev-args` with `--reviewer-args`, in your commands and scripts ([#577](https://github.com/joshwlivingston/bot-sessions/issues/577)).
-- A build starts only from the plan that `bot-sessions render-plan N` rendered from `plans/N.json`, and refuses a hand-written or edited `plans/N.draft.md`. Write each unbuilt plan as `plans/N.json` and run `bot-sessions render-plan N` before you start its build ([#613](https://github.com/joshwlivingston/bot-sessions/issues/613)).
+- `bot-sessions N` runs issue N's next workflow step, and `bot-sessions continue` is gone ([#502](https://github.com/joshwlivingston/bot-sessions/issues/502)).
+- `bot-sessions issue` files an issue, and `bot-sessions draft` opens the draft session. `bot-sessions issue create` and `bot-sessions issue draft` are gone ([#565](https://github.com/joshwlivingston/bot-sessions/issues/565)).
+- A workflow runs in Claude Code or Codex CLI, and `review-branch` chooses the agent for both roborev reviews, separately from the workflow's agent. `--claude-args` and `--roborev-args` are gone ([#577](https://github.com/joshwlivingston/bot-sessions/issues/577)).
+- A build starts only from the plan that `bot-sessions render-plan N` rendered from `plans/N.json`, and refuses a hand-written or edited `plans/N.draft.md` ([#613](https://github.com/joshwlivingston/bot-sessions/issues/613)).
 - bot-sessions calls Claude Code and Codex CLI agents. `--agent` chooses the agent, `--agent-args` passes its flags, and `review-branch --reviewer-agent` chooses roborev's reviewer ([#629](https://github.com/joshwlivingston/bot-sessions/issues/629)).
-- A session runs each protected bot-sessions command through the bot-sessions MCP server's run tool, and the approval prompt asks only before those calls. A protected command run from a session's shell refuses and names the run tool. Run `bot-sessions opt-in` again in each repository that ran it before. It replaces the shell hook in `.claude/settings.json` with the run tool's hook, and adds the server to `.mcp.json` ([#681](https://github.com/joshwlivingston/bot-sessions/issues/681)).
-- `bot-sessions replan N` starts issue N over, and the run tool asks before it every time. `restart --fresh` is gone. Replace `bot-sessions restart N --fresh` with `bot-sessions replan N` in your commands and scripts ([#702](https://github.com/joshwlivingston/bot-sessions/issues/702)).
-- `bot-sessions test --draft` opens a draft session that runs the tests itself and drafts an issue from the failures, at any output length. `--draft` refuses `--watch`. Drop `--watch` from each `bot-sessions test --draft` command ([#719](https://github.com/joshwlivingston/bot-sessions/issues/719)).
+- A session runs each protected bot-sessions command through the bot-sessions MCP server's run tool, and the approval prompt asks only before those calls. A protected command run from a session's shell refuses and names the run tool ([#681](https://github.com/joshwlivingston/bot-sessions/issues/681)).
+- `bot-sessions replan N` starts issue N over, and the run tool asks before it every time. `restart --fresh` is gone ([#702](https://github.com/joshwlivingston/bot-sessions/issues/702)).
+- `bot-sessions test --draft` opens a draft session that runs the tests itself and drafts an issue from the failures, at any output length. `--draft` refuses `--watch` ([#719](https://github.com/joshwlivingston/bot-sessions/issues/719)).
 
 ### Features
 
