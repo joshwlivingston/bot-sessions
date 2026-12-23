@@ -287,7 +287,7 @@ func refs(numbers []int) string {
 // defaultFetchMergeTargets reads from the local copy what each number
 // names. A number that names nothing is left out.
 func defaultFetchMergeTargets(e *env, root, remote string, numbers []int) (map[int]gh.MergeTarget, error) {
-	return withCopy(e, root, remote, func(db *ghcopy.DB, r ghcopy.Repo) (map[int]gh.MergeTarget, error) {
+	return withNumbers(e, root, remote, numbers, func(db *ghcopy.DB, r ghcopy.Repo) (map[int]gh.MergeTarget, error) {
 		return db.MergeTargets(r, numbers)
 	})
 }

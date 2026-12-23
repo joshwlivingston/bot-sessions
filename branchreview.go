@@ -62,7 +62,7 @@ func defaultListBranchPRs(e *env, root, remote, branch string) ([]gh.BranchPR, e
 // defaultFetchIssueTexts reads each issue's title, body and comments from
 // the local copy.
 func defaultFetchIssueTexts(e *env, root, remote string, issues []int) ([]gh.IssueThread, error) {
-	return withCopy(e, root, remote, func(db *ghcopy.DB, r ghcopy.Repo) ([]gh.IssueThread, error) {
+	return withNumbers(e, root, remote, issues, func(db *ghcopy.DB, r ghcopy.Repo) ([]gh.IssueThread, error) {
 		return db.IssueThreads(r, issues)
 	})
 }

@@ -607,7 +607,7 @@ func defaultLoadRepo(e *env, _ context.Context, root, remote string) (gh.Repo, e
 // defaultFetchClosedIssues reads from the local copy each of the numbers
 // that names a closed issue, with its title and labels.
 func defaultFetchClosedIssues(e *env, root, remote string, numbers []int) ([]gh.Issue, error) {
-	return withCopy(e, root, remote, func(db *ghcopy.DB, r ghcopy.Repo) ([]gh.Issue, error) {
+	return withNumbers(e, root, remote, numbers, func(db *ghcopy.DB, r ghcopy.Repo) ([]gh.Issue, error) {
 		return db.ClosedIssues(r, numbers)
 	})
 }

@@ -641,6 +641,26 @@ func (d *DB) Referenced(r Repo) ([]int, error) {
 	return view(d, func(s snap) ([]int, error) { return s.referenced(r) })
 }
 
+// Missing lists the numbers that name neither an item in r's copy nor a
+// number that GitHub reported as naming nothing.
+func (d *DB) Missing(r Repo, numbers []int) ([]int, error) {
+	return view(d, func(s snap) ([]int, error) {
+		var missing []int
+		for _, n := range numbers {
+			var found int
+			err := s.tx.QueryRow(`SELECT (SELECT COUNT(*) FROM items WHERE host = ? AND repo = ? AND number = ?) + (SELECT COUNT(*) FROM gone WHERE host = ? AND repo = ? AND number = ?)`,
+				r.Host, r.Name, n, r.Host, r.Name, n).Scan(&found)
+			if err != nil {
+				return nil, err
+			}
+			if found == 0 && !slices.Contains(missing, n) {
+				missing = append(missing, n)
+			}
+		}
+		return missing, nil
+	})
+}
+
 // Unread lists the numbers in r that an item in another repository names
 // and that the copy lacks.
 func (d *DB) Unread(r Repo) ([]int, error) {

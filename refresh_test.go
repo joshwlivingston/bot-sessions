@@ -387,3 +387,26 @@ func TestDefaultSeamsReadTheCopy(t *testing.T) {
 	branch, err := defaultListBranchPRs(e, root, "origin", "feat/x")
 	check("listBranchPRs", branch, []gh.BranchPR{{Number: 3, Title: "pr", Issues: []int{1}}}, err)
 }
+
+func TestNumberedReadFetchesMissingNumber(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	stubGhRepo(t, e)
+	fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN"})
+	queries := 0
+	e.gh.GraphQL = func(_ context.Context, _, _, query string, _ map[string]string) ([]byte, error) {
+		queries++
+		if !strings.Contains(query, "n5: issueOrPullRequest(number: 5)") || strings.Contains(query, "n1:") {
+			t.Errorf("query = %s, want #5 only", query)
+		}
+		return []byte(`{"data":{"repository":{"nameWithOwner":"o/r","n5":{"__typename":"Issue","number":5,"state":"OPEN"}}}}`), nil
+	}
+	for range 2 {
+		states, err := defaultFetchIssueStates(e, e.dir, "origin", []int{1, 5})
+		if want := map[int]string{1: "OPEN", 5: "OPEN"}; err != nil || !reflect.DeepEqual(states, want) {
+			t.Errorf("fetchIssueStates = %v, %v, want %v", states, err, want)
+		}
+	}
+	if queries != 1 {
+		t.Errorf("queries = %d, want 1", queries)
+	}
+}

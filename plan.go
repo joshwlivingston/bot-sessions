@@ -85,7 +85,7 @@ func defaultFetchUnlabeled(e *env, root, remote string, issues []int) ([]int, st
 	if err != nil {
 		return nil, "", err
 	}
-	targets, err := withCopy(e, root, remote, func(db *ghcopy.DB, r ghcopy.Repo) (map[int]gh.MergeTarget, error) {
+	targets, err := withNumbers(e, root, remote, issues, func(db *ghcopy.DB, r ghcopy.Repo) (map[int]gh.MergeTarget, error) {
 		return db.MergeTargets(r, issues)
 	})
 	if err != nil {

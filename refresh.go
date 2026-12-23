@@ -405,6 +405,22 @@ func (e *env) prepareCopy(db *ghcopy.DB, r ghcopy.Repo) error {
 	return e.refresher(db).Repo(context.Background(), r)
 }
 
+// withNumbers runs read on the copy of the clone's remote's repository,
+// after it reads from GitHub each of the numbers that the copy lacks, such
+// as an issue filed after the last refresh.
+func withNumbers[T any](e *env, root, remote string, numbers []int, read func(db *ghcopy.DB, r ghcopy.Repo) (T, error)) (T, error) {
+	return withCopy(e, root, remote, func(db *ghcopy.DB, r ghcopy.Repo) (T, error) {
+		missing, err := db.Missing(r, numbers)
+		if err != nil {
+			return *new(T), err
+		}
+		if err := e.refresher(db).Update(context.Background(), r, missing); err != nil {
+			return *new(T), err
+		}
+		return read(db, r)
+	})
+}
+
 // withCopy runs read on the copy of the clone's remote's repository.
 func withCopy[T any](e *env, root, remote string, read func(db *ghcopy.DB, r ghcopy.Repo) (T, error)) (T, error) {
 	db, r, err := e.localCopy(e, root, remote)

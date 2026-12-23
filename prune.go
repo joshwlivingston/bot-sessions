@@ -147,7 +147,7 @@ func (e *env) issueStates(root string, records []session.Session) (map[int]strin
 
 // defaultFetchIssueStates reads the issues' states from the local copy.
 func defaultFetchIssueStates(e *env, root, remote string, numbers []int) (map[int]string, error) {
-	return withCopy(e, root, remote, func(db *ghcopy.DB, r ghcopy.Repo) (map[int]string, error) {
+	return withNumbers(e, root, remote, numbers, func(db *ghcopy.DB, r ghcopy.Repo) (map[int]string, error) {
 		return db.IssueStates(r, numbers)
 	})
 }

@@ -48,7 +48,7 @@ const reviewInsideHelp = "Run inside a build session that it replaces, review op
 
 // defaultFetchPRHead reads pull request pr's head from the local copy.
 func defaultFetchPRHead(e *env, root, remote string, pr int) (gh.Head, error) {
-	return withCopy(e, root, remote, func(db *ghcopy.DB, r ghcopy.Repo) (gh.Head, error) {
+	return withNumbers(e, root, remote, []int{pr}, func(db *ghcopy.DB, r ghcopy.Repo) (gh.Head, error) {
 		return db.PRHead(r, pr)
 	})
 }
