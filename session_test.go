@@ -641,7 +641,12 @@ func TestCodexSession(t *testing.T) {
 			servers, _ := config["mcp_servers"].(map[string]any)
 			for name, server := range servers {
 				if strings.HasPrefix(name, "bot_sessions_") {
-					env, _ = server.(map[string]any)["env"].(map[string]any)
+					table := server.(map[string]any)
+					env, _ = table["env"].(map[string]any)
+					want := []any{"GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GH_CONFIG_DIR", "BOT_SESSIONS_GH_TOKEN"}
+					if got := table["env_vars"]; !reflect.DeepEqual(got, want) {
+						t.Errorf("%s.env_vars = %v, want %v", name, got, want)
+					}
 				}
 			}
 			policy, _ := config["shell_environment_policy"].(map[string]any)
