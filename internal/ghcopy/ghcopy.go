@@ -52,11 +52,7 @@ var ErrMissing = errors.New("the local copy lacks the repository")
 
 // DB is the open database.
 type DB struct {
-	// db writes. Its transactions take the write lock when they start.
-	db *sql.DB
-	// rdb reads. Its transactions start deferred, so a read waits on no
-	// writer.
-	rdb  *sql.DB
+	db   *sql.DB
 	path string
 }
 
@@ -68,8 +64,7 @@ func Open(path string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	const pragmas = "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
-	db, err := sql.Open("sqlite", path+pragmas+"&_txlock=immediate")
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
@@ -78,17 +73,11 @@ func Open(path string) (*DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("%s: %v", path, err)
 	}
-	if d.rdb, err = sql.Open("sqlite", path+pragmas); err != nil {
-		db.Close()
-		return nil, err
-	}
 	return d, nil
 }
 
 // Close closes the database.
-func (d *DB) Close() error {
-	return errors.Join(d.rdb.Close(), d.db.Close())
-}
+func (d *DB) Close() error { return d.db.Close() }
 
 // Path is the database's file.
 func (d *DB) Path() string { return d.path }

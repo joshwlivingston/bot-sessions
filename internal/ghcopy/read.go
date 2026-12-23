@@ -23,7 +23,9 @@ type snap struct{ tx *sql.Tx }
 
 // view runs f on one snapshot.
 func view[T any](d *DB, f func(s snap) (T, error)) (T, error) {
-	tx, err := d.rdb.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	// The driver starts a read-only transaction deferred, despite
+	// _txlock=immediate, so a read waits on no writer.
+	tx, err := d.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return *new(T), err
 	}
