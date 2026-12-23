@@ -2,7 +2,7 @@ set up this repository for bot-sessions
 
 This session checks whether the repository in the current folder is ready for bot-sessions, and reports what it finds. The shared rules and the bot-sessions hooks are loaded in this session.
 
-The session only reads. It changes no file and makes no GitHub write. Shell commands only read, such as `git`, `gh` with `--method GET` and `bot-sessions doctor`. The one exception is the write request in [Blockers and parents](#blockers-and-parents), which GitHub refuses before it writes. Each change goes to a `bot-sessions draft` session at the end.
+The session only reads. It changes no file and makes no GitHub write. Shell commands only read, such as `git`, `gh` with `--method GET` and `bot-sessions doctor`. The one write request is the one in [Blockers and parents](#blockers-and-parents). It runs as `bot-sessions gh` with the run tool, and GitHub refuses it before it writes. Each change goes to a `bot-sessions draft` session at the end.
 
 Run each check in order, and report its result under its own heading.
 
