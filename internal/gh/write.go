@@ -10,6 +10,8 @@ import (
 type Write struct {
 	// IsWrite is false only for a command on the read list.
 	IsWrite bool
+	// Command is the gh command, such as issue create, or api.
+	Command string
 	// Repo is the repository that an issue URL, a pull request URL or an
 	// api path names, as gh acts on it, else the one that --repo or -R
 	// names, else GH_REPO. It is HOST/OWNER/NAME for a URL, and OWNER/NAME
@@ -142,6 +144,10 @@ func ParseWrite(args []string, envRepo string) Write {
 	if len(positional) > 1 {
 		sub = positional[1]
 	}
+	w.Command = strings.TrimSpace(top + " " + sub)
+	if top == "api" {
+		w.Command = top
+	}
 	switch {
 	case isRead, top == "", slices.Contains(readAny, top), slices.Contains(readCommands[top], sub):
 		return w
@@ -252,7 +258,7 @@ func parseAPI(w Write, flags []flag, positional []string) Write {
 		w.IsWrite = method != "" && method != "GET" || method == "" && sends
 	}
 	if !w.IsWrite {
-		return Write{Repo: w.Repo}
+		return Write{Command: w.Command, Repo: w.Repo}
 	}
 	if m := itemPath.FindStringSubmatch(endpoint); m != nil {
 		// gh fills {owner}/{repo} from GH_REPO or the current repository.

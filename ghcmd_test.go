@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 )
@@ -161,5 +165,40 @@ func TestGhReadRunsGhOnly(t *testing.T) {
 	}
 	if len(*updates) != 0 {
 		t.Errorf("updates = %v, want none", *updates)
+	}
+}
+
+func TestGhSendsApprovedFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	e := testEnv(t, dir)
+	recordUpdateCalls(e, nil)
+	body := filepath.Join(dir, "c.md")
+	writeFile(t, body, "first")
+	args := []string{"issue", "comment", "12", "--repo", "o/r", "--body-file", "c.md"}
+	a, err := approval.Describe(dir, append([]string{"gh"}, args...), "build", approvalCommands(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.approved = &a
+	writeFile(t, body, "changed")
+	calls := stubGhCommand(e, "done", false)
+	var stderr bytes.Buffer
+	if code := e.runGhCommand(args, io.Discard, &stderr); code != 1 || stderr.String() != broker.ErrChanged.Error()+"\n" || len(*calls) != 0 {
+		t.Errorf("changed file: exit code = %d, stderr = %q, gh calls %q, want ErrChanged without a gh run", code, stderr.String(), *calls)
+	}
+	writeFile(t, body, "first")
+	var got []string
+	e.gh.Command = func(_ context.Context, _ string, args ...string) *exec.Cmd {
+		got = args
+		// The helper fails unless standard input holds the approved bytes.
+		return helperCommand("issue-stdin", "first")
+	}
+	stderr.Reset()
+	if code := e.runGhCommand(args, io.Discard, &stderr); code != 0 {
+		t.Errorf("unchanged file: exit code = %d, stderr = %q, want 0", code, stderr.String())
+	}
+	if want := "issue comment 12 --repo o/r --body-file -"; strings.Join(got, " ") != want {
+		t.Errorf("unchanged file: gh got %q, want %q", got, want)
 	}
 }

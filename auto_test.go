@@ -118,8 +118,11 @@ func TestRunsAuto(t *testing.T) {
 
 func TestAutoNames(t *testing.T) {
 	t.Parallel()
-	want := []string{"approve", "build", "draft", "end", "issue", "merge", "plan", "prune", "queue", "release", "replan", "restart", "review", "review-gate", "submit"}
+	want := []string{"approve", "build", "draft", "end", "gh", "issue", "merge", "plan", "prune", "queue", "release", "replan", "restart", "review", "review-gate", "submit"}
 	if got := autoNames(); !slices.Equal(got, want) {
 		t.Errorf("autoNames() = %q, want %q", got, want)
+	}
+	if got, err := parseAuto("auto", []byte("gh\nmerge\n")); err != nil || !slices.Equal(got, []string{"gh", "merge"}) {
+		t.Errorf("parseAuto(gh, merge) = %q, %v, want [gh merge]", got, err)
 	}
 }

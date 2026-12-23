@@ -48,9 +48,16 @@ func TestParseWrite(t *testing.T) {
 		{"issue close 12 --help", "", Write{}},
 	}
 	for _, tt := range tests {
-		got := ParseWrite(strings.Fields(tt.line), tt.envRepo)
+		fields := strings.Fields(tt.line)
+		got := ParseWrite(fields, tt.envRepo)
 		if tt.want.Repo == "" {
 			tt.want.Repo = tt.envRepo
+		}
+		if tt.want.Command == "" {
+			tt.want.Command = fields[0] + " " + fields[1]
+			if fields[0] == "api" {
+				tt.want.Command = "api"
+			}
 		}
 		if !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("ParseWrite(%q) = %+v, want %+v", tt.line, got, tt.want)

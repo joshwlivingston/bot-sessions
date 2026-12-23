@@ -11,14 +11,16 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
 const ghSummary = "run gh, and update the local copy with each issue and pull request that a write touched"
 
-const ghHelp = `A gh command on the read list, such as gh issue view, runs as it is. Every other gh command counts as a write. After a write, whether it succeeded or failed, bot-sessions gh reads into the local copy each issue and pull request that the write touched, and each blocker, sub-issue, parent and closed issue that linked to them before or after the write.
+const ghHelp = `A gh command on the read list, such as gh issue view, runs as it is. Every other gh command counts as a write. In a session, a write runs only through the run tool of the bot-sessions MCP server, which asks the maintainer first, and gh reads the approved file on standard input. After a write, whether it succeeded or failed, bot-sessions gh reads into the local copy each issue and pull request that the write touched, and each blocker, sub-issue, parent and closed issue that linked to them before or after the write.
 
 bot-sessions gh -h prints this help, and bot-sessions gh issue -h prints gh's help.`
 
@@ -53,6 +55,29 @@ func (e *env) runGhCommand(args []string, stdout, stderr io.Writer) int {
 	if !w.IsWrite {
 		return e.passGh(args, e.stdin, stdout, stderr)
 	}
+	if denial := session.DenyIssueCreate(e.liveMode); e.liveSession && denial != "" && w.Command == "issue create" {
+		fmt.Fprintln(stderr, denial)
+		return 1
+	}
+	stdin := e.stdin
+	if e.approved != nil && len(w.Files) > 0 {
+		// gh gets the approved bytes on standard input, so a file that
+		// changes after the prompt never reaches GitHub. The prompt can't
+		// show standard input, and gh reads only one.
+		f := w.Files[0]
+		var data []byte
+		var err error
+		if f.Path != "-" && len(w.Files) == 1 {
+			data, err = e.checkedFile(e.path(f.Path))
+		}
+		if f.Path == "-" || len(w.Files) > 1 || err != nil {
+			fmt.Fprintln(stderr, broker.ErrChanged)
+			return 1
+		}
+		args = slices.Clone(args)
+		args[f.Index] = f.Prefix + "-"
+		stdin = bytes.NewReader(data)
+	}
 	root, _ := e.startRoot()
 	var numbers []int
 	for _, n := range w.Numbers {
@@ -80,7 +105,7 @@ func (e *env) runGhCommand(args []string, stdout, stderr io.Writer) int {
 	if w.Created {
 		out = io.MultiWriter(stdout, &printed)
 	}
-	code := e.passGh(args, e.stdin, out, stderr)
+	code := e.passGh(args, stdin, out, stderr)
 	if n, _, ok := gh.CreatedIssue(printed.Bytes()); ok {
 		numbers = append(numbers, atoi(n))
 	}

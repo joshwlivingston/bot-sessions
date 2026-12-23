@@ -1,6 +1,6 @@
 run gh, and update the local copy with each issue and pull request that a write touched
 
-A gh command on the read list, such as gh issue view, runs as it is. Every other gh command counts as a write. After a write, whether it succeeded or failed, bot-sessions gh reads into the local copy each issue and pull request that the write touched, and each blocker, sub-issue, parent and closed issue that linked to them before or after the write.
+A gh command on the read list, such as gh issue view, runs as it is. Every other gh command counts as a write. In a session, a write runs only through the run tool of the bot-sessions MCP server, which asks the maintainer first, and gh reads the approved file on standard input. After a write, whether it succeeded or failed, bot-sessions gh reads into the local copy each issue and pull request that the write touched, and each blocker, sub-issue, parent and closed issue that linked to them before or after the write.
 
 bot-sessions gh -h prints this help, and bot-sessions gh issue -h prints gh's help.
 
