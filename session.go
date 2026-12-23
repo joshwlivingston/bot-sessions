@@ -354,7 +354,7 @@ func (e *env) startServer(a agent.Agent, s agent.Start, worktree string, env []s
 		return nil, err
 	}
 	srv := &sessionServer{socket: s.Socket, log: folder + ".log", exited: make(chan struct{})}
-	out, err := os.Create(srv.log)
+	out, err := os.OpenFile(srv.log, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, err
 	}

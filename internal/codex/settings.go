@@ -478,8 +478,13 @@ func (Codex) Settings(l agent.Launch) (agent.Start, error) {
 	if l.Step != nil && !l.InPlace {
 		turn = HookProgram(l.Self) + " session-hook --codex"
 	}
-	// The session's TEMP may be a folder that only its sandbox writes to.
-	socket := filepath.Join(os.TempDir(), "bot-sessions-codex", strings.ToLower(rand.Text()[:10]), "server.sock")
+	// The account's own cache folder keeps other users away from the
+	// socket, which a shared folder such as /tmp would let them replace.
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return agent.Start{}, fmt.Errorf("finding a folder for the Codex server's socket: %w", err)
+	}
+	socket := filepath.Join(cache, "bot-sessions-codex", strings.ToLower(rand.Text()[:10]), "server.sock")
 	// The wrapper process runs one session, and the probe and Codex inherit
 	// its environment, so both see the changed TEMP and TMP. The user and
 	// machine variables stay as they are.
