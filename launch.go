@@ -305,7 +305,7 @@ const launchPoll = 200 * time.Millisecond
 // each session, and err a failed read of the records.
 func (e *env) waitStarted(sessions []openedSession) (results []startResult, err error) {
 	results = make([]startResult, len(sessions))
-	if e.launchWait <= 0 {
+	if e.launchWait <= 0 || len(sessions) == 0 {
 		for i := range results {
 			results[i].started = true
 		}
