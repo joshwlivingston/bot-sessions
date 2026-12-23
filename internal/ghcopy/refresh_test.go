@@ -513,10 +513,25 @@ func TestRunsFeedReadsPageAfterOldEntry(t *testing.T) {
 	}
 }
 
-func checkRun(name, conclusion, run string) map[string]any {
-	return map[string]any{"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": conclusion,
+func checkRun(name, conclusion, run, started string) map[string]any {
+	return map[string]any{"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": conclusion, "startedAt": started,
 		"detailsUrl": "https://github.com/o/app/actions/runs/" + run + "/job/1",
 		"checkSuite": map[string]any{"workflowRun": map[string]any{"workflow": map[string]any{"name": "ci"}}}}
+}
+
+// logRequests are the fake gh's requests other than feeds: the runs whose
+// logs it was asked for.
+func (h *hub) logRequests() []string {
+	return slices.DeleteFunc(h.requests(), func(r string) bool { return strings.HasPrefix(r, "repos/") })
+}
+
+func (h *hub) log(run string) (string, bool) {
+	h.t.Helper()
+	log, ok, err := h.f.DB.Log(app, run)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return log.Text, ok
 }
 
 func TestRefreshSavesFailedRunLogs(t *testing.T) {
@@ -525,35 +540,59 @@ func TestRefreshSavesFailedRunLogs(t *testing.T) {
 	h.quiet(lib, false)
 	h.feed(app, IssuesFeed, "e1", "", "")
 	h.feed(app, EventsFeed, "e1", "", "")
-	node := prNode(6, "OPEN", "sha6", "MERGEABLE")
-	node["commits"] = map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"statusCheckRollup": map[string]any{
-		"contexts": map[string]any{"nodes": []any{checkRun("test", "FAILURE", "77"), checkRun("lint", "SUCCESS", "78")}}}}}}}
-	h.set(app, node)
-	h.answers["77|"] = "test\tRun go test\tFAIL TestX\n"
+	head := func(started string) {
+		node := prNode(6, "OPEN", "sha6", "MERGEABLE")
+		node["commits"] = map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"statusCheckRollup": map[string]any{
+			"contexts": map[string]any{"nodes": []any{checkRun("test", "FAILURE", "77", started), checkRun("vet", "FAILURE", "79", "2026-01-01T00:00:00Z"),
+				checkRun("lint", "SUCCESS", "78", "2026-01-01T00:00:00Z")}}}}}}}
+		h.set(app, node)
+	}
+	head("2026-01-01T00:00:00Z")
+	h.answers["77|"] = "first attempt\n"
 	h.feed(app, RunsFeed, "e1", `{"workflow_runs":[{"head_sha":"sha6","updated_at":"2026-01-01T00:05:00Z"}]}`, "e2")
-	h.pass()
-	if got := slices.DeleteFunc(h.requests(), func(r string) bool { return strings.HasPrefix(r, "repos/") }); !reflect.DeepEqual(got, []string{"77|"}) {
-		t.Errorf("log requests = %v, want [77|]", got)
+	if err := h.f.Pass(context.Background()); err == nil || !strings.Contains(err.Error(), "reading the log of run 79") {
+		t.Errorf("Pass error = %v, want the failed read of run 79", err)
 	}
-	if log, ok, err := h.f.DB.Log(app, "77"); err != nil || !ok || log != "test\tRun go test\tFAIL TestX\n" {
-		t.Errorf("Log(77) = %q, %v, %v", log, ok, err)
+	if got := h.logRequests(); !reflect.DeepEqual(got, []string{"77|", "79|"}) {
+		t.Errorf("log requests = %v, want [77| 79|]", got)
 	}
-	if _, ok, err := h.f.DB.Log(app, "78"); err != nil || ok {
-		t.Errorf("Log(78) = %v, %v, want none for a passed run", ok, err)
+	if log, ok := h.log("77"); !ok || log != "first attempt\n" {
+		t.Errorf("Log(77) = %q, %v", log, ok)
+	}
+	for _, run := range []string{"78", "79"} {
+		if _, ok := h.log(run); ok {
+			t.Errorf("Log(%s) saved, want none", run)
+		}
 	}
 
 	os.Remove(h.file + ".log")
+	h.answers["79|"] = "vet failed\n"
 	h.quiet(app, false)
 	h.feed(app, RunsFeed, "e2", "", "")
 	h.pass()
-	if got := slices.DeleteFunc(h.requests(), func(r string) bool { return strings.HasPrefix(r, "repos/") }); len(got) != 0 {
-		t.Errorf("second pass log requests = %v, want none", got)
+	if got := h.logRequests(); !reflect.DeepEqual(got, []string{"79|"}) {
+		t.Errorf("second pass log requests = %v, want only the failed read again", got)
+	}
+
+	os.Remove(h.file + ".log")
+	head("2026-01-01T01:00:00Z")
+	h.answers["77|"] = "second attempt\n"
+	h.feed(app, RunsFeed, "e2", `{"workflow_runs":[{"head_sha":"sha6","updated_at":"2026-01-01T01:05:00Z"}]}`, "e3")
+	h.pass()
+	if got := h.logRequests(); !reflect.DeepEqual(got, []string{"77|"}) {
+		t.Errorf("rerun log requests = %v, want [77|]", got)
+	}
+	if log, _ := h.log("77"); log != "second attempt\n" {
+		t.Errorf("Log(77) after the rerun = %q, want the second attempt", log)
 	}
 
 	h.set(app, prNode(6, "CLOSED", "sha6", "MERGEABLE"))
+	h.feed(app, RunsFeed, "e3", "", "")
 	h.feed(app, EventsFeed, "e1", `[{"id":9,"event":"closed","issue":{"number":6}}]`, "e2")
 	h.pass()
-	if _, ok, err := h.f.DB.Log(app, "77"); err != nil || ok {
-		t.Errorf("Log(77) after the pull request closed = %v, %v, want pruned", ok, err)
+	for _, run := range []string{"77", "79"} {
+		if _, ok := h.log(run); ok {
+			t.Errorf("Log(%s) after the pull request closed is saved, want it pruned", run)
+		}
 	}
 }

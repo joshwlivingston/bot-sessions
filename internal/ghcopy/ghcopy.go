@@ -462,11 +462,19 @@ func (d *DB) Checked(r Repo, at time.Time) error {
 	return err
 }
 
+// RunLog is the failed steps' log of one CI run.
+type RunLog struct {
+	// Attempt is the latest start of the run's failed checks when the log
+	// was read.
+	Attempt string
+	Text    string
+}
+
 // SaveLog saves the failed steps' log of run in r, and raises the
 // generation.
-func (d *DB) SaveLog(r Repo, run string, log []byte) error {
+func (d *DB) SaveLog(r Repo, run string, log RunLog) error {
 	return d.write(func(tx *sql.Tx) error {
-		if _, err := tx.Exec("INSERT OR REPLACE INTO logs (host, repo, run, log) VALUES (?, ?, ?, ?)", r.Host, r.Name, run, string(log)); err != nil {
+		if _, err := tx.Exec("INSERT OR REPLACE INTO logs (host, repo, run, attempt, log) VALUES (?, ?, ?, ?, ?)", r.Host, r.Name, run, log.Attempt, log.Text); err != nil {
 			return err
 		}
 		return bump(tx)
@@ -475,10 +483,10 @@ func (d *DB) SaveLog(r Repo, run string, log []byte) error {
 
 // Log reads the failed steps' log of run in r. ok is false when the copy
 // lacks it.
-func (d *DB) Log(r Repo, run string) (log string, ok bool, err error) {
-	err = d.db.QueryRow("SELECT log FROM logs WHERE host = ? AND repo = ? AND run = ?", r.Host, r.Name, run).Scan(&log)
+func (d *DB) Log(r Repo, run string) (log RunLog, ok bool, err error) {
+	err = d.db.QueryRow("SELECT attempt, log FROM logs WHERE host = ? AND repo = ? AND run = ?", r.Host, r.Name, run).Scan(&log.Attempt, &log.Text)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
+		return RunLog{}, false, nil
 	}
 	return log, err == nil, err
 }

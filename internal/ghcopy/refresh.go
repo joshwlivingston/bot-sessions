@@ -134,16 +134,20 @@ func (f Refresher) refresh(ctx context.Context, r Repo) error {
 }
 
 // logs saves the failed steps' log of each failed run on an open pull
-// request's head that the copy lacks, and deletes the logs of runs that no
-// open pull request's head has. A run with a check still running is left
-// for a later pass, because gh run view --log-failed refuses a run in
-// progress.
+// request's head, unless the copy holds the log of the same attempt, and
+// deletes the logs of runs that no open pull request's head has. A run with
+// a check still running is left for a later pass, because gh run view
+// --log-failed refuses a run in progress. A failed fetch leaves that run
+// for the next pass, and the other runs go on.
 func (f Refresher) logs(ctx context.Context, r Repo) error {
 	prs, err := f.DB.OpenPRs(r)
 	if err != nil {
 		return err
 	}
-	var keep []string
+	// attempts holds each failed run's latest failed start. A rerun of
+	// failed jobs keeps the run id and starts the checks again.
+	attempts := map[string]string{}
+	var runs []string
 	for _, pr := range prs {
 		running := map[string]bool{}
 		for _, c := range pr.Head.Checks {
@@ -154,26 +158,39 @@ func (f Refresher) logs(ctx context.Context, r Repo) error {
 		_, failed := pr.Head.CI()
 		for _, c := range failed {
 			run := c.RunID()
-			if run == "" || running[run] || slices.Contains(keep, run) {
+			if run == "" || running[run] {
 				continue
 			}
-			keep = append(keep, run)
-			if _, ok, err := f.DB.Log(r, run); err != nil || ok {
-				if err != nil {
-					return err
-				}
-				continue
+			if _, ok := attempts[run]; !ok {
+				runs = append(runs, run)
 			}
-			log, err := f.GH.FailedLog(ctx, r.Host, r.String(), run)
-			if err != nil {
-				return err
-			}
-			if err := f.DB.SaveLog(r, run, log); err != nil {
-				return err
+			if c.StartedAt > attempts[run] {
+				attempts[run] = c.StartedAt
 			}
 		}
 	}
-	return f.DB.PruneLogs(r, keep)
+	var errs []error
+	for _, run := range runs {
+		saved, ok, err := f.DB.Log(r, run)
+		if err != nil {
+			return err
+		}
+		if ok && saved.Attempt == attempts[run] {
+			continue
+		}
+		text, err := f.GH.FailedLog(ctx, r.Host, r.String(), run)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("reading the log of run %s: %v", run, err))
+			continue
+		}
+		if err := f.DB.SaveLog(r, run, RunLog{Attempt: attempts[run], Text: string(text)}); err != nil {
+			return err
+		}
+	}
+	if err := f.DB.PruneLogs(r, runs); err != nil {
+		return err
+	}
+	return errors.Join(errs...)
 }
 
 // items reads r's changed items from the feeds, and fills r when the copy

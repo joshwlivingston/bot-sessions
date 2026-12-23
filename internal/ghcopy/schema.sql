@@ -126,11 +126,14 @@ CREATE TABLE checks (
 );
 
 -- logs holds the log of the failed steps of each failed CI run on an open
--- pull request's head, as gh run view --log-failed prints it.
+-- pull request's head, as gh run view --log-failed prints it. attempt is
+-- the latest start of the run's failed checks, which a rerun changes under
+-- the same run id.
 CREATE TABLE logs (
 	host TEXT NOT NULL,
 	repo TEXT NOT NULL COLLATE NOCASE,
 	run TEXT NOT NULL,
+	attempt TEXT NOT NULL,
 	log TEXT NOT NULL,
 	PRIMARY KEY (host, repo, run)
 );
