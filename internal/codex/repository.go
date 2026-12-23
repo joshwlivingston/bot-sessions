@@ -3,8 +3,10 @@ package codex
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -64,4 +66,56 @@ func projectKey(root string) string {
 	}
 	sum := sha256.Sum256([]byte(root))
 	return "bot-sessions-" + hex.EncodeToString(sum[:16])
+}
+
+// AssignPrompt reads the input of a UserPromptSubmit hook in embedded
+// Codex, and puts the hook's thread in the Codex project of root, the
+// repository's main worktree, unless the thread already has a project. It
+// returns the hook's output: nothing to let the prompt through, or a
+// decision that blocks the prompt with the reason. The next prompt runs
+// the hook again.
+func AssignPrompt(root string, input io.Reader) []byte {
+	var in struct {
+		SessionID string `json:"session_id"`
+	}
+	err := json.NewDecoder(input).Decode(&in)
+	switch {
+	case err != nil:
+		err = fmt.Errorf("reading the hook input: %w", err)
+	case in.SessionID == "":
+		err = errors.New("the hook input lacks a session_id")
+	default:
+		err = withAppServer(root, nil, func(a *appServer) error {
+			return assignThread(a, root, in.SessionID)
+		})
+	}
+	if err == nil {
+		return nil
+	}
+	out, _ := json.Marshal(map[string]string{"decision": "block", "reason": "bot-sessions couldn't put this conversation in the Codex project of " + root + ": " + err.Error() + ". Send the prompt again to retry."})
+	return append(out, '\n')
+}
+
+// assignThread puts the thread threadID in the Codex project of root,
+// unless the thread already has a project.
+func assignThread(a *appServer, root, threadID string) error {
+	var read struct{ Thread struct{ ProjectID string } }
+	if err := a.call("thread/read", map[string]any{"threadId": threadID, "includeTurns": false}, &read); err != nil {
+		return err
+	}
+	if read.Thread.ProjectID != "" {
+		return nil
+	}
+	project, err := repositoryProject(a, root)
+	if err != nil {
+		return err
+	}
+	var updated struct{ Thread struct{ ProjectID string } }
+	if err := a.call("thread/metadata/update", map[string]any{"threadId": threadID, "projectId": project}, &updated); err != nil {
+		return err
+	}
+	if updated.Thread.ProjectID != project {
+		return fmt.Errorf("codex thread/metadata/update put the thread in the project %q instead of %q", updated.Thread.ProjectID, project)
+	}
+	return nil
 }

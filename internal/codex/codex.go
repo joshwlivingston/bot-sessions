@@ -155,6 +155,12 @@ func turnHook(goos, self, worktree string) string {
 	return hookProgram(goos, self) + " session-hook --codex --worktree " + hookWord(goos, worktree)
 }
 
+// projectHook is the command of the hook that puts an embedded session's
+// conversation in the Codex project of root, on goos.
+func projectHook(goos, self, root string) string {
+	return hookProgram(goos, self) + " project-hook --root " + hookWord(goos, root)
+}
+
 var powershellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
 
 // Interruptible reports false, because Codex CLI and the commands it runs

@@ -196,3 +196,119 @@ func TestStartThreadStopsBeforeFirstTurn(t *testing.T) {
 		})
 	}
 }
+
+// assignScripted runs assignThread against replies, which follow the reply
+// to initialize, and returns the calls it sent after initialized.
+func assignScripted(t *testing.T, replies string) ([]sentCall, error) {
+	t.Helper()
+	var sent bytes.Buffer
+	a, err := newAppServer(strings.NewReader(`{"id":1,"result":{}}`+"\n"+replies), &sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = assignThread(a, "/repos/app", "t1")
+	var calls []sentCall
+	dec := json.NewDecoder(&sent)
+	for {
+		var c sentCall
+		if dec.Decode(&c) != nil {
+			break
+		}
+		if c.Method != "initialize" && c.Method != "initialized" {
+			calls = append(calls, c)
+		}
+	}
+	return calls, err
+}
+
+func TestAssignThread(t *testing.T) {
+	t.Parallel()
+	const list = `{"id":3,"result":{"data":[{"id":"p-app","roots":[{"path":"/repos/app"}]}]}}`
+	tests := []struct {
+		name, replies, err string
+		sent               []string
+	}{
+		{
+			name:    "thread in a project",
+			replies: `{"id":2,"result":{"thread":{"id":"t1","projectId":"p-old"}}}`,
+			sent:    []string{"thread/read"},
+		},
+		{
+			name: "new thread",
+			replies: `{"id":2,"result":{"thread":{"id":"t1","projectId":null}}}
+` + list + `
+{"id":4,"result":{"thread":{"id":"t1","projectId":"p-app"}}}`,
+			sent: []string{"thread/read", "project/list", "thread/metadata/update"},
+		},
+		{
+			name: "update fails",
+			replies: `{"id":2,"result":{"thread":{"id":"t1"}}}
+` + list + `
+{"id":4,"error":{"code":-32600,"message":"thread not found"}}`,
+			err:  "codex thread/metadata/update: thread not found",
+			sent: []string{"thread/read", "project/list", "thread/metadata/update"},
+		},
+		{
+			name: "update unconfirmed",
+			replies: `{"id":2,"result":{"thread":{"id":"t1"}}}
+` + list + `
+{"id":4,"result":{"thread":{"id":"t1","projectId":null}}}`,
+			err:  `codex thread/metadata/update put the thread in the project "" instead of "p-app"`,
+			sent: []string{"thread/read", "project/list", "thread/metadata/update"},
+		},
+		{
+			name:    "read fails",
+			replies: `{"id":2,"error":{"code":-32600,"message":"no thread t1"}}`,
+			err:     "codex thread/read: no thread t1",
+			sent:    []string{"thread/read"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			calls, err := assignScripted(t, tt.replies+"\n")
+			if got := fmt.Sprint(err); tt.err == "" && err != nil || tt.err != "" && got != tt.err {
+				t.Errorf("error %v, want %q", err, tt.err)
+			}
+			if !slices.Equal(methods(calls), tt.sent) {
+				t.Fatalf("calls %v, want %v", methods(calls), tt.sent)
+			}
+			if tt.name == "new thread" {
+				if p := calls[2].Params; p["threadId"] != "t1" || p["projectId"] != "p-app" || len(p) != 2 {
+					t.Errorf("thread/metadata/update params %v, want only threadId t1 and projectId p-app", p)
+				}
+			}
+		})
+	}
+}
+
+func TestAssignThreadRetries(t *testing.T) {
+	t.Parallel()
+	failed := `{"id":2,"result":{"thread":{"id":"t1"}}}
+{"id":3,"error":{"code":-32600,"message":"database locked"}}
+`
+	for range 2 {
+		if _, err := assignScripted(t, failed); err == nil {
+			t.Fatal("assignThread succeeded, want the project/list error")
+		}
+	}
+	retry := `{"id":2,"result":{"thread":{"id":"t1"}}}
+{"id":3,"result":{"data":[{"id":"p-app","roots":[{"path":"/repos/app"}]}]}}
+{"id":4,"result":{"thread":{"id":"t1","projectId":"p-app"}}}
+`
+	if _, err := assignScripted(t, retry); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAssignPromptBlocks(t *testing.T) {
+	t.Parallel()
+	for input, want := range map[string]string{
+		"not json":                               `{"decision":"block","reason":"bot-sessions couldn't put this conversation in the Codex project of /repos/app: reading the hook input: invalid character 'o' in literal null (expecting 'u'). Send the prompt again to retry."}` + "\n",
+		`{"hook_event_name":"UserPromptSubmit"}`: `{"decision":"block","reason":"bot-sessions couldn't put this conversation in the Codex project of /repos/app: the hook input lacks a session_id. Send the prompt again to retry."}` + "\n",
+	} {
+		if got := string(AssignPrompt("/repos/app", strings.NewReader(input))); got != want {
+			t.Errorf("AssignPrompt(%q) = %s, want %s", input, got, want)
+		}
+	}
+}

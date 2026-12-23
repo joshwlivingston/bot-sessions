@@ -556,6 +556,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newMergeCmd(e),
 		newOptInCmd(e),
 		newPlanCmd(e),
+		newProjectHookCmd(e),
 		newPruneCmd(e),
 		newQueueCmd(e),
 		newRefreshCmd(e),
