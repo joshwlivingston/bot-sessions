@@ -208,6 +208,10 @@ type env struct {
 	// fetchCommitRuns lists the workflow runs that a push of commit sha
 	// started in a remote's repository.
 	fetchCommitRuns func(e *env, root, remote, sha string) ([]gh.Run, error)
+	// rerunRun reruns workflow run id in a remote's repository.
+	rerunRun func(e *env, root, remote string, id int64) error
+	// fetchRun reads workflow run id in a remote's repository.
+	fetchRun func(e *env, root, remote string, id int64) (gh.Run, error)
 	// fetchReleasePRs lists the pull requests in a remote's repository whose
 	// head is branch in that repository, in any state.
 	fetchReleasePRs func(e *env, root, remote, branch string) ([]gh.HeadPR, error)
@@ -325,6 +329,8 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		fetchIssueStates:   defaultFetchIssueStates,
 		mergedPR:           defaultMergedPR,
 		fetchCommitRuns:    defaultFetchCommitRuns,
+		rerunRun:           defaultRerunRun,
+		fetchRun:           defaultFetchRun,
 		fetchReleasePRs:    defaultFetchReleasePRs,
 		closingIssues:      defaultClosingIssues,
 		renameThread:       codex.Rename,

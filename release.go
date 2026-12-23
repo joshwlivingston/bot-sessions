@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/changelog"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
@@ -37,7 +40,7 @@ const releaseSynopsis = "bot-sessions release [--notes] TAG"
 
 const releaseUsage = "usage: " + releaseSynopsis
 
-const releaseHelp = "TAG has the form v<major>.<minor>.<patch>[-alpha|-beta|-rc]. Each run reads the release's state on GitHub and in Git, and does the next stage. Without a release pull request, release checks CI on main's head, cuts TAG's section of CHANGELOG.md on chore/release-TAG in a new worktree, commits it, and opens a release session. The session rewrites the section, pushes the branch and opens the pull request. While the pull request is open and contains main's head, release prints the pull request. When main moved, release closes the release session and cuts the section again from main. After the pull request merges, release checks CI on the merge commit, tags it, pushes the tag to the upstream remote, and closes the release session. A commit passes CI when a workflow run that a push started succeeded, and every other such run succeeded, was skipped or was neutral."
+const releaseHelp = "TAG has the form v<major>.<minor>.<patch>[-alpha|-beta|-rc]. Each run reads the release's state on GitHub and in Git, and does the next stage. Without a release pull request, release checks CI on main's head, cuts TAG's section of CHANGELOG.md on chore/release-TAG in a new worktree, commits it, and opens a release session. The session rewrites the section, pushes the branch and opens the pull request. While the pull request is open and contains main's head, release prints the pull request. When main moved, release closes the release session and cuts the section again from main. After the pull request merges, release checks CI on the merge commit, tags it, pushes the tag to the upstream remote, and closes the release session. When a CI run on the merge commit was canceled or failed, release reruns it, prints its URL, waits for it, and tags the commit when CI passes. A commit passes CI when a workflow run that a push started succeeded, and every other such run succeeded, was skipped or was neutral."
 
 func (e *env) runRelease(notes bool, args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 {
@@ -67,7 +70,10 @@ func (e *env) runRelease(notes bool, args []string, stdout, stderr io.Writer) in
 	if !e.preflight("release", stderr) {
 		return 1
 	}
-	if err := e.releaseStage(tag, stdout); err != nil {
+	// Ctrl+C stops the wait for a rerun CI run, and release tags nothing.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := e.releaseStage(ctx, tag, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions release: %v\n", err)
 		return 1
 	}
@@ -75,7 +81,7 @@ func (e *env) runRelease(notes bool, args []string, stdout, stderr io.Writer) in
 }
 
 // releaseStage does the release's next stage.
-func (e *env) releaseStage(tag string, stdout io.Writer) error {
+func (e *env) releaseStage(ctx context.Context, tag string, stdout io.Writer) error {
 	root, err := e.startRoot()
 	if err != nil {
 		return err
@@ -104,7 +110,7 @@ func (e *env) releaseStage(tag string, stdout io.Writer) error {
 		return err
 	}
 	if i := slices.IndexFunc(prs, func(p gh.HeadPR) bool { return p.State == "MERGED" }); i >= 0 {
-		return e.tagRelease(root, remote, tag, prs[i].MergeCommit, stdout)
+		return e.tagRelease(ctx, root, remote, tag, prs[i].MergeCommit, stdout)
 	}
 	records, err := e.loadSessions()
 	if err != nil {
@@ -266,11 +272,11 @@ func (e *env) cutRelease(root, remote, tag, base string, stdout io.Writer) (err 
 
 // tagRelease tags commit sha as tag after its CI passed, pushes the tag to
 // remote, and closes the release session.
-func (e *env) tagRelease(root, remote, tag, sha string, stdout io.Writer) error {
+func (e *env) tagRelease(ctx context.Context, root, remote, tag, sha string, stdout io.Writer) error {
 	if sha == "" {
 		return fmt.Errorf("GitHub names no merge commit for the merged release pull request of %s", tag)
 	}
-	if err := e.ciCheck(root, remote, sha); err != nil {
+	if err := e.ciGate(ctx, root, remote, tag, sha, stdout); err != nil {
 		return err
 	}
 	if local, err := e.git.Output(root, "rev-parse", "-q", "--verify", "refs/tags/"+tag+"^{commit}"); err == nil {
@@ -320,6 +326,92 @@ func defaultFetchCommitRuns(e *env, root, remote, sha string) ([]gh.Run, error) 
 		return nil, err
 	}
 	return e.gh.CommitRuns(root, repo, sha)
+}
+
+// defaultRerunRun reruns workflow run id in remote's repository.
+func defaultRerunRun(e *env, root, remote string, id int64) error {
+	_, repo, err := e.ghRepo(e, root, remote)
+	if err != nil {
+		return err
+	}
+	return e.gh.RerunRun(root, repo, id)
+}
+
+// defaultFetchRun reads workflow run id in remote's repository.
+func defaultFetchRun(e *env, root, remote string, id int64) (gh.Run, error) {
+	_, repo, err := e.ghRepo(e, root, remote)
+	if err != nil {
+		return gh.Run{}, err
+	}
+	return e.gh.Run(root, repo, id)
+}
+
+// ciRuns leaves out the runs that the push of tag started, which are the
+// tag workflow's runs and check the release instead of the commit.
+func ciRuns(runs []gh.Run, tag string) []gh.Run {
+	var kept []gh.Run
+	for _, r := range runs {
+		if r.HeadBranch != tag {
+			kept = append(kept, r)
+		}
+	}
+	return kept
+}
+
+// ciRerunInterval is how often ciGate reads a rerun run's state.
+const ciRerunInterval = 15 * time.Second
+
+// rerunnable reports whether run r completed without passing.
+func rerunnable(r gh.Run) bool {
+	return r.Status == "completed" && !slices.Contains([]string{"success", "skipped", "neutral"}, r.Conclusion)
+}
+
+// ciGate is ciCheck on commit sha's CI runs, after it reruns each run that
+// was canceled or failed and waits for the reruns to complete.
+func (e *env) ciGate(ctx context.Context, root, remote, tag, sha string, stdout io.Writer) error {
+	list := func() ([]gh.Run, error) {
+		runs, err := e.fetchCommitRuns(e, root, remote, sha)
+		if err != nil {
+			return nil, fmt.Errorf("listing the CI runs of commit %s: %w", shortSHA(sha), err)
+		}
+		return ciRuns(runs, tag), nil
+	}
+	runs, err := list()
+	if err != nil {
+		return err
+	}
+	var reran []gh.Run
+	for _, r := range runs {
+		if !rerunnable(r) {
+			continue
+		}
+		if err := e.rerunRun(e, root, remote, r.ID); err != nil {
+			return fmt.Errorf("rerunning %s run %d: %w", r.Workflow, r.ID, err)
+		}
+		fmt.Fprintf(stdout, "reran %s run %d, which was %s: %s\n", r.Workflow, r.ID, r.Conclusion, r.URL)
+		reran = append(reran, r)
+	}
+	if len(reran) == 0 {
+		return ciRefusal(sha, runs)
+	}
+	for _, r := range reran {
+		for {
+			now, err := e.fetchRun(e, root, remote, r.ID)
+			if err != nil {
+				return fmt.Errorf("reading %s run %d: %w", r.Workflow, r.ID, err)
+			}
+			if now.Attempt > r.Attempt && now.Status == "completed" {
+				break
+			}
+			if !e.sleep(ctx, ciRerunInterval) {
+				return fmt.Errorf("stopped waiting for %s run %d: %s", r.Workflow, r.ID, r.URL)
+			}
+		}
+	}
+	if runs, err = list(); err != nil {
+		return err
+	}
+	return ciRefusal(sha, runs)
 }
 
 // ciCheck fails unless a workflow run that a push of commit sha started
