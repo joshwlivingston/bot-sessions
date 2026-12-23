@@ -132,6 +132,9 @@ func TestParseList(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("parseList = %+v, want %+v", got, want)
 	}
+	if all := parseList(out, "", []string{RootOption, "mode", "error"}); len(all) != 4 {
+		t.Errorf("parseList of every root = %+v, want 4 sessions", all)
+	}
 }
 
 func TestListWithoutServer(t *testing.T) {
@@ -150,12 +153,12 @@ func TestListWithoutServer(t *testing.T) {
 
 func TestEncodeValue(t *testing.T) {
 	t.Parallel()
-	for _, v := range []string{`C:\app`, "a\tb", "line\nline", `"quoted"`, `["a","b"]`, ""} {
+	for _, v := range []string{`C:\app`, "a\tb", "line\nline", `"quoted"`, `["a","b"]`, "", "ends in;"} {
 		if got := decodeValue(encodeValue(v)); got != v {
 			t.Errorf("decodeValue(encodeValue(%q)) = %q", v, got)
 		}
-		if strings.ContainsAny(encodeValue(v), "\t\n") {
-			t.Errorf("encodeValue(%q) = %q, which holds a tab or newline", v, encodeValue(v))
+		if strings.ContainsAny(encodeValue(v), "\t\n") || strings.HasSuffix(encodeValue(v), ";") {
+			t.Errorf("encodeValue(%q) = %q, which holds a tab or newline or ends in ;", v, encodeValue(v))
 		}
 	}
 	if got := encodeValue(`C:\app`); got != `C:\app` {
@@ -166,9 +169,14 @@ func TestEncodeValue(t *testing.T) {
 func TestSessionName(t *testing.T) {
 	t.Parallel()
 	taken := []Info{{Name: "app#12"}, {Name: "app#12-2"}}
-	for _, tt := range []struct{ label, want string }{{"12", "app#12-3"}, {"14", "app#14"}, {"draft-1", "app#draft-1"}} {
-		if got := SessionName("/r/app", tt.label, taken); got != tt.want {
-			t.Errorf("SessionName(%q) = %q, want %q", tt.label, got, tt.want)
+	for _, tt := range []struct{ root, label, want string }{
+		{"/r/app", "12", "app#12-3"},
+		{"/r/app", "14", "app#14"},
+		{"/r/app", "draft-1", "app#draft-1"},
+		{"/r/example.com", "12", "example_com#12"},
+	} {
+		if got := SessionName(tt.root, tt.label, taken); got != tt.want {
+			t.Errorf("SessionName(%q, %q) = %q, want %q", tt.root, tt.label, got, tt.want)
 		}
 	}
 }

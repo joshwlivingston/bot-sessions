@@ -145,10 +145,11 @@ func setArgs(name string, options map[string]string) [][]string {
 }
 
 // encodeValue quotes a value that holds a control character, because List
-// reads one session per line, with fields split by tabs. A value that starts
-// with " is quoted too, so decodeValue can tell it apart.
+// reads one session per line, with fields split by tabs. tmux ends a command
+// at an argument that ends in ;, so such a value is quoted too. A value that
+// starts with " is quoted, so decodeValue can tell it apart.
 func encodeValue(v string) string {
-	if strings.HasPrefix(v, `"`) || strings.ContainsFunc(v, func(r rune) bool { return r < ' ' || r == 0x7f }) {
+	if strings.HasPrefix(v, `"`) || strings.HasSuffix(v, ";") || strings.ContainsFunc(v, func(r rune) bool { return r < ' ' || r == 0x7f }) {
 		return strconv.Quote(v)
 	}
 	return v
@@ -180,8 +181,8 @@ func (m Multiplexer) Set(name string, options map[string]string) error {
 	return err
 }
 
-// List lists the sessions whose RootOption names root. A missing tmux
-// server has no sessions.
+// List lists the sessions whose RootOption names root, or every session on
+// the server when root is "". A missing tmux server has no sessions.
 func (m Multiplexer) List(root string) ([]Info, error) {
 	fields := append([]string{RootOption}, m.Fields...)
 	format := []string{"#{session_name}", "#{pane_pid}", "#{pane_dead}"}
@@ -221,7 +222,7 @@ func parseList(out, root string, fields []string) []Info {
 				info.Options[f] = v
 			}
 		}
-		if !samePath(info.Options[RootOption], root) {
+		if root != "" && !samePath(info.Options[RootOption], root) {
 			continue
 		}
 		infos = append(infos, info)
@@ -296,10 +297,12 @@ func attachArgs(name string, inTmux bool) []string {
 
 // SessionName is the name of a new session for label, such as 105 or
 // draft-1, under root, the main worktree: the main worktree's folder name, #
-// and label. When a session in taken holds the name, as one that the new
-// session replaces does, the name gets -2, -3 and so on.
+// and label. tmux turns . and : in a session's name into _, so the name
+// holds _ in their place. When a session in taken holds the name, as one
+// that the new session replaces or another repository's session with the
+// same folder name does, the name gets -2, -3 and so on.
 func SessionName(root, label string, taken []Info) string {
-	base := filepath.Base(root) + "#" + label
+	base := strings.NewReplacer(".", "_", ":", "_").Replace(filepath.Base(root)) + "#" + label
 	name := base
 	for n := 2; slices.ContainsFunc(taken, func(i Info) bool { return i.Name == name }); n++ {
 		name = base + "-" + strconv.Itoa(n)

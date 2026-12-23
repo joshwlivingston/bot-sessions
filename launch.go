@@ -206,7 +206,8 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 	opened := e.now()
 	opening = true
 	r := e.newRunner(e)
-	taken, err := r.List(root)
+	// Another repository's session can hold a name too.
+	taken, err := r.List("")
 	for i, s := range sessions {
 		if err != nil {
 			break
@@ -405,7 +406,7 @@ func (e *env) waitStarted(sessions []openedSession) (results []startResult, err 
 	}
 	for _, i := range pending {
 		s := sessions[i]
-		reason := fmt.Sprintf("its multiplexer session opened, but the session didn't start within %s; bot-sessions attach may show why", e.launchWait)
+		reason := fmt.Sprintf("its multiplexer session started, but the wrapper didn't register within %s", e.launchWait)
 		results[i].err = errors.Join(e.failRecord(s.Worktree, 0, reason), failure(s, reason))
 	}
 	return results, nil

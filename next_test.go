@@ -63,7 +63,7 @@ func (f *fakeRunner) List(root string) ([]runner.Info, error) {
 	defer f.mu.Unlock()
 	var infos []runner.Info
 	for _, s := range f.sessions {
-		if strings.EqualFold(filepath.Clean(s.Options[runner.RootOption]), filepath.Clean(root)) {
+		if root == "" || strings.EqualFold(filepath.Clean(s.Options[runner.RootOption]), filepath.Clean(root)) {
 			infos = append(infos, runner.Info{Name: s.Name, PanePID: s.PanePID, Dead: s.Dead, Options: maps.Clone(s.Options)})
 		}
 	}
@@ -1317,7 +1317,7 @@ func TestNextRecordsTabsThatNeverStart(t *testing.T) {
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
 	wrapperRun(t, e, 10*time.Millisecond, nil)
 	code, _, stderr := runNextCode(e, "14", "16")
-	reason := "its multiplexer session opened, but the session didn't start within 10ms; bot-sessions attach may show why"
+	reason := "its multiplexer session started, but the wrapper didn't register within 10ms"
 	want := "bot-sessions plan: #14's plan session failed to start: " + reason + "\n" +
 		"bot-sessions plan: #16's plan session failed to start: " + reason + "\n"
 	if code != 1 || stderr != want {
@@ -1331,7 +1331,7 @@ func TestNextRecordsTabsThatNeverStart(t *testing.T) {
 
 func TestNextWaitsBeforeRestartingOwnSession(t *testing.T) {
 	t.Parallel()
-	reason := "its multiplexer session opened, but the session didn't start within 10ms; bot-sessions attach may show why"
+	reason := "its multiplexer session started, but the wrapper didn't register within 10ms"
 	for _, tc := range []struct {
 		name    string
 		change  func(r *session.Session)
@@ -1433,7 +1433,7 @@ func TestLaunchRecordsATabWhoseWrapperNeverStarts(t *testing.T) {
 	fakeStart(t, e, "windows")
 	wrapperRun(t, e, 10*time.Millisecond, nil)
 	code, _, stderr := runPlanCode(e, "14")
-	reason := "its multiplexer session opened, but the session didn't start within 10ms; bot-sessions attach may show why"
+	reason := "its multiplexer session started, but the wrapper didn't register within 10ms"
 	if want := "bot-sessions plan: #14's plan session failed to start: " + reason + "\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -1457,7 +1457,7 @@ func TestLaunchKeepsTheRunningSessionThatItFailedToReplace(t *testing.T) {
 	}
 	wrapperRun(t, e, 10*time.Millisecond, nil)
 	code, _, stderr := runRestartCode(e, "14")
-	if want := "bot-sessions restart: #14's build session failed to start: its multiplexer session opened, but the session didn't start within 10ms; bot-sessions attach may show why\n"; code != 1 || stderr != want {
+	if want := "bot-sessions restart: #14's build session failed to start: its multiplexer session started, but the wrapper didn't register within 10ms\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	if after, err := e.loadSessions(); err != nil || !reflect.DeepEqual(after, before) {
