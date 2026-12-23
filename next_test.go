@@ -152,6 +152,17 @@ func newStartRepo(t *testing.T) string {
 	return dir
 }
 
+// newUnplannedRepo is newStartRepo without the fixture's saved plan for
+// #12, which bot-sessions 12 would build.
+func newUnplannedRepo(t *testing.T) string {
+	t.Helper()
+	dir := newStartRepo(t)
+	if err := os.Remove(filepath.Join(dir, filepath.FromSlash(planFile(12)))); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestNextMissingSetup(t *testing.T) {
 	t.Parallel()
 	t.Run("no wt", func(t *testing.T) {
@@ -259,6 +270,8 @@ func TestNextStep(t *testing.T) {
 		{"blocked", stageFacts{open: true, blockers: []string{"#5", "o/x#3"}}, step{note: "#12 is blocked by #5, o/x#3"}},
 		{"parent", stageFacts{open: true, subs: []int{8, 9}}, step{note: "#12 has open sub-issues: #8, #9"}},
 		{"ready to plan", stageFacts{open: true, labeled: true}, step{args: []string{"plan", "12"}}},
+		{"saved plan without a session", stageFacts{open: true, labeled: true, planReady: true}, step{args: []string{"build", "12"}}},
+		{"stale plan without a session", stageFacts{open: true, labeled: true, planStale: true}, step{args: []string{"plan", "12"}}},
 		{"unlabeled", stageFacts{open: true}, step{note: "#12 lacks the bot-sessions label"}},
 	}
 	for _, tt := range tests {
@@ -309,7 +322,7 @@ func recordCommands(t *testing.T, e *env, failing ...string) *[]string {
 
 func TestNextRunsEachIssuesNextStep(t *testing.T) {
 	t.Parallel()
-	dir := newStartRepo(t)
+	dir := newUnplannedRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{
@@ -336,7 +349,7 @@ func TestNextRunsEachIssuesNextStep(t *testing.T) {
 
 func TestNextSkipsUnlabeledIssues(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newStartRepo(t))
+	e := testEnv(t, newUnplannedRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14, unlabeled)})
 	ran := recordCommands(t, e)
@@ -354,7 +367,7 @@ func TestNextSkipsUnlabeledIssues(t *testing.T) {
 
 func TestNextRange(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newStartRepo(t))
+	e := testEnv(t, newUnplannedRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{
 		12: openIssue,
@@ -425,7 +438,7 @@ func TestNextLargeRange(t *testing.T) {
 
 func TestNextRejectsNumbersThatArentIssues(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newStartRepo(t))
+	e := testEnv(t, newUnplannedRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 20: {IsPR: true, State: "OPEN"}}, []gh.Issue{issue(12)})
 	ran := recordCommands(t, e)
@@ -556,6 +569,58 @@ func TestNextHandsOffInsidePlanSession(t *testing.T) {
 		t.Fatalf("%q: exit code = %d, stdout = %q, stderr:\n%s", next, code, out.String(), errOut.String())
 	}
 	if got, want := prompts(*argvs), "build 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+func TestNextBuildsAfterPlanRecordIsGone(t *testing.T) {
+	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	writeApprovedDraft(t, dir, 14)
+	wt := worktreeOf(t, e, 14)
+	t.Setenv(worktreeEnv, wt)
+	if code, _, stderr := runNextCode(e, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	os.Unsetenv(worktreeEnv)
+	if _, err := e.updateRecord(wt, func(r *session.Session) { handOffTurn(r) }); err != nil {
+		t.Fatal(err)
+	}
+	next, err := e.takeNext(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("records = %+v, %v, want the plan session", records, err)
+	}
+	if _, err := e.closeSession(dir, records[0], true, false, func(string) bool { return true }, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
+		t.Fatalf("records = %+v, %v, want none", records, err)
+	}
+	var out, errOut bytes.Buffer
+	if code := e.run(next, &out, &errOut); code != 0 {
+		t.Fatalf("%q: exit code = %d, stdout = %q, stderr:\n%s", next, code, out.String(), errOut.String())
+	}
+	if got, want := prompts(*argvs), "build 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+func TestNextPlansStaleSavedPlanWithoutSession(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	later := time.Now().Add(time.Hour)
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14, func(is *gh.Issue) { is.LastEditedAt = &later })})
+	writeRendered(t, dir, 14, planFile(14), "Plan")
+	if code, _, stderr := runNextCode(e, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 }
@@ -757,7 +822,7 @@ func TestNextDryRunPrintsAgentArgs(t *testing.T) {
 
 func TestNextAuto(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newStartRepo(t))
+	e := testEnv(t, newUnplannedRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12)})
 	ran := recordCommands(t, e)
@@ -785,7 +850,7 @@ func TestNextAuto(t *testing.T) {
 
 func TestNextContinuesAfterFailedCommand(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newStartRepo(t))
+	e := testEnv(t, newUnplannedRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
 	ran := recordCommands(t, e, "plan 12")
@@ -832,7 +897,7 @@ func TestNextMode(t *testing.T) {
 
 func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
 	t.Parallel()
-	dir := newStartRepo(t)
+	dir := newUnplannedRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12)})
@@ -850,6 +915,9 @@ func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
 // release session are ready and filed nothing.
 func setStartAll(t *testing.T, e *env, dir string) {
 	t.Helper()
+	if err := os.Remove(filepath.Join(dir, filepath.FromSlash(planFile(12)))); err != nil {
+		t.Fatal(err)
+	}
 	setStages(t, e, map[int]gh.MergeTarget{
 		12: openIssue,
 		14: {State: "OPEN", OpenPRs: []int{30}},
