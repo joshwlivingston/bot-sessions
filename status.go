@@ -481,8 +481,12 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 		if ctx.Err() != nil {
 			return 0
 		}
+		// After a failed read, the header keeps the last state, and the
+		// generation is unknown until the next read.
 		if pending.read {
 			stamp = pending
+		} else {
+			stamp.read = false
 		}
 		if err != nil {
 			note := fmt.Sprintf("Refresh at %s failed: %v", start.Format("15:04:05"), err)
