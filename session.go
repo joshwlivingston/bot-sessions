@@ -754,10 +754,10 @@ func (e *env) pause(stdout io.Writer) {
 // handOff records this run's command on the session that it runs in, for
 // the session's wrapper to run in its tab after a turn that ends ready, and
 // says so on stdout. It reports false, and records nothing, outside a
-// session, when the session's step isn't done, in a draft session that has
-// filed no issue, or when the session already has a next command. The
-// command then runs at once. Claude Code passes the session's worktree
-// variable to every command it runs, whatever folder the command works in.
+// session, when the session's step isn't done, or when the session already
+// has a next command. The command then runs at once. Claude Code passes the
+// session's worktree variable to every command it runs, whatever folder the
+// command works in.
 func (e *env) handOff(stdout io.Writer) (bool, error) {
 	wt := os.Getenv(worktreeEnv)
 	if wt == "" {
@@ -773,11 +773,6 @@ func (e *env) handOff(stdout io.Writer) (bool, error) {
 		return false, nil
 	}
 	rec := records[i]
-	// A draft session that has filed nothing has work left after the
-	// command, so closing it would cut that work off.
-	if d, ok := rec.Step().(session.Draft); ok && !d.Filed() {
-		return false, nil
-	}
 	next := rec.Step().NextCommand(e.runArgs)
 	recorded := false
 	if _, err := e.updateRecord(wt, func(r *session.Session) {
