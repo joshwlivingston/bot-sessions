@@ -68,20 +68,6 @@ func (f Refresher) Pass(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Check refreshes r and each repository that r's items reference, in the
-// foreground, and returns every failure, joined.
-func (f Refresher) Check(ctx context.Context, r Repo) error {
-	errs := []error{f.Repo(ctx, r)}
-	refs, err := f.DB.References(r)
-	if err != nil {
-		return errors.Join(append(errs, err)...)
-	}
-	for _, ref := range refs {
-		errs = append(errs, f.Repo(ctx, ref))
-	}
-	return errors.Join(errs...)
-}
-
 // Repo refreshes r. A failure saves r's error, keeps its rows and ETags,
 // and returns the error named with r.
 func (f Refresher) Repo(ctx context.Context, r Repo) error {

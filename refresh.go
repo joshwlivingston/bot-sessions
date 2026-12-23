@@ -385,26 +385,28 @@ func localCopy(e *env, root, remote string) (*ghcopy.DB, ghcopy.Repo, error) {
 	if err != nil {
 		return nil, r, err
 	}
-	if err := e.prepareCopy(db, r); err != nil {
+	if _, err := e.prepareCopy(db, r); err != nil {
 		db.Close()
 		return nil, r, err
 	}
 	return db, r, nil
 }
 
-func (e *env) prepareCopy(db *ghcopy.DB, r ghcopy.Repo) error {
+// prepareCopy tracks r, starts the background refresh, and fills r when the
+// copy lacks it. filled reports whether it filled r.
+func (e *env) prepareCopy(db *ghcopy.DB, r ghcopy.Repo) (filled bool, err error) {
 	if err := db.Track(r); err != nil {
-		return err
+		return false, err
 	}
 	if _, _, err := e.ensureRefresher(); err != nil {
 		fmt.Fprintf(e.notices, "bot-sessions: %v; the local copy stays as it is until bot-sessions refresh runs\n", err)
 	}
-	filled, err := db.Filled(r)
-	if err != nil || filled {
-		return err
+	ok, err := db.Filled(r)
+	if err != nil || ok {
+		return false, err
 	}
 	fmt.Fprintf(e.notices, "bot-sessions: filling the local copy of %s; later reads use it at once\n", r)
-	return e.refresher(db).Repo(context.Background(), r)
+	return true, e.refresher(db).Repo(context.Background(), r)
 }
 
 // withNumbers runs read on the copy of the clone's remote's repository,
@@ -442,17 +444,26 @@ func withCopy[T any](e *env, root, remote string, read func(db *ghcopy.DB, r ghc
 	return read(db, r)
 }
 
-// defaultCheckCopy refreshes the local copy of the remote's repository,
-// and of each repository that its items reference, in the foreground. A
-// decision from an old copy could merge or approve against a change that the
-// copy misses, so a failure fails the decision.
+// defaultCheckCopy refreshes the local copy of the remote's repository in
+// the foreground. Each decision reads that repository only, so a repository
+// that its items reference stays with the background refresh. A decision
+// from an old copy could merge or approve against a change that the copy
+// misses, so a failure fails the decision.
 func defaultCheckCopy(e *env, root, remote string) error {
-	db, r, err := e.localCopy(e, root, remote)
+	r, err := e.cloneRepo(root, remote)
+	if err != nil {
+		return err
+	}
+	db, err := e.openCopy()
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	if err := e.refresher(db).Check(context.Background(), r); err != nil {
+	filled, err := e.prepareCopy(db, r)
+	if err != nil || filled {
+		return err
+	}
+	if err := e.refresher(db).Repo(context.Background(), r); err != nil {
 		return fmt.Errorf("checking GitHub for changes: %v", err)
 	}
 	return nil

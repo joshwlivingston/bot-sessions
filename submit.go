@@ -156,16 +156,18 @@ func (e *env) submit(root string, n int, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// The check runs before the push, so a failed check leaves the remote as
+	// it is.
+	remote := e.upstreamRemote(root)
+	if err := e.checkCopy(e, root, remote); err != nil {
+		return fmt.Errorf("#%d: %v", n, err)
+	}
 	pushed, err := e.pushBranch(dir, pushRemote, branch, stderr)
 	if err != nil {
 		return fmt.Errorf("#%d: %v", n, err)
 	}
 	if pushed {
 		fmt.Fprintf(stdout, "pushed %s to %s for #%d\n", branch, pushRemote, n)
-	}
-	remote := e.upstreamRemote(root)
-	if err := e.checkCopy(e, root, remote); err != nil {
-		return fmt.Errorf("#%d: %v", n, err)
 	}
 	prs, err := e.listBranchPRs(e, root, remote, branch)
 	if err != nil {

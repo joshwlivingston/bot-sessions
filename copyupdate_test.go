@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os/exec"
 	"regexp"
@@ -327,5 +328,27 @@ func TestUpdateCopyReportsMissingUpstreamOnce(t *testing.T) {
 	err := defaultUpdateCopy(e, "", []copyTarget{{numbers: []int{1}}, {numbers: []int{2}}})
 	if err == nil || strings.Count(err.Error(), "no clone names the repository") != 1 {
 		t.Errorf("error = %v, want the missing upstream once", err)
+	}
+}
+
+func TestReviewGateBlocksWhenCheckFails(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	dir := gateRepo(t, e, "feat/x")
+	head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	addRecord(t, e, session.Session{Issue: 14, Mode: "review", Worktree: dir, Started: time.Now()})
+	e.checkCopy = func(*env, string, string) error { return errors.New("checking GitHub for changes: HTTP 502") }
+	e.listBranchPRs = func(*env, string, string, string) ([]gh.BranchPR, error) {
+		t.Error("read the pull requests after a failed check")
+		return nil, nil
+	}
+	jobs := `[{"id":1,"status":"done","closed":true,"git_ref":"branch-review:` + head + `"},{"id":2,"status":"done","closed":true,"git_ref":"pr-review:` + head + `"}]`
+	stdout, stderr := runGate(t, e, dir, jobs, "--branch")
+	var got struct{ Decision, Reason string }
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("stdout %q, stderr %q: %v", stdout, stderr, err)
+	}
+	if want := "bot-sessions can't check GitHub for changes to this branch's pull request: checking GitHub for changes: HTTP 502."; got.Decision != "block" || !strings.Contains(got.Reason, want) {
+		t.Errorf("decision = %q, reason = %q, want block and %q", got.Decision, got.Reason, want)
 	}
 }
