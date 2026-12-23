@@ -486,6 +486,7 @@ func TestNumberedReadSkipsGoneNumber(t *testing.T) {
 func TestNumberedReadAnswersWhenGitHubFails(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
+	e.startRefresher = func(*env) (int, time.Time, error) { return 4321, time.Now(), nil }
 	stubGhRepo(t, e)
 	fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN"})
 	e.gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
@@ -508,6 +509,7 @@ func TestNumberedReadAnswersWhenGitHubFails(t *testing.T) {
 func TestNumberedReadFailsWhenSaveFails(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
+	e.startRefresher = func(*env) (int, time.Time, error) { return 4321, time.Now(), nil }
 	stubGhRepo(t, e)
 	fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN"})
 	path, _ := e.copyPath(ghcopy.FileName)
