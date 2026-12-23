@@ -4,7 +4,28 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
+
+// worktreePaths lists the worktrees of the repository that holds e.dir, the
+// main one first. Under localOnly it reads git's files instead of running
+// git.
+func (e *env) worktreePaths() ([]string, error) {
+	if e.localOnly {
+		return git.FilesWorktreePaths(e.dir)
+	}
+	return e.git.WorktreePaths(e.dir)
+}
+
+// commonDir is the Git common directory of the repository that holds e.dir.
+// Under localOnly it reads git's files instead of running git.
+func (e *env) commonDir() (string, error) {
+	if e.localOnly {
+		return git.FilesCommonDir(e.dir)
+	}
+	return e.git.CommonDir(e.dir)
+}
 
 // remoteGitHubRepo reads remote's URL in dir and returns the host that
 // serves its API and its owner/name path. It accepts scp-style
@@ -54,6 +75,9 @@ func defaultGhRepo(e *env, root, remote string) (host, repo string, err error) {
 // issues and pull requests: upstream when the clone in root has that remote,
 // and origin otherwise.
 func (e *env) upstreamRemote(root string) string {
+	if e.localOnly {
+		return git.FilesUpstreamRemote(root)
+	}
 	return e.git.UpstreamRemote(root)
 }
 

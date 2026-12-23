@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
+	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
 // fakeStatusTools makes every tool look installed and gh signed in.
@@ -1939,80 +1941,208 @@ func TestStatusWatchFlagErrors(t *testing.T) {
 	})
 }
 
-func TestStatusReportsMissingGh(t *testing.T) {
+// localStatusEnv is an env in a clone of github.com/o/r with a linked
+// worktree, whose local copy holds issues #9 and #11 and pull request #30,
+// which closes #9. It returns the env and the linked worktree.
+func localStatusEnv(t *testing.T, url string) (*env, string) {
+	t.Helper()
+	dir := newRepo(t)
+	mustGit(t, dir, "remote", "add", "origin", url)
+	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "x")
+	wt := filepath.Join(dir, "wt")
+	mustGit(t, dir, "worktree", "add", "-q", wt)
+	e := testEnv(t, dir)
+	e.fetchNumbers, e.rangePRs, e.fetchClosedIssues = defaultFetchNumbers, defaultRangePRs, defaultFetchClosedIssues
+	return e, wt
+}
+
+// fillStatusCopy fills r's copy with issues #9 and #11 and pull request #30,
+// which closes #9.
+func fillStatusCopy(t *testing.T, e *env, r ghcopy.Repo) {
+	t.Helper()
+	fillCopy(t, e, r,
+		ghcopy.Item{Number: 9, State: "OPEN", Title: "Nine", Labels: []string{gh.ReadyLabel}},
+		ghcopy.Item{Number: 11, State: "OPEN", Title: "Eleven", Labels: []string{gh.ReadyLabel}},
+		ghcopy.Item{Number: 30, IsPR: true, State: "OPEN", Title: "PR", Closes: []gh.IssueRef{ref(9, "OPEN")}},
+	)
+}
+
+func TestStatusStartsNoProgram(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newRepo(t))
-	setPages(t, e)
-	e.goos = "linux"
-	e.lookPath = missingTool("gh")
-	var stdout, stderr bytes.Buffer
-	if code := e.run([]string{"status"}, &stdout, &stderr); code != 1 {
-		t.Fatalf("exit code = %d, want 1", code)
-	}
-	want := "bot-sessions status: gh is not installed; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n"
-	if got := stderr.String(); got != want {
-		t.Errorf("stderr = %q, want %q", got, want)
-	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty", stdout.String())
+	text := "Ready to plan\n  #11  unplanned  Eleven\nReady to review\n  #9   PR #30     Nine\n"
+	byPR := "PR #30 closes #9\nReady to review\n  #9  PR #30  Nine\n"
+	for _, tc := range []struct {
+		name string
+		args func(wt string) []string
+		want func(out string) bool
+	}{
+		{"status", func(string) []string { return []string{"status"} }, func(out string) bool { return out == text }},
+		{"markdown", func(string) []string { return []string{"status", "--md"} }, func(out string) bool {
+			return out == "## Ready to plan\n\n- #11 Eleven (unplanned)\n\n## Ready to review\n\n- #9 Nine (PR #30)\n"
+		}},
+		{"pull request", func(string) []string { return []string{"status", "30"} }, func(out string) bool { return out == byPR }},
+		{"pull request range", func(string) []string { return []string{"status", "--prs-only", "25:35"} }, func(out string) bool { return out == byPR }},
+		{"range", func(string) []string { return []string{"status", "9:11"} }, func(out string) bool { return out == text }},
+		{"linked worktree", func(wt string) []string { return []string{"-C", wt, "status"} }, func(out string) bool { return out == text }},
+		{"watch", func(string) []string { return []string{"status", "--watch"} }, func(out string) bool {
+			return strings.Contains(out, "The local copy of github.com/o/r was refreshed at") && strings.HasSuffix(out, "\n\n"+text)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, wt := localStatusEnv(t, "https://github.com/o/r.git")
+			fillStatusCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"})
+			setTerminal(t, e, false)
+			e.sleep = func(context.Context, time.Duration) bool { return false }
+			var gitCalls [][]string
+			e.git.Command = func(_ context.Context, _ string, args ...string) *exec.Cmd {
+				gitCalls = append(gitCalls, args)
+				return helperCommand("stderr", "tests run no git")
+			}
+			failGitHub(t, e)
+			e.runGh = func(_ *env, args ...string) ([]byte, error) {
+				t.Errorf("ran gh %v", args)
+				return nil, errors.New("tests run no gh")
+			}
+			e.lookPath = func(file string) (string, error) {
+				t.Errorf("looked up %s", file)
+				return "", errors.New("tests look up no program")
+			}
+			e.toolVersion = func(_ *env, name string) (vers.Info, error) {
+				t.Errorf("read %s's version", name)
+				return vers.Info{}, errors.New("tests run no program")
+			}
+			e.ghAuth = func(*env) error {
+				t.Error("checked gh's sign-in")
+				return errors.New("tests run no gh")
+			}
+			e.sshHostname = func(alias string) string {
+				t.Errorf("resolved %s with ssh", alias)
+				return alias
+			}
+			e.startRefresher = func(*env) (int, time.Time, error) {
+				t.Error("started the background refresh")
+				return 0, time.Time{}, errors.New("tests start no background refresh")
+			}
+			var stdout, stderr bytes.Buffer
+			if code := e.run(tc.args(wt), &stdout, &stderr); code != 0 || !tc.want(stdout.String()) {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
+			}
+			if len(gitCalls) > 0 {
+				t.Errorf("ran git %q", gitCalls)
+			}
+			// The control: refresh runs git through the same stub.
+			fakeStatusTools(t, e)
+			e.run([]string{"refresh"}, io.Discard, io.Discard)
+			if len(gitCalls) == 0 {
+				t.Error("refresh ran no git through the stub")
+			}
+		})
 	}
 }
 
-func TestStatusReportsUnreadableVersion(t *testing.T) {
+func TestStatusLocalCopyErrors(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newRepo(t))
-	setPages(t, e)
-	e.goos = "darwin"
-	e.toolVersion = fakeVersionOutput("gh", "gh dev\n")
-	var stdout, stderr bytes.Buffer
-	if code := e.run([]string{"status"}, &stdout, &stderr); code != 1 {
-		t.Fatalf("exit code = %d, want 1", code)
-	}
-	if got, want := stderr.String(), "bot-sessions status: gh --version printed \"gh dev\", which lacks a version number; update it with: brew upgrade gh\n"; got != want {
-		t.Errorf("stderr = %q, want %q", got, want)
-	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty", stdout.String())
+	for _, tc := range []struct {
+		name, want string
+		fill       func(t *testing.T, e *env)
+	}{
+		{"missing", "bot-sessions status: the local copy lacks o/r; run bot-sessions refresh\n", func(*testing.T, *env) {}},
+		{"tracked and unfilled", "bot-sessions status: the local copy lacks github.com/o/r; run bot-sessions refresh\n", func(t *testing.T, e *env) {
+			if err := openTestCopy(t, e).Track(ghcopy.Repo{Host: "github.com", Name: "o/r"}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := localStatusEnv(t, "https://github.com/o/r.git")
+			tc.fill(t, e)
+			var stdout, stderr bytes.Buffer
+			if code := e.run([]string{"status"}, &stdout, &stderr); code != 1 || stderr.String() != tc.want || stdout.Len() != 0 {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and %q", code, stdout.String(), stderr.String(), tc.want)
+			}
+		})
 	}
 }
 
-func TestStatusReportsSignedOutGh(t *testing.T) {
+func TestStatusNumberMissingFromCopy(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newRepo(t))
-	setPages(t, e)
-	e.ghAuth = ghSignedOut
+	e, _ := localStatusEnv(t, "https://github.com/o/r.git")
+	fillStatusCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"})
+	failGitHub(t, e)
 	var stdout, stderr bytes.Buffer
-	if code := e.run([]string{"status"}, &stdout, &stderr); code != 1 {
-		t.Fatalf("exit code = %d, want 1", code)
+	code := e.run([]string{"status", "11", "12"}, &stdout, &stderr)
+	if want := "bot-sessions status: #12 is not an open issue in this repository\n"; code != 2 || stderr.String() != want {
+		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr.String(), want)
 	}
-	if got, want := stderr.String(), "bot-sessions status: gh is signed out; run: gh auth login\n"; got != want {
-		t.Errorf("stderr = %q, want %q", got, want)
+}
+
+func TestStatusNoticesStoppedRefresh(t *testing.T) {
+	t.Parallel()
+	for _, running := range []bool{false, true} {
+		e, _ := localStatusEnv(t, "https://github.com/o/r.git")
+		fillStatusCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"})
+		if running {
+			path, err := e.copyPath(refreshLock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unlock, busy, err := tryLock(path)
+			if err != nil || busy {
+				t.Fatalf("tryLock = %v, %v", busy, err)
+			}
+			t.Cleanup(unlock)
+		}
+		var notices bytes.Buffer
+		e.notices = &notices
+		// Pull request #30 makes status read the copy twice.
+		out := runStatusOK(t, e, "30")
+		want := ""
+		if !running {
+			want = "bot-sessions: the background refresh isn't running, so the local copy stays as it is; run bot-sessions refresh to start it\n"
+		}
+		if notices.String() != want || out != "PR #30 closes #9\nReady to review\n  #9  PR #30  Nine\n" {
+			t.Errorf("running %v: notices = %q, stdout = %q, want %q and #9", running, notices.String(), out, want)
+		}
 	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty", stdout.String())
+}
+
+func TestStatusNamesRepositoryFromCopy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, url, want string
+	}{
+		{"SSH alias", "git@github-work:o/r.git", "github.com/o/r"},
+		{"same host first", "git@ghe.example.com:o/r.git", "ghe.example.com/o/r"},
+		{"ssh.github.com", "ssh://git@ssh.github.com:443/o/r.git", "github.com/o/r"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := localStatusEnv(t, tc.url)
+			e.sshHostname = func(alias string) string {
+				t.Errorf("resolved %s with ssh", alias)
+				return alias
+			}
+			for _, host := range []string{"github.com", "ghe.example.com"} {
+				fillCopy(t, e, ghcopy.Repo{Host: host, Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN", Title: host + "/o/r", Labels: []string{gh.ReadyLabel}})
+			}
+			if got, want := statusLine(t, runStatusOK(t, e), 1), "#1 unplanned "+tc.want; got != want {
+				t.Errorf("row = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
 func TestStatusReadsUpstreamRepository(t *testing.T) {
 	t.Parallel()
-	dir := newRepo(t)
-	e := testEnv(t, dir)
-	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
-	setPages(t, e, repoPage(t, issue(1)))
-	e.ghRepo = defaultGhRepo
-	var repos []string
-	inner := e.loadRepo
-	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
-		_, repo, err := le.ghRepo(le, root, remote)
-		if err != nil {
-			return gh.Repo{}, err
-		}
-		repos = append(repos, repo)
-		return inner(le, ctx, root, remote)
+	e, _ := localStatusEnv(t, "https://github.com/o/r.git")
+	mustGit(t, e.dir, "remote", "add", "upstream", "https://github.com/o/u.git")
+	for _, name := range []string{"o/r", "o/u"} {
+		fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: name}, ghcopy.Item{Number: 1, State: "OPEN", Title: name, Labels: []string{gh.ReadyLabel}})
 	}
-	runStatusOK(t, e)
-	if got := strings.Join(repos, ","); got != "github.com/o/u" {
-		t.Errorf("repositories = %q, want github.com/o/u", got)
+	if got, want := statusLine(t, runStatusOK(t, e), 1), "#1 unplanned o/u"; got != want {
+		t.Errorf("row = %q, want %q", got, want)
 	}
 }
 
@@ -2119,7 +2249,9 @@ func TestStatusUnblockedNoMatch(t *testing.T) {
 func TestStatusWatchRedrawsWhenCopyChanges(t *testing.T) {
 	t.Parallel()
 	for _, changed := range []bool{true, false} {
-		e := testEnv(t, newRepo(t))
+		dir := newRepo(t)
+		mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+		e := testEnv(t, dir)
 		pages := [][]byte{repoPage(t, issue(1))}
 		if changed {
 			pages = append(pages, repoPage(t, issue(1), issue(2)))
@@ -2168,7 +2300,9 @@ func TestStatusWatchRedrawsWhenCopyChanges(t *testing.T) {
 
 func TestStatusWatchFailedRefreshWaitsForNextChange(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newRepo(t))
+	dir := newRepo(t)
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+	e := testEnv(t, dir)
 	setPages(t, e, repoPage(t, issue(1)))
 	inner, loads := e.loadRepo, 0
 	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {

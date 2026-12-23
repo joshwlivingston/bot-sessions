@@ -790,7 +790,7 @@ func stepPrefix(args []string) string {
 // startRoot returns the main worktree. Plan files are gitignored, so they
 // live in the main worktree only.
 func (e *env) startRoot() (string, error) {
-	worktrees, err := e.git.WorktreePaths(e.dir)
+	worktrees, err := e.worktreePaths()
 	if err != nil {
 		return "", err
 	}

@@ -181,7 +181,7 @@ func (c endChecks) HasSession(n int) bool {
 // endRemote is the main worktree and its upstream remote, which the pull
 // request lookup reads.
 func (e *env) endRemote() (root, remote string, err error) {
-	worktrees, err := e.git.WorktreePaths(e.dir)
+	worktrees, err := e.worktreePaths()
 	if err != nil {
 		return "", "", err
 	}

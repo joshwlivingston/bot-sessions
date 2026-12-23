@@ -32,7 +32,7 @@ func newStatusCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(statusUsage, "bot-sessions "),
 		Short:       summary,
 		Long:        summary + "\n\n" + statusHelp,
-		Annotations: withoutApproval(toolsAnnotation("git", "gh")),
+		Annotations: withoutApproval(nil),
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
 		opts.intervalSet = cmd.Flags().Changed("interval")
@@ -57,7 +57,7 @@ func newStatusCmd(e *env) *cobra.Command {
 const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [--all | N...]"
 
 // statusHelp explains the numbers that status accepts.
-const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready to plan and Ready to build list only issues with the " + gh.ReadyLabel + " label. Not ready lists the open issues without it that lack a running session, an open pull request and blockers. A running session whose issue has closed shows under its step, with a note that names bot-sessions end N."
+const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready to plan and Ready to build list only issues with the " + gh.ReadyLabel + " label. Not ready lists the open issues without it that lack a running session, an open pull request and blockers. A running session whose issue has closed shows under its step, with a note that names bot-sessions end N.\n\nstatus reads only the local copy of GitHub and the files in the clone, and starts no other program. It lists only the sessions that bot-sessions recorded. When the background refresh is stopped, status says so and names bot-sessions refresh, which starts it."
 
 type statusOptions struct {
 	md, watch bool
@@ -72,6 +72,7 @@ type statusOptions struct {
 }
 
 func (e *env) runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int {
+	e.localOnly = true
 	if opts.blockedBy != "" {
 		n, err := strconv.Atoi(opts.blockedBy)
 		if err != nil || n < 1 {
@@ -520,7 +521,7 @@ type stamp struct {
 // repository, or the copy fails to open, each stamp is unread.
 func (e *env) watchedCopy() (read func() stamp, closeCopy func()) {
 	none := func() stamp { return stamp{} }
-	worktrees, err := e.git.WorktreePaths(e.dir)
+	worktrees, err := e.worktreePaths()
 	if err != nil {
 		return none, func() {}
 	}
@@ -586,7 +587,7 @@ func (e *env) refresh(ctx context.Context, spin func(string)) ([]*item, error) {
 // status reads the repository's open issues and pull requests from the local copy
 // and its plan files from disk.
 func (e *env) status(ctx context.Context) ([]*item, error) {
-	worktrees, err := e.git.WorktreePaths(e.dir)
+	worktrees, err := e.worktreePaths()
 	if err != nil {
 		return nil, err
 	}

@@ -61,7 +61,7 @@ func (e *env) failRecord(worktree string, pid int, reason string) error {
 // defaultSessionsDir holds the records in the Git common directory, which every
 // worktree shares and Git never commits.
 func defaultSessionsDir(e *env) (string, error) {
-	dir, err := e.git.CommonDir(e.dir)
+	dir, err := e.commonDir()
 	if err != nil {
 		return "", err
 	}
