@@ -6,12 +6,12 @@
 
 - `bot-sessions N` runs issue N's next workflow step, and `bot-sessions continue` is gone. Replace `bot-sessions continue` with `bot-sessions` in your commands and scripts ([#502](https://github.com/joshwlivingston/bot-sessions/issues/502)).
 - `bot-sessions issue` files an issue, and `bot-sessions draft` opens the draft session. `bot-sessions issue create` and `bot-sessions issue draft` are gone. Replace `bot-sessions issue create` with `bot-sessions issue`, and `bot-sessions issue draft` with `bot-sessions draft`, in your commands and scripts ([#565](https://github.com/joshwlivingston/bot-sessions/issues/565)).
-- A workflow runs in Claude Code or Codex CLI, and `review-branch` chooses the reviewer for both roborev reviews on its own. `--claude-args` and `--roborev-args` are gone. Replace `--claude-args` with `--agent-args`, and `--roborev-args` with `--reviewer-args`, in your commands and scripts ([#577](https://github.com/joshwlivingston/bot-sessions/issues/577)).
+- A workflow runs in Claude Code or Codex CLI, and `review-branch` chooses the agent for both roborev reviews apart from the workflow's agent. `--claude-args` and `--roborev-args` are gone. Replace `--claude-args` with `--agent-args`, and `--roborev-args` with `--reviewer-args`, in your commands and scripts ([#577](https://github.com/joshwlivingston/bot-sessions/issues/577)).
 - A build starts only from the plan that `bot-sessions render-plan N` rendered from `plans/N.json`, and refuses a hand-written or edited `plans/N.draft.md`. Write each unbuilt plan as `plans/N.json` and run `bot-sessions render-plan N` before you start its build ([#613](https://github.com/joshwlivingston/bot-sessions/issues/613)).
 - bot-sessions calls Claude Code and Codex CLI agents. `--agent` chooses the agent, `--agent-args` passes its flags, and `review-branch --reviewer-agent` chooses roborev's reviewer ([#629](https://github.com/joshwlivingston/bot-sessions/issues/629)).
-- A session runs each protected bot-sessions command through the run tool of the bot-sessions MCP server, and the approval prompt asks only before those calls. A protected command run from a session's shell refuses and names the run tool. Run `bot-sessions opt-in` again in each repository that ran it before. It replaces the shell hook in `.claude/settings.json` with the run tool's hook, and adds the server to `.mcp.json` ([#681](https://github.com/joshwlivingston/bot-sessions/issues/681)).
+- A session runs each protected bot-sessions command through the bot-sessions MCP server's run tool, and the approval prompt asks only before those calls. A protected command run from a session's shell refuses and names the run tool. Run `bot-sessions opt-in` again in each repository that ran it before. It replaces the shell hook in `.claude/settings.json` with the run tool's hook, and adds the server to `.mcp.json` ([#681](https://github.com/joshwlivingston/bot-sessions/issues/681)).
 - `bot-sessions replan N` starts issue N over, and the run tool asks before it every time. `restart --fresh` is gone. Replace `bot-sessions restart N --fresh` with `bot-sessions replan N` in your commands and scripts ([#702](https://github.com/joshwlivingston/bot-sessions/issues/702)).
-- `bot-sessions test --draft` opens a draft session that runs the tests itself and drafts an issue from the failures, however long their output is. `--draft` refuses `--watch`. Drop `--watch` from each `bot-sessions test --draft` command ([#719](https://github.com/joshwlivingston/bot-sessions/issues/719)).
+- `bot-sessions test --draft` opens a draft session that runs the tests itself and drafts an issue from the failures, at any output length. `--draft` refuses `--watch`. Drop `--watch` from each `bot-sessions test --draft` command ([#719](https://github.com/joshwlivingston/bot-sessions/issues/719)).
 
 ### Features
 
@@ -47,11 +47,11 @@
 - Only people with write access to a repository choose the issues that sessions work on, by adding the `bot-sessions` label. Sessions quote text from anyone else as data ([#206](https://github.com/joshwlivingston/bot-sessions/issues/206)).
 - Each bot-sessions command declares whether it runs without approval, and the run tool reads that declaration ([#501](https://github.com/joshwlivingston/bot-sessions/issues/501)).
 - A plan, build or review session ends itself with `bot-sessions end N` after its issue is closed ([#533](https://github.com/joshwlivingston/bot-sessions/issues/533)).
-- A draft session that hands off to `bot-sessions plan N` closes after its last turn, and the plan session starts on its own ([#539](https://github.com/joshwlivingston/bot-sessions/issues/539)).
+- A draft session that hands off to `bot-sessions plan N` closes after its last turn, and the plan session starts without a step from the maintainer ([#539](https://github.com/joshwlivingston/bot-sessions/issues/539)).
 - The run tool denies a command that sends a title or body while the chat lacks it, and asks the agent to show the draft ([#540](https://github.com/joshwlivingston/bot-sessions/issues/540)).
 - `bot-sessions status` and the plan stale check share one check, which finds each change that an outside author makes to an issue ([#546](https://github.com/joshwlivingston/bot-sessions/issues/546)).
 - `bot-sessions merge` requires both branch reviews, of the diff and of the pull request's title and body, to be done and closed ([#554](https://github.com/joshwlivingston/bot-sessions/issues/554)).
-- The tests pass on `main` with the `bot-sessions` label and the build session's submit ([#562](https://github.com/joshwlivingston/bot-sessions/issues/562)).
+- The tests cover the `bot-sessions` label and the build session's submit, and pass on `main` ([#562](https://github.com/joshwlivingston/bot-sessions/issues/562)).
 - A draft session can end without filing an issue, and `bot-sessions N` moves past it ([#569](https://github.com/joshwlivingston/bot-sessions/issues/569)).
 - A session previews the next workflow step with `--dry-run` without an approval prompt ([#587](https://github.com/joshwlivingston/bot-sessions/issues/587)).
 - Codex sessions start, and an error names each missing hook and the reason it went unmatched ([#593](https://github.com/joshwlivingston/bot-sessions/issues/593)).
@@ -73,7 +73,7 @@
 - The macOS check passes golangci-lint, and bot-sessions still names each process by its full path on macOS ([#642](https://github.com/joshwlivingston/bot-sessions/issues/642)).
 - A protected command that the maintainer approves in a Codex session opened directly runs once ([#644](https://github.com/joshwlivingston/bot-sessions/issues/644)).
 - Codex sessions start on Windows within the cmd.exe command-line limit, and a failed start removes its worktree and draft file ([#647](https://github.com/joshwlivingston/bot-sessions/issues/647)).
-- The CI run on `main` passes on Linux, macOS and Windows after the failure at 285a776 ([#654](https://github.com/joshwlivingston/bot-sessions/issues/654)).
+- The tests that failed on `main` at 285a776 pass on Linux, macOS and Windows ([#654](https://github.com/joshwlivingston/bot-sessions/issues/654)).
 - A failed Codex draft start stops the sandbox setup helper and removes its worktree ([#655](https://github.com/joshwlivingston/bot-sessions/issues/655)).
 - `bot-sessions end` inside a session hands off that session only when the command names it ([#656](https://github.com/joshwlivingston/bot-sessions/issues/656)).
 - The queue opens a review session for a reviewed pull request instead of merging it ([#658](https://github.com/joshwlivingston/bot-sessions/issues/658)).
@@ -89,10 +89,10 @@
 - `bot-sessions queue --all` queues every selected issue after approval through the run tool ([#705](https://github.com/joshwlivingston/bot-sessions/issues/705)).
 - `bot-sessions show` shows plans, as it shows titles and bodies ([#715](https://github.com/joshwlivingston/bot-sessions/issues/715)).
 - In Claude Code, `bot-sessions show` returns the draft to the agent, which copies it into chat as rendered Markdown ([#716](https://github.com/joshwlivingston/bot-sessions/issues/716)).
-- The run tool accepts a plan, title or body that the chat shows earlier in the turn, however late Claude Code writes it to the transcript ([#721](https://github.com/joshwlivingston/bot-sessions/issues/721)).
+- The run tool accepts a plan, title or body that the chat shows earlier in the turn, even when Claude Code writes it to the transcript late ([#721](https://github.com/joshwlivingston/bot-sessions/issues/721)).
 - The run tool's denial of `bot-sessions submit N` names the full path of `plans/N.pr.md` and the reason bot-sessions can't use it ([#722](https://github.com/joshwlivingston/bot-sessions/issues/722)).
 - `bot-sessions draft` and `bot-sessions test --draft` open a draft session from a Claude Code session that bot-sessions didn't start ([#725](https://github.com/joshwlivingston/bot-sessions/issues/725)).
-- The CI run on `main` passes on Linux, macOS and Windows after the failure at cb92f4a ([#726](https://github.com/joshwlivingston/bot-sessions/issues/726)).
+- The tests that failed on `main` at cb92f4a pass on Linux, macOS and Windows ([#726](https://github.com/joshwlivingston/bot-sessions/issues/726)).
 - The root command's help golden files list `--auto` and auto mode, and the CI run on `main` passes on Linux and Windows ([#729](https://github.com/joshwlivingston/bot-sessions/issues/729)).
 
 ### Documentation
@@ -104,7 +104,7 @@
 
 ### Refactoring
 
-- One agent interface holds each difference between Claude Code and Codex CLI ([#595](https://github.com/joshwlivingston/bot-sessions/issues/595)).
+- Claude Code and Codex CLI implement one agent interface, which names each job that differs between them ([#595](https://github.com/joshwlivingston/bot-sessions/issues/595)).
 
 ### CI
 
