@@ -123,6 +123,29 @@ func (e *env) loadSessions() ([]session.Session, error) {
 	return readSessions(dir)
 }
 
+// loadSessionsAndQueue returns the records and the queue, as loadSessions
+// and loadQueue do, under one lock.
+func (e *env) loadSessionsAndQueue() ([]session.Session, queueState, error) {
+	dir, err := e.sessionsDir(e)
+	if err != nil {
+		return nil, queueState{}, err
+	}
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil, queueState{}, nil
+	}
+	unlock, err := e.lockSessions(dir)
+	if err != nil {
+		return nil, queueState{}, err
+	}
+	defer unlock()
+	records, err := readSessions(dir)
+	if err != nil {
+		return nil, queueState{}, err
+	}
+	q, err := readQueue(dir)
+	return records, q, err
+}
+
 // lockSessions waits for the lock file's lock. The file stays in place, and
 // the system frees the lock when its holder exits, so a crash never leaves
 // the records locked.

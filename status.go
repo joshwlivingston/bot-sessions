@@ -612,7 +612,7 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 		at, ok := saved[planFile(n)]
 		return at, ok
 	}
-	records, err := e.loadSessions()
+	records, q, err := e.loadSessionsAndQueue()
 	if err != nil {
 		return nil, err
 	}
@@ -635,10 +635,6 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 		return nil, err
 	}
 	items = append(items, closed...)
-	q, err := e.loadQueue()
-	if err != nil {
-		return nil, err
-	}
 	for _, it := range items {
 		it.failed = failed[it.Number]
 		it.queued = slices.Contains(q.Issues, it.Number)
