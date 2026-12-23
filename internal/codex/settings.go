@@ -33,7 +33,6 @@ type hook struct {
 type settings struct {
 	Config struct {
 		Features map[string]any
-		Reviewer string `json:"approvals_reviewer"`
 		// Permissions names the permissions profile that the session runs
 		// with, such as ":workspace".
 		Permissions string `json:"default_permissions"`
@@ -333,49 +332,52 @@ type options struct {
 	// profile holds the profile option, such as -p, with its value.
 	// Codex's app server refuses it.
 	profile []string
-	// sandbox is the value of -s or --sandbox, or "" without one.
-	// --dangerously-bypass-approvals-and-sandbox or --yolo makes it
-	// "danger-full-access".
-	sandbox string
-	// sandboxArgs lists the indexes of the sandbox options and their
-	// values.
-	sandboxArgs []int
 }
+
+// approveForMe lists the overrides that Codex CLI expands --approve-for-me
+// into, besides approvals_reviewer, which Codex deprecates as a -c
+// override. The app server lacks the flag, and reads the session's sandbox
+// from these overrides instead. Codex adds them to the -c overrides, as
+// SharedCliOptions.take_auto_review_config_overrides in
+// codex-rs/utils/cli/src/shared_options.rs shows, so the session's
+// default_permissions still wins over their sandbox_mode, as it does over
+// any sandbox_mode. Codex adds them after the command line's own -c
+// options, so a -c option for either key would read differently here than
+// in the session, and configFlags refuses it.
+var approveForMe = []string{"-c", `sandbox_mode="workspace-write"`, "-c", `approval_policy="on-request"`}
 
 // configFlags returns the options in args that change Codex's settings. The
 // prompt and ordinary agent options stay on the interactive CLI.
 func configFlags(args []string) (o options, err error) {
-	bypass := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
 			break
 		}
-		if len(arg) > 2 && slices.Contains([]string{"-c", "-p", "-C", "-s"}, arg[:2]) && arg[2] != '=' {
+		if len(arg) > 2 && slices.Contains([]string{"-c", "-p", "-C", "-s", "-a"}, arg[:2]) && arg[2] != '=' {
 			arg = arg[:2] + "=" + arg[2:]
 		}
 		key, value, inline := strings.Cut(arg, "=")
 		switch key {
-		case "--dangerously-bypass-approvals-and-sandbox", "--yolo":
-			bypass = true
+		case "--approve-for-me":
+			o.flags = append(o.flags, approveForMe...)
+		case "-s", "--sandbox", "-a", "--ask-for-approval", "--dangerously-bypass-approvals-and-sandbox", "--yolo":
+			return options{}, fmt.Errorf("the Codex option %s conflicts with --approve-for-me, which every bot-sessions Codex session starts with", key)
 		case "--dangerously-bypass-hook-trust", "--remote", "--cd", "-C":
 			return options{}, fmt.Errorf("the Codex option %s conflicts with session hook verification", key)
-		case "-c", "--config", "--enable", "--disable", "--profile", "-p", "-s", "--sandbox":
-			option, at := []string{arg}, []int{i}
+		case "-c", "--config", "--enable", "--disable", "--profile", "-p":
+			option := []string{arg}
 			if !inline {
 				i++
 				if i >= len(args) {
 					return options{}, fmt.Errorf("%s needs a value", arg)
 				}
 				value = args[i]
-				option, at = append(option, value), append(at, i)
+				option = append(option, value)
 			}
 			switch key {
 			case "--profile", "-p":
 				o.profile = append(o.profile, option...)
-			case "-s", "--sandbox":
-				o.sandbox = value
-				o.sandboxArgs = append(o.sandboxArgs, at...)
 			default:
 				o.flags = append(o.flags, option...)
 			}
@@ -384,12 +386,11 @@ func configFlags(args []string) (o options, err error) {
 				switch strings.TrimSpace(strings.Split(field, ".")[0]) {
 				case "hooks", "approvals_reviewer", "mcp_servers", "shell_environment_policy":
 					return options{}, fmt.Errorf("the Codex setting %s conflicts with session approval", field)
+				case "sandbox_mode", "approval_policy":
+					return options{}, fmt.Errorf("the Codex setting %s conflicts with --approve-for-me, which every bot-sessions Codex session starts with", field)
 				}
 			}
 		}
-	}
-	if bypass {
-		o.sandbox, o.sandboxArgs = "danger-full-access", nil
 	}
 	return o, nil
 }
@@ -525,7 +526,7 @@ func CheckSandbox(dir, root string, folders []string) (checked []string, err err
 }
 
 func checkSandbox(dir, root string, folders []string, goos string, read func(string, []string) (settings, error), probe func(dir string, flags, own []string, profile string, folders []string, file string) error) error {
-	current, err := read(dir, nil)
+	current, err := read(dir, approveForMe)
 	if err != nil {
 		return err
 	}
@@ -533,7 +534,7 @@ func checkSandbox(dir, root string, folders []string, goos string, read func(str
 	if err != nil {
 		return err
 	}
-	b, err := sandboxBase(layers, "", dir, root, goos)
+	b, err := sandboxBase(layers, dir, root, goos)
 	if err != nil {
 		return err
 	}
@@ -541,8 +542,9 @@ func checkSandbox(dir, root string, folders []string, goos string, read func(str
 		return b.access
 	}
 	const name = "bot_sessions_check"
-	flags, profile := permissionFlags(name, b, folders)
-	if len(flags) > 0 {
+	permissions, profile := permissionFlags(name, b, folders)
+	flags := slices.Concat(approveForMe, permissions)
+	if len(permissions) > 0 {
 		final, err := read(dir, flags)
 		if err != nil {
 			return err
@@ -610,27 +612,25 @@ func userFile(layers []sandboxLayer) string {
 	return filepath.Join(home, "config.toml")
 }
 
-// sandboxBase resolves the session's sandbox from the -s option's value
-// flag, the config layers, highest first, and the project trust of
-// worktree and root, the main worktree, as Codex does on goos.
-func sandboxBase(layers []sandboxLayer, flag, worktree, root, goos string) (base, error) {
-	mode, source := flag, "-s "+flag
-	access := &agent.AccessError{Cause: "Codex starts the session read-only because of -s read-only.", Fix: "Remove -s read-only from the Codex command, or use -s workspace-write."}
-	if flag == "" {
-		if p, l := first(layers, func(l sandboxLayer) *string { return l.Permissions }); p != nil {
-			if *p == ":read-only" {
-				return base{parent: *p, access: readOnly(l, "default_permissions", `Set default_permissions = ":workspace", or remove the line.`)}, nil
-			}
-			return base{parent: *p}, nil
+// sandboxBase resolves the session's sandbox from the config layers,
+// highest first, and the project trust of worktree and root, the main
+// worktree, as Codex does on goos.
+func sandboxBase(layers []sandboxLayer, worktree, root, goos string) (base, error) {
+	var mode, source string
+	var access *agent.AccessError
+	if p, l := first(layers, func(l sandboxLayer) *string { return l.Permissions }); p != nil {
+		if *p == ":read-only" {
+			return base{parent: *p, access: readOnly(l, "default_permissions", `Set default_permissions = ":workspace", or remove the line.`)}, nil
 		}
-		if m, l := first(layers, func(l sandboxLayer) *string { return l.Sandbox }); m != nil {
-			mode, source = *m, "sandbox_mode = "+quote(*m)
-			access = readOnly(l, "sandbox_mode", `Set sandbox_mode = "workspace-write".`)
-		} else if folder := trusted(layers, goos, worktree, root); folder != "" {
-			mode, source = "workspace-write", "the trust_level for "+folder
-		} else {
-			return base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex runs an untrusted project read-only.", File: userFile(layers), Fix: "Add these lines:\n  [projects.'" + root + "']\n  trust_level = \"trusted\""}}, nil
-		}
+		return base{parent: *p}, nil
+	}
+	if m, l := first(layers, func(l sandboxLayer) *string { return l.Sandbox }); m != nil {
+		mode, source = *m, "sandbox_mode = "+quote(*m)
+		access = readOnly(l, "sandbox_mode", `Set sandbox_mode = "workspace-write".`)
+	} else if folder := trusted(layers, goos, worktree, root); folder != "" {
+		mode, source = "workspace-write", "the trust_level for "+folder
+	} else {
+		return base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex runs an untrusted project read-only.", File: userFile(layers), Fix: "Add these lines:\n  [projects.'" + root + "']\n  trust_level = \"trusted\""}}, nil
 	}
 	switch mode {
 	case "read-only":
@@ -890,7 +890,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 		return nil, err
 	}
 	if len(folders) > 0 {
-		b, err := sandboxBase(layers, o.sandbox, dir, root, runtime.GOOS)
+		b, err := sandboxBase(layers, dir, root, runtime.GOOS)
 		if err != nil {
 			return nil, err
 		}
@@ -899,13 +899,6 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 		}
 		permissions, profile = permissionFlags(name, b, folders)
 		flags = append(flags, permissions...)
-		// -s overrides default_permissions, which drops the draft folders.
-		if o.sandbox == "workspace-write" {
-			argv = slices.Clone(argv)
-			for _, i := range slices.Backward(o.sandboxArgs) {
-				argv = slices.Delete(argv, i+1, i+2)
-			}
-		}
 	}
 	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection",default_tools_approval_mode="approve"}`)
 	required := approvalHooks(name)
@@ -918,9 +911,6 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 	}
 	required = append(required, rulesRequired...)
 	flags, err = configure(dir, flags, state, required, inspect, func(final settings) error {
-		if err := checkReviewer(final.Config.Reviewer); err != nil {
-			return err
-		}
 		if len(permissions) > 0 && final.Config.Permissions != name {
 			return replaced(final.Layers, name)
 		}
@@ -989,16 +979,6 @@ func disableRepoApproval(s settings) (flags, state []string, err error) {
 	return flags, state, nil
 }
 
-// checkReviewer refuses a reviewer other than the maintainer. Codex reports
-// an unset approvals_reviewer as empty, and its default sends approvals to
-// the user.
-func checkReviewer(reviewer string) error {
-	if reviewer == "" || reviewer == "user" {
-		return nil
-	}
-	return fmt.Errorf("approvals_reviewer is %q, and Codex sends approvals to it; set approvals_reviewer = \"user\" in config.toml, or remove the setting, and check managed settings", reviewer)
-}
-
 // CheckHooks loads the hooks that a session in dir needs, as Settings does,
 // without the sandbox probe, the private approval server's check and a
 // thread. self is the bot-sessions program. problems explains each problem
@@ -1038,9 +1018,6 @@ func checkHooks(dir, self string, rules map[string]string, calls []string, ident
 	required = append(required, rulesRequired...)
 	// The private approval server's check needs a running session.
 	verify := func(final settings) error {
-		if err := checkReviewer(final.Config.Reviewer); err != nil {
-			return err
-		}
 		return verifyRepoHooks(final, rules, identify, missing)
 	}
 	if _, err := configure(dir, flags, state, required, read, verify); err != nil {

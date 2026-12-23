@@ -707,7 +707,7 @@ func TestQueueRefreshAgentArgs(t *testing.T) {
 	}
 	for _, tab := range *tabs {
 		i := slices.Index(tab, "codex")
-		if i < 0 || len(tab) < i+5 || !slices.Equal(tab[i:i+5], []string{"codex", "-c", "tui.terminal_title=[]", "--add-dir", "my dir"}) {
+		if i < 0 || len(tab) < i+6 || !slices.Equal(tab[i:i+6], []string{"codex", "--approve-for-me", "-c", "tui.terminal_title=[]", "--add-dir", "my dir"}) {
 			t.Errorf("tab %q", tab)
 		}
 	}

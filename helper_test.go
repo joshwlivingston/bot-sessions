@@ -426,6 +426,7 @@ func fakeCodexConfig(args []string) {
 	}
 	var hooks []map[string]any
 	var defaultPermissions any
+	flagLayer := map[string]any{}
 	permissions := map[string]map[string]any{}
 	var name string
 	servers := map[string]any{}
@@ -434,18 +435,18 @@ func fakeCodexConfig(args []string) {
 		trust = "trusted"
 	}
 	problem := os.Getenv("BOT_SESSIONS_HOOK_FAILURE")
-	var reviewer any
 	switch problem {
 	case "trust":
 		trust = "untrusted"
-	case "reviewer":
-		reviewer = "auto_review"
 	case "permissions":
 		// Managed settings replace the session's default_permissions.
 		defaultPermissions = ":read-only"
 	}
 	for _, arg := range args {
 		key, definition, _ := strings.Cut(arg, "=")
+		if key == "sandbox_mode" {
+			flagLayer[key] = json.RawMessage(definition)
+		}
 		if key == "default_permissions" && problem != "permissions" {
 			defaultPermissions = json.RawMessage(definition)
 		}
@@ -486,7 +487,7 @@ func fakeCodexConfig(args []string) {
 		case "initialized":
 			continue
 		case "config/read":
-			result["config"] = map[string]any{"approvals_reviewer": reviewer, "mcp_servers": servers, "default_permissions": defaultPermissions, "permissions": permissions}
+			result["config"] = map[string]any{"mcp_servers": servers, "default_permissions": defaultPermissions, "permissions": permissions}
 			user := map[string]any{"projects": map[string]any{req.Params.Cwd: map[string]string{"trust_level": "trusted"}}, "windows": map[string]string{"sandbox": "elevated"}}
 			if v := os.Getenv("BOT_SESSIONS_FAKE_CODEX_USER"); v != "" {
 				user = nil
@@ -496,7 +497,7 @@ func fakeCodexConfig(args []string) {
 				}
 			}
 			result["layers"] = []any{
-				map[string]any{"name": map[string]string{"type": "sessionFlags"}, "config": map[string]any{}},
+				map[string]any{"name": map[string]string{"type": "sessionFlags"}, "config": flagLayer},
 				map[string]any{"name": map[string]string{"type": "user", "file": filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")}, "config": user},
 			}
 		case "hooks/list":
