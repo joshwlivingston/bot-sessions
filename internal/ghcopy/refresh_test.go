@@ -147,6 +147,11 @@ func (h *hub) feed(r Repo, feed, etag, body, next string) {
 		answer = fmt.Sprintf("HTTP/2.0 200 OK\r\nEtag: %s\r\n\r\n%s", next, body)
 	}
 	h.answers[feedURL(r, feed)+"|"+etag] = answer
+	h.save()
+}
+
+// save writes the answers file that the fake gh reads.
+func (h *hub) save() {
 	b, err := json.Marshal(h.answers)
 	if err != nil {
 		h.t.Fatal(err)
@@ -416,7 +421,6 @@ func TestTruncatedFeedFillsRepository(t *testing.T) {
 	// The fill saw an empty feed, so it saved no mark, and every entry is
 	// new. A second page holds more than one pass reads.
 	h.answers[feedURL(app, IssuesFeed)+"|e1"] = "HTTP/2.0 200 OK\r\nEtag: e2\r\nLink: <https://api.github.com/next>; rel=\"next\"\r\n\r\n" + `[{"number":2,"updated_at":"2026-01-01T00:00:00Z"}]`
-	// Setting lib's answer writes the answers file.
 	h.feed(lib, IssuesFeed, "e1", "", "")
 	h.pass()
 	if want := []string{"o/app:all"}; !reflect.DeepEqual(h.reads, want) {
@@ -453,7 +457,7 @@ func (h *hub) page(url, etag, body, next string) {
 		answer += "Link: <" + next + ">; rel=\"next\"\r\n"
 	}
 	h.answers[url+"|"+etag] = answer + "\r\n" + body
-	h.feed(lib, IssuesFeed, "e1", "", "")
+	h.save()
 }
 
 func TestIssuesFeedStopsAtPageWithOldEntries(t *testing.T) {
