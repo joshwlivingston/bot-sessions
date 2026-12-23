@@ -14,12 +14,17 @@ import (
 // Files reads git's own files for one repository, instead of starting git,
 // which takes 45 to 110 ms on Windows. OpenFiles reads the common directory
 // and the config once, and the methods reuse them. Paths have forward
-// slashes, as git prints them.
+// slashes, as git prints them. They keep the symbolic links and short names
+// of the folder that OpenFiles was given, because resolving them takes a
+// file system call for each folder in the path, and a read needs no
+// resolved path.
 type Files struct {
-	// Common is the absolute path to the Git common directory, as CommonDir
-	// prints it.
+	// Common is the absolute path to the Git common directory.
 	Common string
 	config configFile
+	// realCommon is Common without symbolic links, or "" before Holds needs
+	// it.
+	realCommon string
 }
 
 // errNotRepository is the error that OpenFiles returns for a folder outside
@@ -47,8 +52,7 @@ func commonDir(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// git prints the real path, without symbolic links.
-	if d, err = filepath.EvalSymlinks(d); err != nil {
+	if _, err := os.Stat(d); err != nil {
 		return "", err
 	}
 	for {
@@ -198,23 +202,45 @@ func (f *Files) mainOf() string {
 }
 
 // Holds reports whether dir is the top folder of one of the repository's
-// worktrees. It reads dir's .git and the commondir file that it names, and
-// resolves symbolic links only when the paths differ without them.
+// worktrees. For a linked worktree, it reads only dir's .git file in the
+// common case. It reads the commondir file that the .git file names, and
+// resolves symbolic links, only when the paths differ without them.
 func (f *Files) Holds(dir string) bool {
-	// A bare folder, or the common directory itself, lacks a .git and is
-	// no worktree.
-	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
-		return false
+	dotGit := filepath.Join(filepath.Clean(dir), ".git")
+	var common string
+	gitDir, err := readPointer(dotGit, "gitdir: ")
+	switch {
+	case err == nil:
+		// A linked worktree's gitdir is <common>/worktrees/<id>.
+		if filepath.Base(filepath.Dir(gitDir)) == "worktrees" && f.same(filepath.Dir(filepath.Dir(gitDir))) {
+			return true
+		}
+		if rel, err := readPointer(filepath.Join(gitDir, "commondir"), ""); err == nil {
+			common = rel
+		} else {
+			common = gitDir
+		}
+	default:
+		// A main worktree's .git is the common directory. A bare folder,
+		// or the common directory itself, lacks a .git and is no worktree.
+		if info, err := os.Stat(dotGit); err != nil || !info.IsDir() {
+			return false
+		}
+		common = dotGit
 	}
-	common, ok, err := commonDirAt(filepath.Clean(dir))
-	if !ok || err != nil {
-		return false
-	}
-	if equalPaths(common, f.Common) {
+	if f.same(common) {
 		return true
 	}
+	if f.realCommon == "" {
+		f.realCommon, _ = filepath.EvalSymlinks(filepath.FromSlash(f.Common))
+	}
 	real, err := filepath.EvalSymlinks(common)
-	return err == nil && equalPaths(real, f.Common)
+	return err == nil && f.realCommon != "" && equalPaths(real, f.realCommon)
+}
+
+// same reports whether common names f.Common without resolving links.
+func (f *Files) same(common string) bool {
+	return equalPaths(common, f.Common)
 }
 
 // equalPaths reports whether a and b name the same path, ignoring case on

@@ -425,6 +425,12 @@ func resolvedTempDir(t *testing.T) string {
 	return dir
 }
 
+// samePaths reports whether a and b list the same paths, as samePath
+// compares them. Files keeps links and short names that git resolves.
+func samePaths(a, b []string) bool {
+	return slices.EqualFunc(a, b, samePath)
+}
+
 // checkFiles compares each Files method with the git command that it
 // replaces, in dir.
 func checkFiles(t *testing.T, dir string) {
@@ -435,16 +441,16 @@ func checkFiles(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 	wantCommon, err := g.CommonDir(dir)
-	if err != nil || f.Common != wantCommon {
+	if err != nil || !samePath(f.Common, wantCommon) {
 		t.Errorf("OpenFiles(%s).Common = %q, want %q, %v", dir, f.Common, wantCommon, err)
 	}
 	wantPaths, wantErr := g.WorktreePaths(dir)
 	gotPaths, gotErr := f.WorktreePaths()
-	if !slices.Equal(gotPaths, wantPaths) || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
+	if !samePaths(gotPaths, wantPaths) || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
 		t.Errorf("WorktreePaths in %s = %q, %v, want %q, %v", dir, gotPaths, gotErr, wantPaths, wantErr)
 	}
 	gotMain, gotErr := f.MainWorktree()
-	if wantMain := strings.Join(wantPaths[:min(1, len(wantPaths))], ""); gotMain != wantMain || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
+	if wantMain := wantPaths[:min(1, len(wantPaths))]; !samePaths([]string{gotMain}[:len(wantMain)], wantMain) || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
 		t.Errorf("MainWorktree in %s = %q, %v, want %q, %v", dir, gotMain, gotErr, wantMain, wantErr)
 	}
 	wantRemotes, err := g.Remotes(dir)

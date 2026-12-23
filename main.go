@@ -664,9 +664,12 @@ func (e *env) enterDir(from string, dirs []string, status bool) (string, error) 
 		}
 	}
 	if status {
-		if _, err := git.OpenFiles(dir); err != nil {
+		f, err := git.OpenFiles(dir)
+		if err != nil {
 			return "", fmt.Errorf("-C %s: %v", dirs[len(dirs)-1], git.ErrNotRepository)
 		}
+		// Status reads the same files again for dir.
+		e.localFiles = f
 		return dir, nil
 	}
 	if err := e.git.CheckRepo(dir); err != nil {
