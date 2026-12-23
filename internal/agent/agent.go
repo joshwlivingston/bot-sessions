@@ -65,9 +65,6 @@ type Agent interface {
 	// ReadStop reads the input of the hook at the end of a turn, and returns
 	// its working directory.
 	ReadStop(r io.Reader) (cwd string, err error)
-	// ReadTurn reads the transcript at path, and returns what it records
-	// after the last prompt.
-	ReadTurn(path string) (Turn, error)
 	// FirstPrompts returns the first prompt of each session that worked in
 	// one of worktrees. ok is false when the agent keeps no transcripts.
 	FirstPrompts(worktrees []string) (prompts []Prompt, ok bool, err error)

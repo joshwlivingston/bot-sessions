@@ -15,8 +15,6 @@ type ToolUse struct {
 	Cwd   string
 	// ToolInput is the tool's input as raw JSON.
 	ToolInput string
-	// TranscriptPath is the session's transcript file.
-	TranscriptPath string
 }
 
 // Decision kinds.
@@ -74,16 +72,4 @@ func BlockStop(w io.Writer, reason string) {
 type Prompt struct {
 	Text string
 	Cwd  string
-}
-
-// Turn is what a transcript records after the last prompt.
-type Turn struct {
-	// Texts holds the text of each of the agent's messages. Chat renders
-	// each message on its own, so a code block can't span two of them.
-	// Thinking parts and tool inputs are left out.
-	Texts []string
-	// Summaries holds the text of each thinking part that has text. Claude
-	// Code saves the agent's thinking with empty text, so a thinking part
-	// with text is a summary that took the place of the agent's text.
-	Summaries []string
 }

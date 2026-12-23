@@ -19,7 +19,7 @@ func TestApprovalHooks(t *testing.T) {
 func TestReadCheckCall(t *testing.T) {
 	t.Parallel()
 	u, err := Codex{}.ReadToolUse(strings.NewReader(`{"input":{"dir":"/x","command":"bot-sessions merge 4"},"transcript":"/t.jsonl"}`))
-	if err != nil || u.ToolInput != `{"dir":"/x","command":"bot-sessions merge 4"}` || u.TranscriptPath != "/t.jsonl" {
+	if err != nil || u.ToolInput != `{"dir":"/x","command":"bot-sessions merge 4"}` {
 		t.Errorf("tool use = %+v, %v", u, err)
 	}
 	var b strings.Builder
