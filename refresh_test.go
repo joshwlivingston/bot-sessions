@@ -5,18 +5,26 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 )
 
 // stubEmptyGitHub makes e's gh answer each feed with an empty list, and each
 // GraphQL read with no items.
 func stubEmptyGitHub(e *env) {
+	stubGitHub(e)
+}
+
+// stubGitHub makes e's gh answer each feed with an empty list, and each
+// GraphQL read of every issue with issues, each a GraphQL issue node.
+func stubGitHub(e *env, issues ...string) {
 	e.gh.Command = func(_ context.Context, _ string, args ...string) *exec.Cmd {
 		body := "[]"
 		if strings.Contains(args[len(args)-1], "actions/runs") {
@@ -25,8 +33,10 @@ func stubEmptyGitHub(e *env) {
 		return helperCommand("stdout", "HTTP/2.0 200 OK\r\nEtag: e1\r\n\r\n"+body)
 	}
 	e.gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
-		empty := `{"pageInfo":{"hasNextPage":false},"nodes":[]}`
-		return []byte(`{"data":{"repository":{"nameWithOwner":"o/r","issues":` + empty + `,"pullRequests":` + empty + `}}}`), nil
+		page := func(nodes ...string) string {
+			return `{"pageInfo":{"hasNextPage":false},"nodes":[` + strings.Join(nodes, ",") + `]}`
+		}
+		return []byte(`{"data":{"repository":{"nameWithOwner":"o/r","issues":` + page(issues...) + `,"pullRequests":` + page() + `}}}`), nil
 	}
 }
 
@@ -133,56 +143,140 @@ func TestRefreshStopWithoutProcess(t *testing.T) {
 	}
 }
 
-func TestLocalCopyWaitsForFirstFill(t *testing.T) {
+func TestLocalCopyFillsNewRepository(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	stubGhRepo(t, e)
+	stubGitHub(e, `{"__typename":"Issue","number":1,"state":"OPEN","title":"one"}`)
 	r := ghcopy.Repo{Host: "github.com", Name: "o/r"}
-	e.startRefresher = func(e *env) (int, time.Time, error) {
-		go func() {
-			time.Sleep(20 * time.Millisecond)
-			db, err := e.openCopy()
-			if err != nil {
-				return
-			}
-			defer db.Close()
-			_ = db.Save(r, []ghcopy.Item{{Number: 1, State: "OPEN", Title: "one"}}, nil, &ghcopy.Refresh{At: time.Now()})
-		}()
-		return 7, time.Now(), nil
+	// A background refresh already runs, with a long interval, and an
+	// earlier fill failed.
+	pid := holdRefreshLock(t, e)
+	db := openTestCopy(t, e)
+	if err := db.SetRefresher(pid, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetInterval(time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetError(r, "HTTP 502"); err != nil {
+		t.Fatal(err)
+	}
+	e.startRefresher = func(*env) (int, time.Time, error) {
+		t.Error("started a second background refresh")
+		return 0, time.Time{}, errors.New("boom")
 	}
 	var notices bytes.Buffer
 	e.notices = &notices
-	db, got, err := localCopy(e, e.dir, "origin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	work, err := db.OpenWork(got)
-	if err != nil || len(work.Issues) != 1 || work.Issues[0].Title != "one" {
-		t.Errorf("OpenWork after the wait = %+v, %v", work, err)
+	got, err := withCopy(e, e.dir, "origin", func(db *ghcopy.DB, r ghcopy.Repo) (gh.Repo, error) { return db.OpenWork(r) })
+	if err != nil || len(got.Issues) != 1 || got.Issues[0].Title != "one" {
+		t.Errorf("OpenWork = %+v, %v, want #1", got, err)
 	}
 	if want := "bot-sessions: filling the local copy of github.com/o/r; later reads use it at once\n"; notices.String() != want {
 		t.Errorf("notices = %q, want %q", notices.String(), want)
 	}
 
-	// A filled repository returns at once, even when the background
-	// refresh can't start.
-	e.startRefresher = func(*env) (int, time.Time, error) { return 0, time.Time{}, errors.New("boom") }
+	// A filled repository reads at once.
+	e.gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
+		t.Error("read GitHub for a filled copy")
+		return nil, errors.New("boom")
+	}
 	notices.Reset()
-	db2, _, err := localCopy(e, e.dir, "origin")
-	if err != nil {
+	if _, err := withCopy(e, e.dir, "origin", func(db *ghcopy.DB, r ghcopy.Repo) (gh.Repo, error) { return db.OpenWork(r) }); err != nil {
 		t.Fatal(err)
 	}
-	db2.Close()
 	if notices.Len() != 0 {
 		t.Errorf("notices for a filled copy = %q, want none", notices.String())
 	}
 }
 
-func TestLocalCopyFailsWhenRefreshCantStart(t *testing.T) {
+func TestLocalCopyWarnsWhenRefreshCantStart(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	stubGhRepo(t, e)
-	_, _, err := localCopy(e, e.dir, "origin")
-	if want := "can't start the background refresh: tests start no background refresh"; err == nil || err.Error() != want {
-		t.Errorf("localCopy error = %v, want %q", err, want)
+	stubEmptyGitHub(e)
+	var notices bytes.Buffer
+	e.notices = &notices
+	db, _, err := localCopy(e, e.dir, "origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	want := "bot-sessions: can't start the background refresh: tests start no background refresh; the local copy stays as it is until bot-sessions refresh runs\n"
+	if !strings.HasPrefix(notices.String(), want) {
+		t.Errorf("notices = %q, want it to start with %q", notices.String(), want)
+	}
+}
+
+func TestRefreshLoopExitsWhenStopped(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	stubEmptyGitHub(e)
+	var waits []time.Duration
+	db := openTestCopy(t, e)
+	if err := db.SetInterval(5 * time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	e.sleep = func(_ context.Context, d time.Duration) bool {
+		waits = append(waits, d)
+		if err := db.ClearRefresher(os.Getpid()); err != nil {
+			t.Fatal(err)
+		}
+		return true
+	}
+	var stdout, stderr bytes.Buffer
+	if code := e.run([]string{"refresh", "--poll"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("refresh --poll: exit code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "the background refresh was stopped; this one exits\n") {
+		t.Errorf("stdout = %q, want the stop line", stdout.String())
+	}
+	if len(waits) != 1 || waits[0] != 5*time.Minute {
+		t.Errorf("waits = %v, want [5m0s]", waits)
+	}
+}
+
+func TestRefreshLoopExitsWhenAnotherRuns(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	holdRefreshLock(t, e)
+	var stdout, stderr bytes.Buffer
+	if code := e.run([]string{"refresh", "--poll"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "another background refresh runs; this one exits\n") {
+		t.Errorf("refresh --poll = %d, %q, %q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestRefreshSavesInterval(t *testing.T) {
+	e := testEnv(t, newRepo(t))
+	stubGhRepo(t, e)
+	stubEmptyGitHub(e)
+	e.startRefresher = func(*env) (int, time.Time, error) { return 4321, time.Now(), nil }
+	var stdout, stderr bytes.Buffer
+	if code := e.run([]string{"refresh", "--interval", "5m"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+	}
+	if m, err := openTestCopy(t, e).Meta(); err != nil || m.Interval != 5*time.Minute {
+		t.Errorf("Meta = %+v, %v, want 5m", m, err)
+	}
+}
+
+func TestRefreshUsageErrors(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	for _, args := range [][]string{{"--stop", "--log"}, {"--interval", "0"}, {"--log", "--interval", "1m"}} {
+		var stdout, stderr bytes.Buffer
+		code := e.run(append([]string{"refresh"}, args...), &stdout, &stderr)
+		if code != 2 || !strings.HasSuffix(stderr.String(), refreshUsage+"\n") {
+			t.Errorf("refresh %v = %d, %q, want 2 and the usage", args, code, stderr.String())
+		}
+	}
+}
+
+func TestRefreshLog(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	var stdout, stderr bytes.Buffer
+	if code := e.run([]string{"refresh", "--log"}, &stdout, &stderr); code != 0 || stdout.String() != "the background refresh has written no log\n" {
+		t.Errorf("refresh --log without a log = %d, %q", code, stdout.String())
+	}
+	path, _ := e.copyPath(refreshLog)
+	writeNested(t, path, "a line\n")
+	stdout.Reset()
+	if code := e.run([]string{"refresh", "--log"}, &stdout, &stderr); code != 0 || stdout.String() != "a line\n" {
+		t.Errorf("refresh --log = %d, %q", code, stdout.String())
 	}
 }

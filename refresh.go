@@ -322,6 +322,12 @@ func (e *env) stopRefresher(stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
+	// A refresh that holds the lock records itself at once. A record that
+	// names no live process is one that a refresh which just took the lock
+	// has yet to replace, and its process id may belong to another program.
+	if m.PID == 0 || !e.processAlive(m.PID, m.Started) {
+		return fail(errors.New("the background refresh is starting; run refresh --stop again"))
+	}
 	if err := db.ClearRefresher(m.PID); err != nil {
 		return fail(err)
 	}
@@ -365,8 +371,9 @@ func (e *env) printRefreshLog(stdout, stderr io.Writer) int {
 
 // localCopy opens the copy for the repository of the clone's remote, adds
 // that repository as tracked, and starts the background refresh when it is
-// not running. When the copy lacks the repository, localCopy waits until
-// the background refresh fills it. The caller closes the copy.
+// not running. When the copy lacks the repository, localCopy fills it in
+// the foreground, because a running background refresh reaches it only at
+// its next pass. The caller closes the copy.
 func localCopy(e *env, root, remote string) (*ghcopy.DB, ghcopy.Repo, error) {
 	r, err := e.cloneRepo(root, remote)
 	if err != nil {
@@ -376,46 +383,26 @@ func localCopy(e *env, root, remote string) (*ghcopy.DB, ghcopy.Repo, error) {
 	if err != nil {
 		return nil, r, err
 	}
-	if err := e.waitForCopy(db, r); err != nil {
+	if err := e.prepareCopy(db, r); err != nil {
 		db.Close()
 		return nil, r, err
 	}
 	return db, r, nil
 }
 
-// fillTimeout is how long a read waits for the first fill of a repository.
-const fillTimeout = 10 * time.Minute
-
-func (e *env) waitForCopy(db *ghcopy.DB, r ghcopy.Repo) error {
+func (e *env) prepareCopy(db *ghcopy.DB, r ghcopy.Repo) error {
 	if err := db.Track(r); err != nil {
 		return err
 	}
-	_, _, startErr := e.ensureRefresher()
+	if _, _, err := e.ensureRefresher(); err != nil {
+		fmt.Fprintf(e.notices, "bot-sessions: %v; the local copy stays as it is until bot-sessions refresh runs\n", err)
+	}
 	filled, err := db.Filled(r)
 	if err != nil || filled {
 		return err
 	}
-	if startErr != nil {
-		return startErr
-	}
 	fmt.Fprintf(e.notices, "bot-sessions: filling the local copy of %s; later reads use it at once\n", r)
-	deadline := e.now().Add(fillTimeout)
-	for {
-		if !e.sleep(context.Background(), e.copyPoll) {
-			return errors.New("stopped waiting for the local copy")
-		}
-		s, _, err := db.State(r)
-		switch {
-		case err != nil:
-			return err
-		case !s.Refreshed.IsZero():
-			return nil
-		case s.Error != "":
-			return fmt.Errorf("the background refresh can't fill the local copy: %s", s.Error)
-		case e.now().After(deadline):
-			return fmt.Errorf("the local copy of %s stayed empty for %s; check bot-sessions refresh --log", r, fillTimeout)
-		}
-	}
+	return e.refresher(db).Repo(context.Background(), r)
 }
 
 // withCopy runs read on the copy of the clone's remote's repository.

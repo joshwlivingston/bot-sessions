@@ -178,7 +178,6 @@ func testEnv(t *testing.T, dir string) *env {
 		return 0, time.Time{}, errors.New("tests start no background refresh")
 	}
 	e.killProcess = func(int) error { return errors.New("tests end no process") }
-	e.copyPoll = time.Millisecond
 	e.notices = io.Discard
 	return e
 }

@@ -287,10 +287,9 @@ type env struct {
 	// refreshInterval is how long the background refresh waits between
 	// passes.
 	refreshInterval time.Duration
-	// copyPoll is how often a read checks whether the first fill is done.
-	copyPoll time.Duration
-	// notices receives the line that a read prints while it waits for the
-	// local copy.
+	// processAlive reports whether process pid, started at started, runs.
+	processAlive func(pid int, started time.Time) bool
+	// notices receives the lines that a read prints about the local copy.
 	notices io.Writer
 	// version is the version that the build set, or "dev".
 	version string
@@ -385,7 +384,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		startRefresher:     defaultStartRefresher,
 		killProcess:        defaultKillProcess,
 		refreshInterval:    refreshInterval,
-		copyPoll:           500 * time.Millisecond,
+		processAlive:       runner.Alive,
 		notices:            os.Stderr,
 		version:            version,
 	}
