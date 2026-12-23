@@ -314,7 +314,9 @@ func TestDoctorCodexSandbox(t *testing.T) {
 		prefix, suffix, golden string
 	}{
 		{"trusted", "", "", 0, "ok   codex sandbox: sessions can save their drafts in ", "\n", ""},
-		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", 1, "", "", "doctor-codex-sandbox-untrusted"},
+		// Each session starts with --approve-for-me, whose sandbox_mode wins
+		// over the project's trust_level.
+		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", 0, "ok   codex sandbox: sessions can save their drafts in ", "\n", ""},
 		{"managed", "", "permissions", 1, "fail codex sandbox: A device policy replaces the session's permissions profile.\n     -> Fix:    Ask the administrator who manages it.\n", "", ""},
 		{"denied", "", "denied", 1, "fail codex sandbox: Codex's sandbox refused a test file in ", ".\n     -> File:   " + config + "\n     -> Fix:    " + fix + "\n     -> Output: Access is denied.\n", ""},
 	} {
