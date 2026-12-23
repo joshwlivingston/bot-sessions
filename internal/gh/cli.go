@@ -293,14 +293,36 @@ type Run struct {
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	URL        string `json:"url"`
+	// HeadBranch is the pushed branch, or the tag for a tag push.
+	HeadBranch string `json:"headBranch"`
+	// Attempt counts the run's attempts, starting at 1. A rerun adds one.
+	Attempt int `json:"attempt"`
 }
+
+const runFields = "databaseId,workflowName,status,conclusion,url,headBranch,attempt"
 
 // CommitRuns lists the workflow runs in repo that a push of commit sha
 // started.
 func (g GH) CommitRuns(dir, repo, sha string) ([]Run, error) {
 	var runs []Run
-	err := g.readJSON(dir, repo, &runs, "run", "list", "--commit", sha, "--event", "push", "--limit", "100", "--json", "databaseId,workflowName,status,conclusion,url")
+	err := g.readJSON(dir, repo, &runs, "run", "list", "--commit", sha, "--event", "push", "--limit", "100", "--json", runFields)
 	return runs, err
+}
+
+// Run reads the workflow run id in repo.
+func (g GH) Run(dir, repo string, id int64) (Run, error) {
+	var run Run
+	err := g.readJSON(dir, repo, &run, "run", "view", strconv.FormatInt(id, 10), "--json", runFields)
+	return run, err
+}
+
+// RerunRun reruns the workflow run id in repo.
+func (g GH) RerunRun(dir, repo string, id int64) error {
+	args := []string{"run", "rerun", strconv.FormatInt(id, 10)}
+	if _, err := g.Output(dir, []string{"GH_REPO=" + repo}, args...); err != nil {
+		return wrap(args, err)
+	}
+	return nil
 }
 
 // HeadPR is a pull request whose head is a branch, in any state.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -73,6 +74,13 @@ type releaseFixture struct {
 	argvs *[][]string
 	runs  []gh.Run
 	prs   []gh.HeadPR
+	// reran is each run id that rerunRun got. A rerun moves the run in
+	// runs to its next attempt, which ends as rerunEnds[id], or success.
+	reran     []int64
+	rerunEnds map[int64]string
+	// rerunPolls is how many reads of a rerun run show it in progress.
+	rerunPolls int
+	sleeps     int
 }
 
 var greenRun = gh.Run{ID: 1, Workflow: "ci", Status: "completed", Conclusion: "success", URL: "https://x/runs/1"}
@@ -96,6 +104,41 @@ func newReleaseFixture(t *testing.T) *releaseFixture {
 	e.ghRepo = func(*env, string, string) (string, string, error) { return "github.com", "github.com/o/r", nil }
 	e.fetchCommitRuns = func(*env, string, string, string) ([]gh.Run, error) { return f.runs, nil }
 	e.fetchReleasePRs = func(*env, string, string, string) ([]gh.HeadPR, error) { return f.prs, nil }
+	e.rerunRun = func(_ *env, _, _ string, id int64) error {
+		f.reran = append(f.reran, id)
+		i := slices.IndexFunc(f.runs, func(r gh.Run) bool { return r.ID == id })
+		if i < 0 {
+			return fmt.Errorf("run %d is missing", id)
+		}
+		end := f.rerunEnds[id]
+		if end == "" {
+			end = "success"
+		}
+		f.runs[i].Attempt++
+		f.runs[i].Status, f.runs[i].Conclusion = "completed", end
+		if f.rerunPolls > 0 {
+			f.runs[i].Status, f.runs[i].Conclusion = "in_progress", ""
+		}
+		return nil
+	}
+	e.fetchRun = func(_ *env, _, _ string, id int64) (gh.Run, error) {
+		i := slices.IndexFunc(f.runs, func(r gh.Run) bool { return r.ID == id })
+		if i < 0 {
+			return gh.Run{}, fmt.Errorf("run %d is missing", id)
+		}
+		run := f.runs[i]
+		if run.Status == "in_progress" {
+			if f.rerunPolls--; f.rerunPolls == 0 {
+				end := f.rerunEnds[id]
+				if end == "" {
+					end = "success"
+				}
+				f.runs[i].Status, f.runs[i].Conclusion = "completed", end
+			}
+		}
+		return run, nil
+	}
+	e.sleep = func(context.Context, time.Duration) bool { f.sleeps++; return true }
 	e.closingIssues = func(_ *env, _, _ string, prs []int) (string, []gh.ClosedIssue, error) {
 		var issues []gh.ClosedIssue
 		for _, n := range prs {
@@ -251,6 +294,9 @@ func TestReleaseTagsMergeCommit(t *testing.T) {
 	if _, err := os.Stat(f.worktree()); !os.IsNotExist(err) {
 		t.Errorf("the release worktree stayed: %v", err)
 	}
+	if f.reran != nil {
+		t.Errorf("release reran %v after a green CI run", f.reran)
+	}
 	code, _, stderr = f.run("v0.2.0")
 	if code != 1 || stderr != "bot-sessions release: v0.2.0 already exists on origin\n" {
 		t.Errorf("release after the tag = %d, stderr %q", code, stderr)
@@ -269,6 +315,98 @@ func TestReleaseRefusesRedMergeCommit(t *testing.T) {
 	}
 	if got := mustGit(t, f.root, "tag", "--list", "v0.2.0"); got != "" {
 		t.Errorf("release tagged a commit whose CI is pending: %q", got)
+	}
+	if f.reran != nil {
+		t.Errorf("release reran %v while CI was running", f.reran)
+	}
+}
+
+func TestReleaseRerunsCanceledMergeCommitCI(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	merge := strings.TrimSpace(mustGit(t, f.root, "rev-parse", "origin/main"))
+	f.prs = []gh.HeadPR{{Number: 7, State: "MERGED", MergeCommit: merge}}
+	f.runs = []gh.Run{{ID: 4, Workflow: "ci", Status: "completed", Conclusion: "cancelled", URL: "https://x/runs/4", HeadBranch: "main", Attempt: 1}}
+	code, stdout, stderr := f.run("v0.2.0")
+	want := "reran ci run 4, which was cancelled: https://x/runs/4\ntagged v0.2.0 at " + merge[:7] + " and pushed it to origin\n"
+	if code != 0 || stdout != want || stderr != "" {
+		t.Errorf("release = %d, stdout %q, stderr %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if !slices.Equal(f.reran, []int64{4}) {
+		t.Errorf("reran %v, want [4]", f.reran)
+	}
+	if got := mustGit(t, f.root, "ls-remote", "--tags", "origin", "refs/tags/v0.2.0"); !strings.HasPrefix(got, merge) {
+		t.Errorf("origin's tag = %q, want %s", got, merge)
+	}
+}
+
+func TestReleaseWaitsForRerunCI(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	merge := strings.TrimSpace(mustGit(t, f.root, "rev-parse", "origin/main"))
+	f.prs = []gh.HeadPR{{Number: 7, State: "MERGED", MergeCommit: merge}}
+	f.runs = []gh.Run{{ID: 4, Workflow: "ci", Status: "completed", Conclusion: "cancelled", URL: "https://x/runs/4", HeadBranch: "main", Attempt: 1}}
+	f.rerunPolls = 2
+	code, _, stderr := f.run("v0.2.0")
+	if code != 0 || stderr != "" || f.sleeps != 2 {
+		t.Errorf("release = %d, stderr %q, after %d sleeps, want 0 after 2", code, stderr, f.sleeps)
+	}
+	if got := mustGit(t, f.root, "ls-remote", "--tags", "origin", "refs/tags/v0.2.0"); !strings.HasPrefix(got, merge) {
+		t.Errorf("origin's tag = %q, want %s", got, merge)
+	}
+}
+
+func TestReleaseStopsWaitingForRerunCI(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	merge := strings.TrimSpace(mustGit(t, f.root, "rev-parse", "origin/main"))
+	f.prs = []gh.HeadPR{{Number: 7, State: "MERGED", MergeCommit: merge}}
+	f.runs = []gh.Run{{ID: 4, Workflow: "ci", Status: "completed", Conclusion: "cancelled", URL: "https://x/runs/4", HeadBranch: "main", Attempt: 1}}
+	f.rerunPolls = 2
+	f.e.sleep = func(context.Context, time.Duration) bool { return false }
+	code, _, stderr := f.run("v0.2.0")
+	if want := "bot-sessions release: stopped waiting for ci run 4: https://x/runs/4\n"; code != 1 || stderr != want {
+		t.Errorf("release = %d, stderr %q, want 1 and %q", code, stderr, want)
+	}
+	if got := mustGit(t, f.root, "tag", "--list", "v0.2.0"); got != "" {
+		t.Errorf("local tags = %q, want none", got)
+	}
+	if got := mustGit(t, f.root, "ls-remote", "--tags", "origin", "refs/tags/v0.2.0"); got != "" {
+		t.Errorf("origin's tags = %q, want none", got)
+	}
+}
+
+func TestReleaseRefusesFailedRerun(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	merge := strings.TrimSpace(mustGit(t, f.root, "rev-parse", "origin/main"))
+	f.prs = []gh.HeadPR{{Number: 7, State: "MERGED", MergeCommit: merge}}
+	f.runs = []gh.Run{{ID: 4, Workflow: "ci", Status: "completed", Conclusion: "failure", URL: "https://x/runs/4", HeadBranch: "main", Attempt: 1}}
+	f.rerunEnds = map[int64]string{4: "failure"}
+	code, _, stderr := f.run("v0.2.0")
+	if code != 1 || !strings.HasSuffix(stderr, "  ci run 4 is failure: https://x/runs/4\n") {
+		t.Errorf("release = %d, stderr %q", code, stderr)
+	}
+	if !slices.Equal(f.reran, []int64{4}) {
+		t.Errorf("reran %v, want [4]", f.reran)
+	}
+	if got := mustGit(t, f.root, "tag", "--list", "v0.2.0"); got != "" {
+		t.Errorf("local tags = %q, want none", got)
+	}
+	if got := mustGit(t, f.root, "ls-remote", "--tags", "origin", "refs/tags/v0.2.0"); got != "" {
+		t.Errorf("origin's tags = %q, want none", got)
+	}
+}
+
+func TestCIRuns(t *testing.T) {
+	t.Parallel()
+	ci := gh.Run{ID: 1, HeadBranch: "main"}
+	tagRun := gh.Run{ID: 2, HeadBranch: "v0.2.0"}
+	if got := ciRuns([]gh.Run{ci, tagRun}, "v0.2.0"); !slices.Equal(got, []gh.Run{ci}) {
+		t.Errorf("ciRuns = %+v, want only the run on main", got)
+	}
+	if got := ciRuns([]gh.Run{ci, tagRun}, "v0.3.0"); len(got) != 2 {
+		t.Errorf("ciRuns for another tag = %+v, want both runs", got)
 	}
 }
 
@@ -306,8 +444,70 @@ func TestReleaseClosesSessionAfterTagExists(t *testing.T) {
 	if code != 1 || stderr != "bot-sessions release: v0.2.0 already exists on origin\n" || !strings.HasPrefix(stdout, "closing the release session for release-v0.2.0\n") {
 		t.Errorf("release = %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
+	if f.reran != nil {
+		t.Errorf("release reran %v without a failed tag run", f.reran)
+	}
 	if _, err := os.Stat(f.worktree()); !os.IsNotExist(err) {
 		t.Errorf("the release worktree stayed: %v", err)
+	}
+}
+
+// pushTag pushes v0.2.0 at origin's main, with a canceled ci run and a
+// failed release run on that commit.
+func (f *releaseFixture) pushTag(t *testing.T) {
+	t.Helper()
+	mustGit(t, f.root, "tag", "v0.2.0", "origin/main")
+	mustGit(t, f.root, "push", "-q", "origin", "refs/tags/v0.2.0")
+	f.runs = []gh.Run{
+		{ID: 4, Workflow: "ci", Status: "completed", Conclusion: "cancelled", URL: "https://x/runs/4", HeadBranch: "main", Attempt: 1},
+		{ID: 9, Workflow: "release", Status: "completed", Conclusion: "failure", URL: "https://x/runs/9", HeadBranch: "v0.2.0", Attempt: 1},
+	}
+}
+
+func TestReleaseRerunsFailedTagRun(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	f.pushTag(t)
+	code, stdout, stderr := f.run("v0.2.0")
+	want := "reran ci run 4, which was cancelled: https://x/runs/4\nreran release run 9, which failed: https://x/runs/9\n"
+	if code != 0 || stdout != want || stderr != "" {
+		t.Errorf("release = %d, stdout %q, stderr %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if !slices.Equal(f.reran, []int64{4, 9}) {
+		t.Errorf("reran %v, want [4 9]", f.reran)
+	}
+}
+
+func TestReleaseKeepsTagRunWhenCIRerunFails(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	f.pushTag(t)
+	f.rerunEnds = map[int64]string{4: "failure"}
+	code, _, stderr := f.run("v0.2.0")
+	if code != 1 || !strings.HasSuffix(stderr, "  ci run 4 is failure: https://x/runs/4\n") {
+		t.Errorf("release = %d, stderr %q", code, stderr)
+	}
+	if !slices.Equal(f.reran, []int64{4}) {
+		t.Errorf("reran %v, want only the ci run 4", f.reran)
+	}
+}
+
+func TestReleaseKeepsPassingOrRunningTagRun(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"in_progress", "completed"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			f := newReleaseFixture(t)
+			f.pushTag(t)
+			f.runs[1].Status, f.runs[1].Conclusion = status, ""
+			if status == "completed" {
+				f.runs[1].Conclusion = "success"
+			}
+			code, _, stderr := f.run("v0.2.0")
+			if code != 1 || stderr != "bot-sessions release: v0.2.0 already exists on origin\n" || f.reran != nil {
+				t.Errorf("release = %d, stderr %q, reran %v, want 1, already exists, and no reruns", code, stderr, f.reran)
+			}
+		})
 	}
 }
 

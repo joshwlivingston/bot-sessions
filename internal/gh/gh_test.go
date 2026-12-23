@@ -179,17 +179,64 @@ func TestMergedPR(t *testing.T) {
 func TestCommitRuns(t *testing.T) {
 	t.Parallel()
 	var ran []string
-	stub := stubGh(`GH_TEST_STDOUT=[{"databaseId":7,"workflowName":"ci","status":"completed","conclusion":"success","url":"https://x/runs/7"}]`)
+	stub := stubGh(`GH_TEST_STDOUT=[{"databaseId":7,"workflowName":"ci","status":"completed","conclusion":"success","url":"https://x/runs/7","headBranch":"main","attempt":2}]`)
 	g := GH{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		ran = args
 		return stub.Command(ctx, dir, args...)
 	}}
 	runs, err := g.CommitRuns("", "github.com/o/r", "abc")
-	if want := []Run{{ID: 7, Workflow: "ci", Status: "completed", Conclusion: "success", URL: "https://x/runs/7"}}; err != nil || !reflect.DeepEqual(runs, want) {
+	if want := []Run{{ID: 7, Workflow: "ci", Status: "completed", Conclusion: "success", URL: "https://x/runs/7", HeadBranch: "main", Attempt: 2}}; err != nil || !reflect.DeepEqual(runs, want) {
 		t.Errorf("CommitRuns = %+v, %v, want %+v", runs, err, want)
 	}
-	if want := "run list --commit abc --event push --limit 100 --json databaseId,workflowName,status,conclusion,url"; strings.Join(ran, " ") != want {
+	if want := "run list --commit abc --event push --limit 100 --json databaseId,workflowName,status,conclusion,url,headBranch,attempt"; strings.Join(ran, " ") != want {
 		t.Errorf("gh %q, want %q", ran, want)
+	}
+}
+
+func TestRun(t *testing.T) {
+	t.Parallel()
+	var cmd *exec.Cmd
+	stub := stubGh(`GH_TEST_STDOUT={"databaseId":9,"workflowName":"release","status":"completed","conclusion":"failure","url":"https://x/runs/9","headBranch":"v1.0.0","attempt":1}`)
+	g := GH{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		cmd = stub.Command(ctx, dir, args...)
+		return cmd
+	}}
+	run, err := g.Run("", "github.com/o/r", 9)
+	if want := (Run{ID: 9, Workflow: "release", Status: "completed", Conclusion: "failure", URL: "https://x/runs/9", HeadBranch: "v1.0.0", Attempt: 1}); err != nil || run != want {
+		t.Errorf("Run = %+v, %v, want %+v", run, err, want)
+	}
+	if want := "run view 9 --json databaseId,workflowName,status,conclusion,url,headBranch,attempt"; strings.Join(cmd.Args[1:], " ") != want {
+		t.Errorf("gh %q, want %q", cmd.Args[1:], want)
+	}
+	if got := cmd.Env[len(cmd.Env)-1]; got != "GH_REPO=github.com/o/r" {
+		t.Errorf("last env entry = %q, want GH_REPO=github.com/o/r", got)
+	}
+	failing := stubGh("GH_TEST_STDOUT=x", "GH_TEST_EXIT=1")
+	if _, err := failing.Run("", "github.com/o/r", 9); err == nil || !strings.HasPrefix(err.Error(), "gh run view: ") {
+		t.Errorf("Run with a failing gh = %v, want an error naming gh run view", err)
+	}
+}
+
+func TestRerunRun(t *testing.T) {
+	t.Parallel()
+	var cmd *exec.Cmd
+	stub := stubGh()
+	g := GH{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		cmd = stub.Command(ctx, dir, args...)
+		return cmd
+	}}
+	if err := g.RerunRun("", "github.com/o/r", 4); err != nil {
+		t.Fatalf("RerunRun = %v", err)
+	}
+	if got := strings.Join(cmd.Args[1:], " "); got != "run rerun 4" {
+		t.Errorf("gh %q, want run rerun 4", got)
+	}
+	if got := cmd.Env[len(cmd.Env)-1]; got != "GH_REPO=github.com/o/r" {
+		t.Errorf("last env entry = %q, want GH_REPO=github.com/o/r", got)
+	}
+	failing := stubGh("GH_TEST_STDOUT=x", "GH_TEST_EXIT=1")
+	if err := failing.RerunRun("", "github.com/o/r", 4); err == nil || !strings.HasPrefix(err.Error(), "gh run rerun: ") {
+		t.Errorf("RerunRun with a failing gh = %v, want an error naming gh run rerun", err)
 	}
 }
 
