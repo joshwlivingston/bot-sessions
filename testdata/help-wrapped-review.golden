@@ -14,8 +14,9 @@ Usage:
   bot-sessions review (--all | N...)
 
 Flags:
-      --agent string        choose claude or codex (default
-                            claude for new workflows).
+      --agent string        choose claude or codex. Without
+                            it, the step's default from
+                            bot-sessions defaults applies.
                             Codex CLI 0.176.0 or later
                             requires trusted session hooks
                             and human approval. Every Codex
@@ -30,7 +31,8 @@ Flags:
       --agent-args string   pass flags to each session this
                             command opens as one quoted
                             argument, such as "--model
-                            opus"
+                            opus", in place of the step's
+                            default model and effort
   -a, --all                 review every issue whose
                             recorded build session is ready
       --auto string         write plans/N.auto for each
