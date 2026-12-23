@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -89,5 +90,55 @@ func TestIsolateIgnoresDeveloperGit(t *testing.T) {
 	want, _ := filepath.EvalSymlinks(filepath.Join(repo, ".git"))
 	if gotReal, _ := filepath.EvalSymlinks(got); err != nil || gotReal != want {
 		t.Errorf("git rev-parse --absolute-git-dir = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestListableTempMovesUnlistableTemp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod can't take away the right to list a folder on Windows")
+	}
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("HOME", cache)
+
+	listable := t.TempDir()
+	t.Setenv("TMPDIR", listable)
+	if err := listableTemp(); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.TempDir(); got != listable {
+		t.Fatalf("after listableTemp with a listable folder, os.TempDir() = %q, want %q", got, listable)
+	}
+
+	locked := filepath.Join(t.TempDir(), "locked")
+	if err := os.Mkdir(locked, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	if f, err := os.Open(locked); err == nil {
+		_, err = f.Readdirnames(1)
+		f.Close()
+		if err == nil {
+			t.Skip("the account lists folders whatever their mode, such as root")
+		}
+	}
+	t.Setenv("TMPDIR", locked)
+	t.Setenv("TEMP", locked)
+	t.Setenv("TMP", locked)
+	if err := listableTemp(); err != nil {
+		t.Fatal(err)
+	}
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(cacheDir, "Temp")
+	for _, name := range []string{"TEMP", "TMP", "TMPDIR"} {
+		if got := os.Getenv(name); got != want {
+			t.Errorf("after listableTemp with an unlistable folder, %s = %q, want %q", name, got, want)
+		}
+	}
+	if info, err := os.Stat(want); err != nil || !info.IsDir() {
+		t.Errorf("listableTemp left %s uncreated: %v", want, err)
 	}
 }
