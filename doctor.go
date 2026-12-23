@@ -102,6 +102,9 @@ func (e *env) runDoctor(name string, args []string, stdout, stderr io.Writer) in
 	for _, c := range e.autoChecks() {
 		report(c)
 	}
+	for _, c := range e.copyChecks() {
+		report(c)
+	}
 	if c, ok := e.binariesCheck(); ok {
 		report(c)
 	}

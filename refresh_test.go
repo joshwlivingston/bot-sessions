@@ -480,3 +480,33 @@ func TestNumberedReadFailsWhenSaveFails(t *testing.T) {
 		t.Errorf("notices = %q, want none", notices.String())
 	}
 }
+
+func TestCopyChecks(t *testing.T) {
+	fix := []string{"bot-sessions refresh"}
+	app, lib := ghcopy.Repo{Host: "github.com", Name: "o/app"}, ghcopy.Repo{Host: "github.com", Name: "o/lib"}
+
+	e := testEnv(t, t.TempDir())
+	fillCopy(t, e, app)
+	fillCopy(t, e, lib)
+	if err := openTestCopy(t, e).SetError(lib, "refreshing github.com/o/lib: HTTP 502"); err != nil {
+		t.Fatal(err)
+	}
+	want := []doctorCheck{
+		{mark: markFail, name: "local copy", text: "the last refresh of github.com/o/lib failed: refreshing github.com/o/lib: HTTP 502", fixes: fix},
+		{mark: markFail, name: "local copy", text: "the background refresh is not running, so the copy stays as it is", fixes: fix},
+	}
+	if got := e.copyChecks(); !reflect.DeepEqual(got, want) {
+		t.Errorf("failed and stopped: checks = %+v, want %+v", got, want)
+	}
+
+	e = testEnv(t, t.TempDir())
+	fillCopy(t, e, app)
+	pid := holdRefreshLock(t, e)
+	if err := openTestCopy(t, e).SetRefresher(pid, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	want = []doctorCheck{{mark: markOK, name: "local copy", text: "the background refresh runs as process " + strconv.Itoa(pid) + ", and each repository's last refresh succeeded"}}
+	if got := e.copyChecks(); !reflect.DeepEqual(got, want) {
+		t.Errorf("running: checks = %+v, want %+v", got, want)
+	}
+}

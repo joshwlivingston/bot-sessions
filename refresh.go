@@ -553,3 +553,48 @@ func (e *env) afterWrite(stderr io.Writer, command, root string, targets []copyT
 		fmt.Fprintf(stderr, "bot-sessions %s: warning: updating the local copy: %v\n", command, err)
 	}
 }
+
+// copyChecks are doctor's checks of the local copy: one failure for each
+// repository whose last refresh failed, and one when the background refresh
+// is not running. A missing copy passes, because the first read fills it.
+func (e *env) copyChecks() []doctorCheck {
+	const name = "local copy"
+	fix := []string{"bot-sessions refresh"}
+	path, err := e.copyPath(ghcopy.FileName)
+	if err != nil {
+		return []doctorCheck{{mark: markFail, name: name, text: err.Error()}}
+	}
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return []doctorCheck{{mark: markOK, name: name, text: ghcopy.FileName + " is missing, and the first read fills it"}}
+	}
+	db, err := ghcopy.Open(path)
+	if err != nil {
+		return []doctorCheck{{mark: markFail, name: name, text: err.Error()}}
+	}
+	defer db.Close()
+	repos, err := db.Repos()
+	if err != nil {
+		return []doctorCheck{{mark: markFail, name: name, text: err.Error()}}
+	}
+	var checks []doctorCheck
+	for _, r := range repos {
+		if r.Error != "" {
+			checks = append(checks, doctorCheck{mark: markFail, name: name, text: "the last refresh of " + r.String() + " failed: " + r.Error, fixes: fix})
+		}
+	}
+	running, err := e.refresherRunning()
+	switch {
+	case err != nil:
+		checks = append(checks, doctorCheck{mark: markFail, name: name, text: err.Error()})
+	case !running:
+		checks = append(checks, doctorCheck{mark: markFail, name: name, text: "the background refresh is not running, so the copy stays as it is", fixes: fix})
+	}
+	if len(checks) > 0 {
+		return checks
+	}
+	m, err := db.Meta()
+	if err != nil {
+		return []doctorCheck{{mark: markFail, name: name, text: err.Error()}}
+	}
+	return []doctorCheck{{mark: markOK, name: name, text: fmt.Sprintf("the background refresh runs as process %d, and each repository's last refresh succeeded", m.PID)}}
+}

@@ -8,3 +8,4 @@ fail claude: claude is not installed
 ok   tmux: tmux 3.4
 ok   token: BOT_SESSIONS_GH_TOKEN is unset, and bot-sessions uses the session's credentials
 ok   auto: no auto file exists
+ok   local copy: bot-sessions.db is missing, and the first read fills it
