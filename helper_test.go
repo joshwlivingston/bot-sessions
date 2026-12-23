@@ -39,6 +39,12 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "sandbox" {
 		os.Exit(fakeCodexSandbox(os.Args[2:]))
 	}
+	if slices.Equal(os.Args[1:], []string{"remote-control", "start"}) {
+		os.Exit(fakeRemoteControl())
+	}
+	if slices.Equal(os.Args[1:], []string{"app-server", "proxy"}) {
+		os.Exit(fakeCodexProxy())
+	}
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
 		os.Unsetenv(gh.TokenEnv)
@@ -410,6 +416,67 @@ func fakeCodexSandbox(args []string) int {
 	if err := cmd.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
+	}
+	return 0
+}
+
+// fakeRemoteControl writes the record of Codex's background server, which
+// names the test process, into CODEX_HOME.
+func fakeRemoteControl() int {
+	folder := filepath.Join(os.Getenv("CODEX_HOME"), "app-server-daemon")
+	record := fmt.Sprintf(`{"pid":%d,"processStartTime":"1"}`, os.Getppid())
+	if err := os.MkdirAll(folder, 0o755); err != nil || os.WriteFile(filepath.Join(folder, "app-server.pid"), []byte(record), 0o644) != nil {
+		fmt.Fprintln(os.Stderr, "can't write the server's record")
+		return 1
+	}
+	fmt.Println("remote control is on")
+	return 0
+}
+
+// fakeCodexProxy answers the calls that a session sends through codex
+// app-server proxy, and appends each call to the file that
+// BOT_SESSIONS_ARGS names plus .rpc. With BOT_SESSIONS_HOOK_FAILURE set to
+// thread, thread/start fails.
+func fakeCodexProxy() int {
+	in, out := bufio.NewScanner(os.Stdin), json.NewEncoder(os.Stdout)
+	in.Buffer(nil, 1<<24)
+	for in.Scan() {
+		if file := os.Getenv("BOT_SESSIONS_ARGS"); file != "" {
+			f, err := os.OpenFile(file+".rpc", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+			if err == nil {
+				_, err = f.Write(append(slices.Clone(in.Bytes()), '\n'))
+				f.Close()
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+		}
+		var req struct {
+			ID     *int
+			Method string
+		}
+		if err := json.Unmarshal(in.Bytes(), &req); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if req.ID == nil {
+			continue
+		}
+		reply := map[string]any{"id": *req.ID, "result": map[string]any{}}
+		switch req.Method {
+		case "thread/start":
+			if os.Getenv("BOT_SESSIONS_HOOK_FAILURE") == "thread" {
+				reply = map[string]any{"id": *req.ID, "error": map[string]any{"code": -32600, "message": "the thread can't start"}}
+			} else {
+				reply["result"] = map[string]any{"thread": map[string]string{"id": "thread-1"}}
+			}
+		case "turn/start":
+			reply["result"] = map[string]any{"turn": map[string]string{"id": "turn-1"}}
+		}
+		if err := out.Encode(reply); err != nil {
+			return 1
+		}
 	}
 	return 0
 }

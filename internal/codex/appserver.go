@@ -62,10 +62,16 @@ func (a *appServer) call(method string, params, dest any) error {
 
 // withAppServer runs use against a Codex app server started in dir with
 // flags. The error carries the server's stderr when use fails.
-func withAppServer(dir string, flags []string, use func(*appServer) error) (err error) {
+func withAppServer(dir string, flags []string, use func(*appServer) error) error {
+	return withServer(dir, slices.Concat([]string{Program}, flags, []string{"app-server", "--listen", "stdio://"}), use)
+}
+
+// withServer runs use against the app server that argv serves on its
+// standard input and output.
+func withServer(dir string, argv []string, use func(*appServer) error) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := command(ctx, slices.Concat([]string{Program}, flags, []string{"app-server", "--listen", "stdio://"}))
+	cmd := command(ctx, argv)
 	cmd.Dir = dir
 	cmd.WaitDelay = time.Second
 	in, err := cmd.StdinPipe()
@@ -98,9 +104,11 @@ func withAppServer(dir string, flags []string, use func(*appServer) error) (err 
 
 // Rename sets the name of the Codex thread threadID, which the session
 // list and the resume picker show. Codex refuses a thread before its first
-// turn ends, because the thread lacks a rollout file until then.
+// turn ends, because the thread lacks a rollout file until then. The
+// thread runs in Codex's shared background server, which a separate app
+// server can't name, so the call goes through codex app-server proxy.
 func Rename(dir, threadID, name string) error {
-	return withAppServer(dir, nil, func(a *appServer) error {
+	return withServer(dir, []string{Program, "app-server", "proxy"}, func(a *appServer) error {
 		return rename(a, threadID, name)
 	})
 }

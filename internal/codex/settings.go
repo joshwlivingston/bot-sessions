@@ -468,18 +468,24 @@ func rulesHooks(server string, calls []string, missing map[string]string) ([]Req
 
 // Settings adds the session's hooks, rules and approval server to l.Argv,
 // and the permissions profile that lets the session write to
-// l.DraftFolders. A profile option fails a session with a step, because
-// Codex's app server, which runs a session with remote control, refuses
-// one.
+// l.DraftFolders. A session with a step runs its thread in Codex's shared
+// background server with remote control on, which sends the run tool's
+// form to each paired device. A profile option fails such a session,
+// because Codex's app server refuses one. A session without a step, and a
+// session in a folder that bot-sessions didn't create, run Codex embedded.
 func (Codex) Settings(l agent.Launch) (agent.Start, error) {
-	if l.Step != nil {
+	shared := l.Step != nil && !l.InPlace
+	if shared {
 		if o, err := configFlags(l.Argv[1:]); err == nil && len(o.profile) > 0 {
 			option, _, _ := strings.Cut(o.profile[0], "=")
 			return agent.Start{}, fmt.Errorf("the Codex option %s conflicts with remote control, which every bot-sessions Codex session with a step runs, because Codex's app server refuses a profile", option)
 		}
+		if _, ok := firstPrompt(l.Argv); !ok {
+			return agent.Start{}, errors.New("a Codex session with a step needs a first prompt, because Codex can't resume a thread before its first message")
+		}
 	}
 	turn := ""
-	if l.Step != nil && !l.InPlace {
+	if shared {
 		turn = turnHook(runtime.GOOS, l.Self, l.Worktree)
 	}
 	// The wrapper process runs one session, and the probe and Codex inherit
@@ -491,14 +497,26 @@ func (Codex) Settings(l agent.Launch) (agent.Start, error) {
 			return agent.Start{}, err
 		}
 	}
-	_, added, _, err := sessionFlags(l.Worktree, l.Root, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify, folders)
+	var vars map[string]string
+	if shared {
+		vars = sessionVars(l)
+	}
+	set, err := sessionFlags(l.Worktree, l.Root, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify, folders, vars)
 	if errors.Is(err, agent.ErrAccess) {
 		return agent.Start{}, err
 	}
 	if err != nil {
 		return agent.Start{}, fmt.Errorf("loading Codex session hooks: %w", err)
 	}
-	return embedded(l.Argv, added), nil
+	if !shared {
+		return embedded(l.Argv, set.added), nil
+	}
+	// thread/start would write the worktree's trust to the user's
+	// config.toml.
+	if !set.trusted {
+		return agent.Start{}, fmt.Errorf("Codex trusts neither %s nor its main worktree %s; trust %s in Codex first", l.Worktree, l.Root, l.Root)
+	}
+	return sharedStart(l, set)
 }
 
 // embedded returns the command line that runs Codex alone, with added, the
@@ -879,29 +897,43 @@ func probeCommand(folder, name string) []string {
 	return []string{"/bin/sh", "-c", `set -C && : > "$1" && rm -f "$1"`, "sh", path}
 }
 
-// sessionFlags returns own, the options in argv that change Codex's
-// settings, and added, the session's flags, in dir, with root as the main
+// flagSet holds a session's Codex flags.
+type flagSet struct {
+	// own lists the options in the command line that change Codex's
+	// settings, and added the session's flags.
+	own, added []string
+	// trust is the flag that trusts the worktree when Codex trusts only the
+	// main worktree, or nil.
+	trust []string
+	// trusted reports whether Codex trusts the worktree or the main
+	// worktree.
+	trusted bool
+}
+
+// sessionFlags returns the session's flags in dir, with root as the main
 // worktree. When folders lists draft folders, the flags select a
-// permissions profile that lets the session write to them. trust is the
-// flag that trusts dir when Codex trusts only root, or nil.
-func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules map[string]string, calls []string, identify func(string) []string, folders []string) (own, added, trust []string, err error) {
+// permissions profile that lets the session write to them. vars holds the
+// session's variables, which the approval server and the shell commands of
+// a thread in a shared server get from the flags.
+func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules map[string]string, calls []string, identify func(string) []string, folders []string, vars map[string]string) (flagSet, error) {
+	var none flagSet
 	o, err := configFlags(argv[1:])
 	if err != nil {
-		return nil, nil, nil, err
+		return none, err
 	}
 	flags, profileFlags := o.flags, o.profile
 	current, err := inspect(dir, flags)
 	if err != nil {
-		return nil, nil, nil, err
+		return none, err
 	}
 	missing, state, err := missingRules(current.Hooks, rules, identify)
 	if err != nil {
-		return nil, nil, nil, err
+		return none, err
 	}
 	n := len(flags)
 	off, repoState, err := disableRepoApproval(current)
 	if err != nil {
-		return nil, nil, nil, err
+		return none, err
 	}
 	flags, state = append(flags, off...), append(state, repoState...)
 	name := "bot_sessions_" + rand.Text()[:10]
@@ -909,33 +941,43 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 	var profile string
 	layers, err := sandboxLayers(current.Layers, profileName(profileFlags))
 	if err != nil {
-		return nil, nil, nil, err
+		return none, err
 	}
 	// Embedded Codex treats a linked worktree as part of its trusted main
-	// worktree, and a TUI that joins a server asks to trust the folder
+	// worktree, and a thread in a shared server asks to trust the folder
 	// itself.
-	if folder := trusted(layers, runtime.GOOS, dir, root); folder != "" && !samePath(folder, dir, runtime.GOOS) {
+	var trust []string
+	folder := trusted(layers, runtime.GOOS, dir, root)
+	if folder != "" && !samePath(folder, dir, runtime.GOOS) {
 		trust = []string{"-c", "projects={" + quote(dir) + `={trust_level="trusted"}}`}
 	}
 	if len(folders) > 0 {
 		b, err := sandboxBase(layers, dir, root, runtime.GOOS)
 		if err != nil {
-			return nil, nil, nil, err
+			return none, err
 		}
 		if b.access != nil {
-			return nil, nil, nil, b.access
+			return none, b.access
 		}
 		permissions, profile = permissionFlags(name, b, folders)
 		flags = append(flags, permissions...)
 	}
-	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection",default_tools_approval_mode="approve"}`)
+	env := ""
+	for _, k := range slices.Sorted(maps.Keys(vars)) {
+		env += "," + k + "=" + quote(vars[k])
+		flags = append(flags, "-c", "shell_environment_policy.set."+k+"="+quote(vars[k]))
+	}
+	if env != "" {
+		env = ",env={" + env[1:] + "}"
+	}
+	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection",default_tools_approval_mode="approve"`+env+`}`)
 	required := approvalHooks(name)
 	if turn != "" {
 		required = append(required, commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
 	}
 	rulesRequired, err := rulesHooks(name, calls, missing)
 	if err != nil {
-		return nil, nil, nil, err
+		return none, err
 	}
 	required = append(required, rulesRequired...)
 	flags, err = configure(dir, flags, state, required, inspect, func(final settings) error {
@@ -949,14 +991,14 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 		return verifyRepoHooks(final, rules, identify, missing)
 	})
 	if err != nil {
-		return nil, nil, nil, err
+		return none, err
 	}
 	if len(folders) > 0 {
 		if err := probe(dir, flags, profileFlags, profile, folders, userFile(layers), nil); err != nil {
-			return nil, nil, nil, err
+			return none, err
 		}
 	}
-	return flags[:n:n], flags[n:], trust, nil
+	return flagSet{own: flags[:n:n], added: flags[n:], trust: trust, trusted: folder != ""}, nil
 }
 
 // verifyRepoHooks fails when final, the settings with the session's flags,

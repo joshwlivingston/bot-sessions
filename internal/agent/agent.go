@@ -162,7 +162,12 @@ type Launch struct {
 	Self string
 	// Endpoint locates the approval broker.
 	Endpoint string
-	// Argv is the agent's command line.
+	// Token is the token that the approval broker requires from a session
+	// in a shared agent server.
+	Token string
+	// Mode is the session's mode, or "" for a session without one.
+	Mode string
+	// Argv is the agent's command line, with the first prompt last.
 	Argv []string
 	// Step is the session's step. A session without a mode lacks one.
 	Step session.Step
@@ -185,8 +190,16 @@ type Launch struct {
 
 // Start holds how the wrapper runs a session.
 type Start struct {
-	// Argv is the command line that the wrapper runs in the session's tab.
+	// Argv is the command line that the wrapper runs in the session's tab,
+	// when Open is nil.
 	Argv []string
+	// ServerPID is the process of a shared agent server that runs the
+	// session, or 0. The session's approvals trust it.
+	ServerPID int
+	// Open starts the session's thread in the shared server, and returns
+	// the command line that the wrapper runs in the session's tab, and
+	// leave, which the wrapper calls after that command exits.
+	Open func() (argv []string, leave func(), err error)
 }
 
 // Requirement holds an agent's version command, the oldest version that

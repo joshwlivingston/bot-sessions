@@ -147,31 +147,64 @@ func installCodexHelper(t *testing.T) {
 	}
 }
 
-// codexPermissions returns the permissions profile that Codex's argv in
-// file selects, and the folders that the profile makes writable.
+// rpcCall is a call that a session sent through codex app-server proxy.
+type rpcCall struct {
+	Method string
+	Params json.RawMessage
+}
+
+// codexCalls returns the calls that the session whose stand-in writes to
+// file sent through codex app-server proxy, in order.
+func codexCalls(t *testing.T, file string) []rpcCall {
+	t.Helper()
+	var calls []rpcCall
+	for _, line := range strings.Split(strings.TrimSpace(readFile(t, file+".rpc")), "\n") {
+		var c rpcCall
+		if err := json.Unmarshal([]byte(line), &c); err != nil {
+			t.Fatalf("call %s: %v", line, err)
+		}
+		calls = append(calls, c)
+	}
+	return calls
+}
+
+// codexThread returns the cwd and the config of the thread that the session
+// whose stand-in writes to file started.
+func codexThread(t *testing.T, file string) (cwd string, config map[string]any) {
+	t.Helper()
+	for _, c := range codexCalls(t, file) {
+		if c.Method != "thread/start" {
+			continue
+		}
+		var params struct {
+			Cwd    string
+			Config map[string]any
+		}
+		if err := json.Unmarshal(c.Params, &params); err != nil {
+			t.Fatal(err)
+		}
+		return params.Cwd, params.Config
+	}
+	t.Fatal("the session sent no thread/start")
+	return "", nil
+}
+
+// codexPermissions returns the TUI's argv in file, the permissions profile
+// that the session's thread selects, and the folders that the profile makes
+// writable.
 func codexPermissions(t *testing.T, file string) (argv []string, profile string, folders []string) {
 	t.Helper()
 	if err := json.Unmarshal([]byte(readFile(t, file)), &argv); err != nil {
 		t.Fatal(err)
 	}
-	for _, arg := range argv {
-		if v, ok := strings.CutPrefix(arg, "default_permissions="); ok {
-			profile, _ = strconv.Unquote(v)
-		}
-	}
-	for _, arg := range argv {
-		table, ok := strings.CutPrefix(arg, "permissions."+profile+".filesystem=")
-		if !ok || profile == "" {
-			continue
-		}
-		var entries map[string]string
-		if err := json.Unmarshal([]byte(strings.ReplaceAll(table, `"="write"`, `":"write"`)), &entries); err != nil {
-			t.Fatalf("filesystem table %s: %v", table, err)
-		}
-		for folder, access := range entries {
-			if access == "write" {
-				folders = append(folders, folder)
-			}
+	_, config := codexThread(t, file)
+	profile, _ = config["default_permissions"].(string)
+	table, _ := config["permissions"].(map[string]any)
+	p, _ := table[profile].(map[string]any)
+	filesystem, _ := p["filesystem"].(map[string]any)
+	for folder, access := range filesystem {
+		if access == "write" {
+			folders = append(folders, folder)
 		}
 	}
 	return argv, profile, folders
@@ -199,7 +232,7 @@ func TestCodexSessionDraftPermissions(t *testing.T) {
 		if folder, err := filepath.EvalSymlinks(folders[0]); err != nil || !e.samePath(folder, plans) {
 			t.Errorf("%q: folder %q, %v, want the plan folder in %s", own, folders[0], err, root)
 		}
-		if own != nil && !slices.Equal(argv[len(argv)-3:], []string{"--model", "test", "plan 14"}) {
+		if own != nil && !slices.Equal(argv[len(argv)-2:], []string{"--model", "test"}) {
 			t.Errorf("args %q, want the maintainer's flags", argv)
 		}
 	}
@@ -391,10 +424,10 @@ func TestCodexDraftStartEndsProbeLeftovers(t *testing.T) {
 
 func TestCodexSessionApproveForMeSandbox(t *testing.T) {
 	installCodexHelper(t)
-	// The user layer leaves the project untrusted, which alone would start
-	// the session read-only.
-	t.Setenv("BOT_SESSIONS_FAKE_CODEX_USER", `{"windows":{"sandbox":"elevated"}}`)
 	e, wt := startedSession(t)
+	// The user layer trusts only the main worktree.
+	user, _ := json.Marshal(map[string]any{"windows": map[string]string{"sandbox": "elevated"}, "projects": map[string]any{e.dir: map[string]string{"trust_level": "trusted"}}})
+	t.Setenv("BOT_SESSIONS_FAKE_CODEX_USER", string(user))
 	file := filepath.Join(t.TempDir(), "args")
 	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
 	t.Setenv("BOT_SESSIONS_ARGS", file)
@@ -407,8 +440,44 @@ func TestCodexSessionApproveForMeSandbox(t *testing.T) {
 	if !strings.HasPrefix(profile, "bot_sessions_") || len(folders) != 1 {
 		t.Fatalf("profile %q, folders %q", profile, folders)
 	}
-	if !slices.Equal(argv[len(argv)-2:], []string{"--approve-for-me", "plan 14"}) || slices.Contains(argv, `sandbox_mode="workspace-write"`) {
-		t.Errorf("args %q, want --approve-for-me without its overrides", argv)
+	if slices.Contains(argv, "--approve-for-me") || slices.Contains(argv, "plan 14") {
+		t.Errorf("args %q, want neither --approve-for-me nor the prompt", argv)
+	}
+	_, config := codexThread(t, file)
+	for key, want := range map[string]string{"approvals_reviewer": "auto_review", "approval_policy": "on-request", "sandbox_mode": "workspace-write"} {
+		if config[key] != want {
+			t.Errorf("thread setting %s = %v, want %s", key, config[key], want)
+		}
+	}
+	projects, _ := config["projects"].(map[string]any)
+	trusted := false
+	for folder, p := range projects {
+		trust, _ := p.(map[string]any)
+		trusted = trusted || e.samePath(folder, wt) && trust["trust_level"] == "trusted"
+	}
+	if !trusted {
+		t.Errorf("projects %v, want %s trusted", projects, wt)
+	}
+}
+
+func TestCodexSessionNeedsTrust(t *testing.T) {
+	installCodexHelper(t)
+	t.Setenv("BOT_SESSIONS_FAKE_CODEX_USER", `{"windows":{"sandbox":"elevated"}}`)
+	e, wt := startedSession(t)
+	root := e.dir
+	file := filepath.Join(t.TempDir(), "args")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	e.moveTo(wt)
+	var stderr strings.Builder
+	e.run([]string{"session", "--issue", "14", "--mode", "build", "--", "codex", "build 14"}, io.Discard, &stderr)
+	if got := stderr.String(); !strings.HasPrefix(got, "bot-sessions session: Codex trusts neither ") || !strings.HasSuffix(got, " in Codex first\n") || !strings.Contains(got, filepath.Base(root)) {
+		t.Errorf("stderr %q, want the main worktree %s to trust", got, root)
+	}
+	for _, f := range []string{file, file + ".rpc"} {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Errorf("%s written: %v", f, err)
+		}
 	}
 }
 
@@ -539,22 +608,76 @@ func TestCodexSession(t *testing.T) {
 				prompt = session.Draft{}.MessagePrompt(prompt)
 			}
 			var got []string
-			if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || len(got) < 3 || !slices.Equal(got[len(got)-3:], []string{"--model", "test", prompt}) {
-				t.Fatalf("args %q, %v", got, err)
+			if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || len(got) < 6 || !slices.Equal(got[:4], []string{"resume", "thread-1", "--remote", "unix://"}) || !slices.Equal(got[4:6], []string{"--model", "test"}) {
+				t.Fatalf("args %q, %v, want resume thread-1 --remote unix:// --model test first", got, err)
 			}
-			settings := strings.Join(got[:len(got)-3], " ")
-			for _, required := range []string{"hooks.SessionStart=", "hooks.PreToolUse=", `tool="rules"`, `onFailure="block"`, "trusted_hash=", `tool="check"`} {
+			if slices.Contains(got, prompt) || slices.Contains(got, "--no-daemon") || slices.Contains(got, "--approve-for-me") {
+				t.Errorf("args %q, want neither the prompt, --no-daemon nor --approve-for-me", got)
+			}
+			cwd, config := codexThread(t, file)
+			if !e.samePath(cwd, wt) {
+				t.Errorf("thread cwd %q, want %q", cwd, wt)
+			}
+			data, _ := json.Marshal(config)
+			settings := string(data)
+			for _, required := range []string{`"SessionStart"`, `"PreToolUse"`, `"tool":"rules"`, `"onFailure":"block"`, `"trusted_hash"`, `"tool":"check"`, "session-hook --codex --worktree"} {
 				if !strings.Contains(settings, required) {
 					t.Errorf("missing %q in %s", required, settings)
 				}
 			}
-			if n := strings.Count(" "+settings+" ", " --no-daemon "); n != 1 {
-				t.Errorf("--no-daemon appears %d times in %s", n, settings)
+			var env map[string]any
+			servers, _ := config["mcp_servers"].(map[string]any)
+			for name, server := range servers {
+				if strings.HasPrefix(name, "bot_sessions_") {
+					env, _ = server.(map[string]any)["env"].(map[string]any)
+				}
+			}
+			policy, _ := config["shell_environment_policy"].(map[string]any)
+			shell, _ := policy["set"].(map[string]any)
+			if env[runner.AgentEnv] == "" || env[runner.SessionTokenEnv] == "" || env[modeEnv] != tc.mode || !e.samePath(fmt.Sprint(env[worktreeEnv]), wt) || !reflect.DeepEqual(env, shell) {
+				t.Errorf("server variables %v and shell variables %v, want the same endpoint, token, mode and worktree", env, shell)
+			}
+			var methods []string
+			for _, c := range codexCalls(t, file) {
+				methods = append(methods, c.Method)
+				if c.Method == "turn/start" && !strings.Contains(string(c.Params), mustJSON(t, prompt)) {
+					t.Errorf("turn/start %s, want the prompt %q", c.Params, prompt)
+				}
+			}
+			if want := []string{"initialize", "initialized", "thread/start", "turn/start", "turn/interrupt", "thread/unsubscribe"}; !slices.Equal(methods, want) {
+				t.Errorf("calls %q, want %q", methods, want)
 			}
 			if wd := readFile(t, file+".cwd"); !e.samePath(wd, wt) {
 				t.Fatalf("working directory %q, want %q", wd, wt)
 			}
 		})
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestCodexSessionThreadFails(t *testing.T) {
+	installCodexHelper(t)
+	e, wt := startedSession(t)
+	file := filepath.Join(t.TempDir(), "args")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_HOOK_FAILURE", "thread")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	e.moveTo(wt)
+	var stderr strings.Builder
+	e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "plan 14"}, io.Discard, &stderr)
+	if want := "bot-sessions session: starting the codex thread: codex thread/start: the thread can't start\n"; stderr.String() != want {
+		t.Fatalf("stderr %q, want %q", stderr.String(), want)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("the TUI started: %v", err)
 	}
 }
 

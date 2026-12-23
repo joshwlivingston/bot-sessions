@@ -57,7 +57,7 @@ func TestCodexCommandLinesFitCmd(t *testing.T) {
 		case slices.Contains(argv, "app-server"):
 			run = "app-server"
 			stateChecked = stateChecked || strings.Contains(command, "hooks.state=")
-		case slices.Contains(argv, "--no-daemon"):
+		case len(argv) > 0 && argv[0] == "resume":
 			run = "session launch"
 			launched = true
 		}
