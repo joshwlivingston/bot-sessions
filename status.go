@@ -406,8 +406,9 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 			}()
 		}
 	}
-	root, remote := e.watchedRepo()
-	stamp := e.copyStamp(root, remote)
+	readStamp, closeCopy := e.watchedCopy()
+	defer closeCopy()
+	stamp := readStamp()
 	start := e.now()
 	items, err := e.refresh(ctx, spin)
 	// Ctrl+C also stops gh and git, and the error they leave means only that
@@ -441,7 +442,7 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 			if e.copyTick <= 0 || !e.now().Before(deadline) {
 				return true
 			}
-			if next := e.copyStamp(root, remote); next.generation != stamp.generation {
+			if next := readStamp(); next.read && stamp.read && next.generation != stamp.generation {
 				return true
 			}
 		}
@@ -473,10 +474,14 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 	draw("")
 	for wait() {
 		start = e.now()
+		// The stamp is read before the refresh, so a write during the
+		// refresh leads to the next one.
+		pending := readStamp()
 		next, err := e.refresh(ctx, spin)
 		if ctx.Err() != nil {
 			return 0
 		}
+		stamp = pending
 		if err != nil {
 			note := fmt.Sprintf("Refresh at %s failed: %v", start.Format("15:04:05"), err)
 			if terminal {
@@ -487,7 +492,6 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 			continue
 		}
 		items, updated = next, e.now()
-		stamp = e.copyStamp(root, remote)
 		if !terminal {
 			fmt.Fprintln(stdout)
 		}
@@ -496,49 +500,46 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 	return 0
 }
 
-// watchedRepo is the main worktree and its upstream remote, whose
-// repository the watch shows, or "" and "" when git can't name them.
-func (e *env) watchedRepo() (root, remote string) {
-	worktrees, err := e.git.WorktreePaths(e.dir)
-	if err != nil {
-		return "", ""
-	}
-	return worktrees[0], e.upstreamRemote(worktrees[0])
-}
-
 // stamp is what the watch reads from the local copy: its generation, and
-// the state of the watched repository. ok is false when the copy lacks the
-// repository.
+// the state of the watched repository. read is false when the read failed,
+// and ok is false when the copy lacks the repository.
 type stamp struct {
 	generation int64
 	state      ghcopy.RepoState
-	ok         bool
+	read, ok   bool
 }
 
-// copyStamp reads the local copy's stamp for the remote's repository. It
-// reads without GitHub, and a failure leaves ok false.
-func (e *env) copyStamp(root, remote string) stamp {
-	if root == "" {
-		return stamp{}
-	}
-	r, err := e.cloneRepo(root, remote)
+// watchedCopy opens the local copy for the watch, and returns a function
+// that reads the stamp of the main worktree's upstream repository without
+// GitHub, and one that closes the copy. When git can't name the
+// repository, or the copy fails to open, each stamp is unread.
+func (e *env) watchedCopy() (read func() stamp, closeCopy func()) {
+	none := func() stamp { return stamp{} }
+	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
-		return stamp{}
+		return none, func() {}
+	}
+	r, err := e.cloneRepo(worktrees[0], e.upstreamRemote(worktrees[0]))
+	if err != nil {
+		return none, func() {}
 	}
 	db, err := e.openCopy()
 	if err != nil {
-		return stamp{}
+		return none, func() {}
 	}
-	defer db.Close()
-	var s stamp
-	if s.generation, err = db.Generation(); err != nil {
-		return stamp{}
+	read = func() stamp {
+		var s stamp
+		var err error
+		if s.generation, err = db.Generation(); err != nil {
+			return stamp{}
+		}
+		if s.state, s.ok, err = db.State(r); err != nil {
+			return stamp{}
+		}
+		s.read = true
+		return s
 	}
-	s.state, s.ok, err = db.State(r)
-	if err != nil {
-		return stamp{}
-	}
-	return s
+	return read, func() { db.Close() }
 }
 
 const spinner = `|/-\`

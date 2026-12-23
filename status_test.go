@@ -2277,3 +2277,48 @@ func TestStatusWatchRedrawsWhenCopyChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusWatchFailedRefreshWaitsForNextChange(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t, issue(1)))
+	inner, loads := e.loadRepo, 0
+	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
+		loads++
+		if loads > 1 {
+			return gh.Repo{}, errors.New("database is locked")
+		}
+		return inner(le, ctx, root, remote)
+	}
+	setTerminal(t, e, false)
+	e.spinEvery = time.Hour
+	e.copyTick = time.Second
+	clock := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local)
+	e.now = func() time.Time { return clock }
+	r := ghcopy.Repo{Host: "github.com", Name: "o/r"}
+	db := openTestCopy(t, e)
+	if err := db.Track(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Save(r, nil, nil, &ghcopy.Refresh{At: clock}); err != nil {
+		t.Fatal(err)
+	}
+	sleeps := 0
+	e.sleep = func(_ context.Context, d time.Duration) bool {
+		sleeps++
+		if sleeps > 4 {
+			return false
+		}
+		clock = clock.Add(d)
+		if sleeps == 1 {
+			if err := db.Save(r, []ghcopy.Item{{Number: 2, State: "OPEN"}}, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return true
+	}
+	runStatusOK(t, e, "--watch")
+	if loads != 2 {
+		t.Errorf("loads = %d, want 2: the first and the one after the change", loads)
+	}
+}
