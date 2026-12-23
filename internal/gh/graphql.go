@@ -713,7 +713,7 @@ func changesQuery(n int, since time.Time) string {
 		name := timelineTypeName(t)
 		fmt.Fprintf(&fragments, " ... on %s { createdAt %s }", name, changeSubjects[name])
 	}
-	return repositoryQuery(fmt.Sprintf(` nameWithOwner issue(number: %d) { lastEditedAt comments(last: 100) { nodes { url createdAt lastEditedAt } } timelineItems(since: %q, first: 100, itemTypes: [%s]) { nodes { __typename%s } } }`,
+	return repositoryQuery(fmt.Sprintf(` nameWithOwner issue(number: %d) { lastEditedAt comments(last: 100) { nodes { url createdAt lastEditedAt } } timelineItems(since: %q, last: 100, itemTypes: [%s]) { nodes { __typename%s } } }`,
 		n, since.UTC().Format(time.RFC3339), changeItemTypes, fragments.String()))
 }
 
