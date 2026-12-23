@@ -27,7 +27,7 @@ func newDraftCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         `draft ("MESSAGE" | --file PATH)`,
 		Short:       "open a session that drafts an issue, or a set of linked issues, from a message and files them",
-		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions plan does. bot-sessions approval lets only a session that bot-sessions draft opened file an issue.",
+		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions plan does. bot-sessions approval lets only a session that bot-sessions draft opened file an issue.\n\n" + autoHelp,
 		Annotations: withoutApproval(toolsAnnotation("git", "wt", "tmux")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runDraft(file, args, stdout, stderr)
@@ -35,6 +35,7 @@ func newDraftCmd(e *env) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&file, "file", "", "read the message from this file")
 	addAgentFlags(cmd, e)
+	addAutoFlag(cmd, e, "write plans/N.auto for each issue that the session files")
 	return cmd
 }
 
@@ -120,6 +121,9 @@ func (e *env) draft(message string, stdout io.Writer) error {
 		return err
 	}
 	s := opening{Session: session.New(root, n, "draft"), promptFile: filepath.Join(prompts, "draft-"+strconv.Itoa(n)+".md")}
+	if e.autoSet {
+		s.Auto = append([]string{}, e.autoList...)
+	}
 	return e.launch(root, self, base, []opening{s}, stdout)
 }
 
@@ -333,15 +337,27 @@ func (e *env) markFiled(stderr io.Writer, number string, here bool) {
 	if e.liveWorktree != "" {
 		dir = e.liveWorktree
 	}
+	n, _ := strconv.Atoi(number)
+	var auto []string
 	found, err := e.updateRecord(dir, func(r *session.Session) {
-		n, _ := strconv.Atoi(number)
 		session.Draft{Session: r}.MarkFiled(n, here)
+		auto = r.Auto
 	})
 	if err == nil && !found {
 		err = fmt.Errorf("no draft session's worktree holds %s", dir)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions issue: warning: recording the filed issue for bot-sessions wait: %v\n", err)
+	}
+	if !here || auto == nil {
+		return
+	}
+	root, err := e.startRoot()
+	if err == nil {
+		err = writeAutoList(root, auto, []int{n})
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions issue: warning: writing plans/%d.auto: %v\n", n, err)
 	}
 }
 
