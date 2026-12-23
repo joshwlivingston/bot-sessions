@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -42,6 +44,10 @@ func TestMain(m *testing.M) {
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
 		os.Unsetenv(gh.TokenEnv)
+		if err := listableTemp(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		os.Exit(gittest.Run(func() int { return runWithFixtures(m) }))
 	case "report-pid":
 		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS"), []byte(fmt.Sprint(os.Getpid())), 0o644); err != nil {
@@ -305,6 +311,33 @@ func copyTestBinary(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// listableTemp points TEMP and TMP at the account's own temporary folder
+// when the user can't list the folder that TEMP names, such as C:\WINDOWS\TEMP
+// in a Claude Code session. filepath.EvalSymlinks, git and Codex's sandbox
+// each read such a folder's parents, and tests that run there fail.
+func listableTemp() error {
+	f, err := os.Open(os.TempDir())
+	if err == nil {
+		_, err = f.Readdirnames(1)
+		f.Close()
+	}
+	if !errors.Is(err, fs.ErrPermission) {
+		return nil
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return err
+	}
+	folder := filepath.Join(cache, "Temp")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return err
+	}
+	for _, name := range []string{"TEMP", "TMP"} {
+		os.Setenv(name, folder)
+	}
+	return nil
 }
 
 func helperCommand(mode string, args ...string) *exec.Cmd {
