@@ -362,3 +362,38 @@ func TestMeta(t *testing.T) {
 		t.Errorf("Meta after clear = %+v, want no process", m)
 	}
 }
+
+func TestRefreshClearsErrorAndSavesFeeds(t *testing.T) {
+	d := filled(t)
+	if err := d.SetError(app, "HTTP 502"); err != nil {
+		t.Fatal(err)
+	}
+	if s, ok, err := d.State(app); err != nil || !ok || s.Error != "HTTP 502" {
+		t.Fatalf("State after SetError = %+v, %v, %v", s, ok, err)
+	}
+	if _, ok, err := d.Item(app, 1); err != nil || !ok {
+		t.Fatalf("Item after SetError = %v, %v, want kept", ok, err)
+	}
+	feed := Feed{Name: "issues", URL: "repos/o/app/issues", ETag: `W/"e1"`, Mark: "2026-01-02T03:04:05Z"}
+	if err := d.Save(app, nil, nil, &Refresh{Feeds: []Feed{feed}, At: t0.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	s, _, err := d.State(app)
+	if err != nil || s.Error != "" || !s.Refreshed.Equal(t0.Add(time.Hour)) {
+		t.Errorf("State after a refresh = %+v, %v, want no error", s, err)
+	}
+	feeds, err := d.Feeds(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]Feed{"issues": feed}; !reflect.DeepEqual(feeds, want) {
+		t.Errorf("Feeds = %+v, want %+v", feeds, want)
+	}
+	prs, err := d.OpenPRs(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prs) != 1 || prs[0].Number != 5 || prs[0].Head.SHA != "abc" || len(prs[0].Head.Checks) != 1 {
+		t.Errorf("OpenPRs = %+v, want #5 with its head", prs)
+	}
+}

@@ -1,6 +1,7 @@
 package ghcopy
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -16,27 +17,54 @@ import (
 // Item is one issue or pull request as the copy saves it.
 type Item = gh.Item
 
+// snap reads one snapshot of the copy: a read transaction sees no write
+// that commits after its first read.
+type snap struct{ tx *sql.Tx }
+
+// view runs f on one snapshot.
+func view[T any](d *DB, f func(s snap) (T, error)) (T, error) {
+	tx, err := d.rdb.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return *new(T), err
+	}
+	defer tx.Rollback()
+	return f(snap{tx})
+}
+
+// Item reads item n of r, with its references, comments, changes and
+// checks. ok is false when the copy lacks n.
+func (d *DB) Item(r Repo, n int) (Item, bool, error) {
+	type found struct {
+		it Item
+		ok bool
+	}
+	f, err := view(d, func(s snap) (found, error) {
+		it, ok, err := s.item(r, n)
+		return found{it, ok}, err
+	})
+	return f.it, f.ok, err
+}
+
 // Ref is an issue that an item names.
 type Ref = gh.IssueRef
 
 // need fails with ErrMissing when no refresh has filled r.
-func (d *DB) need(r Repo) error {
-	ok, err := d.Filled(r)
-	if err != nil {
+func (s snap) need(r Repo) error {
+	var refreshed string
+	err := s.tx.QueryRow("SELECT refreshed FROM repos WHERE host = ? AND repo = ?", r.Host, r.Name).Scan(&refreshed)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if !ok {
+	if refreshed == "" {
 		return fmt.Errorf("%w %s", ErrMissing, r)
 	}
 	return nil
 }
 
-// Item reads item n of r, with its references, comments, changes and
-// checks. ok is false when the copy lacks n.
-func (d *DB) Item(r Repo, n int) (it Item, ok bool, err error) {
+func (s snap) item(r Repo, n int) (it Item, ok bool, err error) {
 	var labels, lastEdited, timeline string
 	h := &it.Head
-	err = d.db.QueryRow(`SELECT is_pr, state, title, body, labels, last_edited, timeline_updated, head_ref, head_repo, head_sha, base, mergeable
+	err = s.tx.QueryRow(`SELECT is_pr, state, title, body, labels, last_edited, timeline_updated, head_ref, head_repo, head_sha, base, mergeable
 		FROM items WHERE host = ? AND repo = ? AND number = ?`, r.Host, r.Name, n).
 		Scan(&it.IsPR, &it.State, &it.Title, &it.Body, &labels, &lastEdited, &timeline, &h.Branch, &h.Repo, &h.SHA, &h.Base, &h.Mergeable)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -50,16 +78,16 @@ func (d *DB) Item(r Repo, n int) (it Item, ok bool, err error) {
 		return Item{}, false, err
 	}
 	it.LastEditedAt, it.TimelineUpdatedAt = timePtr(lastEdited), timePtr(timeline)
-	if err := d.readRefs(r, &it); err != nil {
+	if err := s.readRefs(r, &it); err != nil {
 		return Item{}, false, err
 	}
-	if err := d.readComments(r, &it); err != nil {
+	if err := s.readComments(r, &it); err != nil {
 		return Item{}, false, err
 	}
-	if err := d.readChanges(r, &it); err != nil {
+	if err := s.readChanges(r, &it); err != nil {
 		return Item{}, false, err
 	}
-	if err := d.readChecks(r, &it); err != nil {
+	if err := s.readChecks(r, &it); err != nil {
 		return Item{}, false, err
 	}
 	return it, true, nil
@@ -68,8 +96,8 @@ func (d *DB) Item(r Repo, n int) (it Item, ok bool, err error) {
 // readRefs reads it's references. A referenced issue's own row, in any
 // repository, gives its state, so a blocker that closed shows as closed
 // before the issues that it blocks are read again.
-func (d *DB) readRefs(r Repo, it *Item) error {
-	rows, err := d.db.Query(`SELECT f.kind, f.ref_repo, f.ref_number, COALESCE(t.state, f.ref_state)
+func (s snap) readRefs(r Repo, it *Item) error {
+	rows, err := s.tx.Query(`SELECT f.kind, f.ref_repo, f.ref_number, COALESCE(t.state, f.ref_state)
 		FROM refs f LEFT JOIN items t ON t.host = f.host AND t.repo = f.ref_repo AND t.number = f.ref_number
 		WHERE f.host = ? AND f.repo = ? AND f.number = ? ORDER BY f.kind, f.position`, r.Host, r.Name, it.Number)
 	if err != nil {
@@ -97,8 +125,8 @@ func (d *DB) readRefs(r Repo, it *Item) error {
 	return rows.Err()
 }
 
-func (d *DB) readComments(r Repo, it *Item) error {
-	rows, err := d.db.Query("SELECT author, body, url, created, last_edited FROM comments WHERE host = ? AND repo = ? AND number = ? ORDER BY position", r.Host, r.Name, it.Number)
+func (s snap) readComments(r Repo, it *Item) error {
+	rows, err := s.tx.Query("SELECT author, body, url, created, last_edited FROM comments WHERE host = ? AND repo = ? AND number = ? ORDER BY position", r.Host, r.Name, it.Number)
 	if err != nil {
 		return err
 	}
@@ -115,8 +143,8 @@ func (d *DB) readComments(r Repo, it *Item) error {
 	return rows.Err()
 }
 
-func (d *DB) readChanges(r Repo, it *Item) error {
-	rows, err := d.db.Query("SELECT kind, at, subject FROM changes WHERE host = ? AND repo = ? AND number = ? ORDER BY position", r.Host, r.Name, it.Number)
+func (s snap) readChanges(r Repo, it *Item) error {
+	rows, err := s.tx.Query("SELECT kind, at, subject FROM changes WHERE host = ? AND repo = ? AND number = ? ORDER BY position", r.Host, r.Name, it.Number)
 	if err != nil {
 		return err
 	}
@@ -133,8 +161,8 @@ func (d *DB) readChanges(r Repo, it *Item) error {
 	return rows.Err()
 }
 
-func (d *DB) readChecks(r Repo, it *Item) error {
-	rows, err := d.db.Query("SELECT name, workflow, started_at, status, conclusion, state, url FROM checks WHERE host = ? AND repo = ? AND number = ? ORDER BY position", r.Host, r.Name, it.Number)
+func (s snap) readChecks(r Repo, it *Item) error {
+	rows, err := s.tx.Query("SELECT name, workflow, started_at, status, conclusion, state, url FROM checks WHERE host = ? AND repo = ? AND number = ? ORDER BY position", r.Host, r.Name, it.Number)
 	if err != nil {
 		return err
 	}
@@ -151,8 +179,8 @@ func (d *DB) readChecks(r Repo, it *Item) error {
 
 // numbers lists r's numbers that cond selects, sorted. cond is a condition
 // on the items table, and args fill its placeholders.
-func (d *DB) numbers(r Repo, cond string, args ...any) ([]int, error) {
-	rows, err := d.db.Query("SELECT number FROM items WHERE host = ? AND repo = ? AND ("+cond+") ORDER BY number", append([]any{r.Host, r.Name}, args...)...)
+func (s snap) numbers(r Repo, cond string, args ...any) ([]int, error) {
+	rows, err := s.tx.Query("SELECT number FROM items WHERE host = ? AND repo = ? AND ("+cond+") ORDER BY number", append([]any{r.Host, r.Name}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -170,10 +198,10 @@ func (d *DB) numbers(r Repo, cond string, args ...any) ([]int, error) {
 
 // items reads each of the numbers that the copy holds, in the order of
 // numbers.
-func (d *DB) items(r Repo, numbers []int) ([]Item, error) {
+func (s snap) items(r Repo, numbers []int) ([]Item, error) {
 	var items []Item
 	for _, n := range numbers {
-		it, ok, err := d.Item(r, n)
+		it, ok, err := s.item(r, n)
 		if err != nil {
 			return nil, err
 		}
@@ -184,16 +212,15 @@ func (d *DB) items(r Repo, numbers []int) ([]Item, error) {
 	return items, nil
 }
 
-// OpenWork reads r's open issues and open pull requests, by number.
-func (d *DB) OpenWork(r Repo) (gh.Repo, error) {
-	if err := d.need(r); err != nil {
+func (s snap) openWork(r Repo) (gh.Repo, error) {
+	if err := s.need(r); err != nil {
 		return gh.Repo{}, err
 	}
-	numbers, err := d.numbers(r, "state = 'OPEN'")
+	numbers, err := s.numbers(r, "state = 'OPEN'")
 	if err != nil {
 		return gh.Repo{}, err
 	}
-	items, err := d.items(r, numbers)
+	items, err := s.items(r, numbers)
 	if err != nil {
 		return gh.Repo{}, err
 	}
@@ -228,13 +255,11 @@ func issue(it Item) gh.Issue {
 	return is
 }
 
-// ClosedIssues returns each of the numbers that names a closed issue in r,
-// with its title and labels, in the order of numbers.
-func (d *DB) ClosedIssues(r Repo, numbers []int) ([]gh.Issue, error) {
-	if err := d.need(r); err != nil {
+func (s snap) closedIssues(r Repo, numbers []int) ([]gh.Issue, error) {
+	if err := s.need(r); err != nil {
 		return nil, err
 	}
-	items, err := d.items(r, numbers)
+	items, err := s.items(r, numbers)
 	if err != nil {
 		return nil, err
 	}
@@ -247,17 +272,15 @@ func (d *DB) ClosedIssues(r Repo, numbers []int) ([]gh.Issue, error) {
 	return closed, nil
 }
 
-// IssueStates returns OPEN or CLOSED for each of the numbers that names an
-// issue in r.
-func (d *DB) IssueStates(r Repo, numbers []int) (map[int]string, error) {
-	if err := d.need(r); err != nil {
+func (s snap) issueStates(r Repo, numbers []int) (map[int]string, error) {
+	if err := s.need(r); err != nil {
 		return nil, err
 	}
 	states := map[int]string{}
 	for _, n := range numbers {
 		var isPR bool
 		var state string
-		err := d.db.QueryRow("SELECT is_pr, state FROM items WHERE host = ? AND repo = ? AND number = ?", r.Host, r.Name, n).Scan(&isPR, &state)
+		err := s.tx.QueryRow("SELECT is_pr, state FROM items WHERE host = ? AND repo = ? AND number = ?", r.Host, r.Name, n).Scan(&isPR, &state)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -271,13 +294,11 @@ func (d *DB) IssueStates(r Repo, numbers []int) (map[int]string, error) {
 	return states, nil
 }
 
-// MergeTargets finds what each number names in r. A number that names
-// nothing is left out.
-func (d *DB) MergeTargets(r Repo, numbers []int) (map[int]gh.MergeTarget, error) {
-	if err := d.need(r); err != nil {
+func (s snap) mergeTargets(r Repo, numbers []int) (map[int]gh.MergeTarget, error) {
+	if err := s.need(r); err != nil {
 		return nil, err
 	}
-	items, err := d.items(r, numbers)
+	items, err := s.items(r, numbers)
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +309,7 @@ func (d *DB) MergeTargets(r Repo, numbers []int) (map[int]gh.MergeTarget, error)
 			continue
 		}
 		t := gh.MergeTarget{State: it.State, Labels: it.Labels}
-		if t.OpenPRs, err = d.openClosers(r, it.Number); err != nil {
+		if t.OpenPRs, err = s.openClosers(r, it.Number); err != nil {
 			return nil, err
 		}
 		targets[it.Number] = t
@@ -297,19 +318,16 @@ func (d *DB) MergeTargets(r Repo, numbers []int) (map[int]gh.MergeTarget, error)
 }
 
 // openClosers lists the open pull requests in r that close issue n of r.
-func (d *DB) openClosers(r Repo, n int) ([]int, error) {
-	return d.numbers(r, `is_pr = 1 AND state = 'OPEN' AND EXISTS (SELECT 1 FROM refs f
+func (s snap) openClosers(r Repo, n int) ([]int, error) {
+	return s.numbers(r, `is_pr = 1 AND state = 'OPEN' AND EXISTS (SELECT 1 FROM refs f
 		WHERE f.host = items.host AND f.repo = items.repo AND f.number = items.number AND f.kind = 'closes' AND f.ref_repo = ? AND f.ref_number = ?)`, r.Name, n)
 }
 
-// PullRequestClosings finds which of the numbers name pull requests in r,
-// and returns each pull request's closing issues in r. A number that names
-// an issue, or nothing, is left out.
-func (d *DB) PullRequestClosings(r Repo, numbers []int) (map[int][]int, error) {
-	if err := d.need(r); err != nil {
+func (s snap) pullRequestClosings(r Repo, numbers []int) (map[int][]int, error) {
+	if err := s.need(r); err != nil {
 		return nil, err
 	}
-	items, err := d.items(r, numbers)
+	items, err := s.items(r, numbers)
 	if err != nil {
 		return nil, err
 	}
@@ -338,14 +356,13 @@ func lacks(r Repo, n int) error {
 	return fmt.Errorf("the local copy of %s lacks #%d", r, n)
 }
 
-// Changed returns when each issue in r last changed.
-func (d *DB) Changed(r Repo, issues []int) (map[int]time.Time, error) {
-	if err := d.need(r); err != nil {
+func (s snap) changed(r Repo, issues []int) (map[int]time.Time, error) {
+	if err := s.need(r); err != nil {
 		return nil, err
 	}
 	changed := map[int]time.Time{}
 	for _, n := range issues {
-		it, ok, err := d.Item(r, n)
+		it, ok, err := s.item(r, n)
 		if err != nil {
 			return nil, err
 		}
@@ -363,13 +380,11 @@ func (d *DB) Changed(r Repo, issues []int) (map[int]time.Time, error) {
 	return changed, nil
 }
 
-// Changes reads the changes made to issue n in r at or after since, oldest
-// first.
-func (d *DB) Changes(r Repo, n int, since time.Time) ([]gh.Change, error) {
-	if err := d.need(r); err != nil {
+func (s snap) changes(r Repo, n int, since time.Time) ([]gh.Change, error) {
+	if err := s.need(r); err != nil {
 		return nil, err
 	}
-	it, ok, err := d.Item(r, n)
+	it, ok, err := s.item(r, n)
 	if err != nil {
 		return nil, err
 	}
@@ -394,14 +409,13 @@ func (d *DB) Changes(r Repo, n int, since time.Time) ([]gh.Change, error) {
 	return changes, nil
 }
 
-// IssueThreads reads each issue's title, body and comments from r.
-func (d *DB) IssueThreads(r Repo, issues []int) ([]gh.IssueThread, error) {
-	if err := d.need(r); err != nil {
+func (s snap) issueThreads(r Repo, issues []int) ([]gh.IssueThread, error) {
+	if err := s.need(r); err != nil {
 		return nil, err
 	}
 	var threads []gh.IssueThread
 	for _, n := range issues {
-		it, ok, err := d.Item(r, n)
+		it, ok, err := s.item(r, n)
 		if err != nil {
 			return nil, err
 		}
@@ -419,18 +433,15 @@ func (d *DB) IssueThreads(r Repo, issues []int) ([]gh.IssueThread, error) {
 	return threads, nil
 }
 
-// BranchPRs lists the open pull requests in r whose head is branch in a
-// repository that headOwner owns, newest first, with the issues in r that
-// each one closes.
-func (d *DB) BranchPRs(r Repo, branch, headOwner string) ([]gh.BranchPR, error) {
-	if err := d.need(r); err != nil {
+func (s snap) branchPRs(r Repo, branch, headOwner string) ([]gh.BranchPR, error) {
+	if err := s.need(r); err != nil {
 		return nil, err
 	}
-	numbers, err := d.numbers(r, "is_pr = 1 AND state = 'OPEN' AND head_ref = ?", branch)
+	numbers, err := s.numbers(r, "is_pr = 1 AND state = 'OPEN' AND head_ref = ?", branch)
 	if err != nil {
 		return nil, err
 	}
-	items, err := d.items(r, numbers)
+	items, err := s.items(r, numbers)
 	if err != nil {
 		return nil, err
 	}
@@ -449,22 +460,19 @@ func (d *DB) BranchPRs(r Repo, branch, headOwner string) ([]gh.BranchPR, error) 
 	return prs, nil
 }
 
-// MergedPR reports whether a merged pull request in r has branch as its
-// head.
-func (d *DB) MergedPR(r Repo, branch string) (bool, error) {
-	if err := d.need(r); err != nil {
+func (s snap) mergedPR(r Repo, branch string) (bool, error) {
+	if err := s.need(r); err != nil {
 		return false, err
 	}
-	numbers, err := d.numbers(r, "is_pr = 1 AND state = 'MERGED' AND head_ref = ?", branch)
+	numbers, err := s.numbers(r, "is_pr = 1 AND state = 'MERGED' AND head_ref = ?", branch)
 	return len(numbers) > 0, err
 }
 
-// PRHead reads pull request pr's head, with its CI checks.
-func (d *DB) PRHead(r Repo, pr int) (gh.Head, error) {
-	if err := d.need(r); err != nil {
+func (s snap) prHead(r Repo, pr int) (gh.Head, error) {
+	if err := s.need(r); err != nil {
 		return gh.Head{}, err
 	}
-	it, ok, err := d.Item(r, pr)
+	it, ok, err := s.item(r, pr)
 	if err != nil {
 		return gh.Head{}, err
 	}
@@ -474,36 +482,30 @@ func (d *DB) PRHead(r Repo, pr int) (gh.Head, error) {
 	return it.Head, nil
 }
 
-// IssueNumbers lists, sorted, the numbers of r's issues from first to last.
-func (d *DB) IssueNumbers(r Repo, first, last int) ([]int, error) {
-	if err := d.need(r); err != nil {
+func (s snap) issueNumbers(r Repo, first, last int) ([]int, error) {
+	if err := s.need(r); err != nil {
 		return nil, err
 	}
-	return d.numbers(r, "is_pr = 0 AND number BETWEEN ? AND ?", first, last)
+	return s.numbers(r, "is_pr = 0 AND number BETWEEN ? AND ?", first, last)
 }
 
-// PullRequestNumbers lists, sorted, the numbers of r's pull requests from
-// first to last.
-func (d *DB) PullRequestNumbers(r Repo, first, last int) ([]int, error) {
-	if err := d.need(r); err != nil {
+func (s snap) pullRequestNumbers(r Repo, first, last int) ([]int, error) {
+	if err := s.need(r); err != nil {
 		return nil, err
 	}
-	return d.numbers(r, "is_pr = 1 AND number BETWEEN ? AND ?", first, last)
+	return s.numbers(r, "is_pr = 1 AND number BETWEEN ? AND ?", first, last)
 }
 
-// OpenPRs lists r's open pull requests with their heads.
-func (d *DB) OpenPRs(r Repo) ([]Item, error) {
-	numbers, err := d.numbers(r, "is_pr = 1 AND state = 'OPEN'")
+func (s snap) openPRs(r Repo) ([]Item, error) {
+	numbers, err := s.numbers(r, "is_pr = 1 AND state = 'OPEN'")
 	if err != nil {
 		return nil, err
 	}
-	return d.items(r, numbers)
+	return s.items(r, numbers)
 }
 
-// Referenced lists the numbers in r that an item in another repository
-// names.
-func (d *DB) Referenced(r Repo) ([]int, error) {
-	rows, err := d.db.Query("SELECT DISTINCT ref_number FROM refs WHERE host = ? AND ref_repo = ? AND repo <> ? ORDER BY ref_number", r.Host, r.Name, r.Name)
+func (s snap) referenced(r Repo) ([]int, error) {
+	rows, err := s.tx.Query("SELECT DISTINCT ref_number FROM refs WHERE host = ? AND ref_repo = ? AND repo <> ? ORDER BY ref_number", r.Host, r.Name, r.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -536,4 +538,90 @@ func unmarshalLabels(s string) ([]string, error) {
 		return nil, nil
 	}
 	return labels, nil
+}
+
+// OpenWork reads r's open issues and open pull requests, by number.
+func (d *DB) OpenWork(r Repo) (gh.Repo, error) {
+	return view(d, func(s snap) (gh.Repo, error) { return s.openWork(r) })
+}
+
+// ClosedIssues returns each of the numbers that names a closed issue in r,
+// with its title and labels, in the order of numbers.
+func (d *DB) ClosedIssues(r Repo, numbers []int) ([]gh.Issue, error) {
+	return view(d, func(s snap) ([]gh.Issue, error) { return s.closedIssues(r, numbers) })
+}
+
+// IssueStates returns OPEN or CLOSED for each of the numbers that names an
+// issue in r.
+func (d *DB) IssueStates(r Repo, numbers []int) (map[int]string, error) {
+	return view(d, func(s snap) (map[int]string, error) { return s.issueStates(r, numbers) })
+}
+
+// MergeTargets finds what each number names in r. A number that names
+// nothing is left out.
+func (d *DB) MergeTargets(r Repo, numbers []int) (map[int]gh.MergeTarget, error) {
+	return view(d, func(s snap) (map[int]gh.MergeTarget, error) { return s.mergeTargets(r, numbers) })
+}
+
+// PullRequestClosings finds which of the numbers name pull requests in r,
+// and returns each pull request's closing issues in r. A number that names
+// an issue, or nothing, is left out.
+func (d *DB) PullRequestClosings(r Repo, numbers []int) (map[int][]int, error) {
+	return view(d, func(s snap) (map[int][]int, error) { return s.pullRequestClosings(r, numbers) })
+}
+
+// Changed returns when each issue in r last changed.
+func (d *DB) Changed(r Repo, issues []int) (map[int]time.Time, error) {
+	return view(d, func(s snap) (map[int]time.Time, error) { return s.changed(r, issues) })
+}
+
+// Changes reads the changes made to issue n in r at or after since, oldest
+// first.
+func (d *DB) Changes(r Repo, n int, since time.Time) ([]gh.Change, error) {
+	return view(d, func(s snap) ([]gh.Change, error) { return s.changes(r, n, since) })
+}
+
+// IssueThreads reads each issue's title, body and comments from r.
+func (d *DB) IssueThreads(r Repo, issues []int) ([]gh.IssueThread, error) {
+	return view(d, func(s snap) ([]gh.IssueThread, error) { return s.issueThreads(r, issues) })
+}
+
+// BranchPRs lists the open pull requests in r whose head is branch in a
+// repository that headOwner owns, newest first, with the issues in r that
+// each one closes.
+func (d *DB) BranchPRs(r Repo, branch, headOwner string) ([]gh.BranchPR, error) {
+	return view(d, func(s snap) ([]gh.BranchPR, error) { return s.branchPRs(r, branch, headOwner) })
+}
+
+// MergedPR reports whether a merged pull request in r has branch as its
+// head.
+func (d *DB) MergedPR(r Repo, branch string) (bool, error) {
+	return view(d, func(s snap) (bool, error) { return s.mergedPR(r, branch) })
+}
+
+// PRHead reads pull request pr's head, with its CI checks.
+func (d *DB) PRHead(r Repo, pr int) (gh.Head, error) {
+	return view(d, func(s snap) (gh.Head, error) { return s.prHead(r, pr) })
+}
+
+// IssueNumbers lists, sorted, the numbers of r's issues from first to last.
+func (d *DB) IssueNumbers(r Repo, first, last int) ([]int, error) {
+	return view(d, func(s snap) ([]int, error) { return s.issueNumbers(r, first, last) })
+}
+
+// PullRequestNumbers lists, sorted, the numbers of r's pull requests from
+// first to last.
+func (d *DB) PullRequestNumbers(r Repo, first, last int) ([]int, error) {
+	return view(d, func(s snap) ([]int, error) { return s.pullRequestNumbers(r, first, last) })
+}
+
+// OpenPRs lists r's open pull requests with their heads.
+func (d *DB) OpenPRs(r Repo) ([]Item, error) {
+	return view(d, func(s snap) ([]Item, error) { return s.openPRs(r) })
+}
+
+// Referenced lists the numbers in r that an item in another repository
+// names.
+func (d *DB) Referenced(r Repo) ([]int, error) {
+	return view(d, func(s snap) ([]int, error) { return s.referenced(r) })
 }
