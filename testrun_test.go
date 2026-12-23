@@ -389,8 +389,31 @@ func TestTestAgentNeedsDraft(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	recordDrafts(e)
-	if code, _, stderr := runTestCmd(t, e, "--agent", "codex"); code != 2 || stderr != "bot-sessions test: --agent and --agent-args need --draft\nusage: "+testSynopsis+"\n" {
-		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	want := "bot-sessions test: --draft-agent and --draft-agent-args need --draft\nusage: " + testSynopsis + "\n"
+	for _, args := range [][]string{{"--draft-agent", "codex"}, {"--draft-agent-args", "--model x"}} {
+		if code, _, stderr := runTestCmd(t, e, args...); code != 2 || stderr != want {
+			t.Errorf("test %q = %d %q, want 2 %q", args, code, stderr, want)
+		}
+	}
+}
+
+func TestTestRefusesOldAgentFlags(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	drafts := recordDrafts(e)
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--draft", "--agent", "codex"}, "bot-sessions test: use --draft-agent to choose the draft session's agent\n"},
+		{[]string{"--draft", "--agent-args", "x"}, "bot-sessions test: use --draft-agent-args to pass flags to the draft session\n"},
+	} {
+		if code, _, stderr := runTestCmd(t, e, c.args...); code != 2 || stderr != c.want {
+			t.Errorf("test %q = %d %q, want 2 %q", c.args, code, stderr, c.want)
+		}
+	}
+	if len(*drafts) != 0 {
+		t.Errorf("drafts = %+v, want none", *drafts)
 	}
 }
 
@@ -403,7 +426,7 @@ func TestTestDraftLeavesTestsToSession(t *testing.T) {
 	top := filepath.FromSlash(strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel")))
 	drafts := recordDrafts(e)
 	e.lookPath = missingTool("claude")
-	code, stdout, stderr := runTestCmd(t, e, "--draft", "--agent", "codex")
+	code, stdout, stderr := runTestCmd(t, e, "--draft", "--draft-agent", "codex")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
 	}
@@ -451,11 +474,14 @@ func TestStartDraftRunsDraftWithoutSessionVariables(t *testing.T) {
 	t.Setenv("BOT_SESSIONS_ARGS", file)
 	t.Setenv(modeEnv, "build")
 	t.Setenv(worktreeEnv, "elsewhere")
-	e := testEnv(t, t.TempDir())
+	e := testEnv(t, newRepo(t))
+	recordDrafts(e)
 	e.selfPath = func() (string, error) { return os.Args[0], nil }
-	e.agent, e.text = "codex", "--model example"
-	if err := defaultStartDraft(e, dir, "the tests failed", io.Discard, io.Discard); err != nil {
-		t.Fatal(err)
+	e.startDraft = func(e *env, _, message string, stdout, stderr io.Writer) error {
+		return defaultStartDraft(e, dir, message, stdout, stderr)
+	}
+	if code, _, stderr := runTestCmd(t, e, "--draft", "--draft-agent", "codex", "--draft-agent-args", "--model example"); code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
 	}
 	var got []string
 	if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil {
