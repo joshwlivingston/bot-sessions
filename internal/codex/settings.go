@@ -902,6 +902,7 @@ type flagSet struct {
 	// own lists the options in the command line that change Codex's
 	// settings, and added the session's flags.
 	own, added []string
+	workspace  map[string]any
 	// trust is the flag that trusts the worktree when Codex trusts only the
 	// main worktree, or nil.
 	trust []string
@@ -938,6 +939,8 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 	flags, state = append(flags, off...), append(state, repoState...)
 	name := "bot_sessions_" + rand.Text()[:10]
 	var permissions []string
+	var workspace map[string]any
+	permissionStart := len(flags)
 	var profile string
 	layers, err := sandboxLayers(current.Layers, profileName(profileFlags))
 	if err != nil {
@@ -960,6 +963,9 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 			return none, b.access
 		}
 		permissions, profile = permissionFlags(name, b, folders)
+		if turn != "" && current.Config.Permissions == "" {
+			workspace = b.threadWorkspace(folders)
+		}
 		flags = append(flags, permissions...)
 	}
 	env := ""
@@ -999,7 +1005,11 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 			return none, err
 		}
 	}
-	return flagSet{own: flags[:n:n], added: flags[n:], trust: trust, trusted: folder != ""}, nil
+	if workspace != nil {
+		// The probe can load a temporary profile, but ChatGPT only has its name on resume.
+		flags = slices.Delete(flags, permissionStart, permissionStart+len(permissions))
+	}
+	return flagSet{own: flags[:n:n], added: flags[n:], workspace: workspace, trust: trust, trusted: folder != ""}, nil
 }
 
 // verifyRepoHooks fails when final, the settings with the session's flags,
