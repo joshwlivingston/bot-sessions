@@ -12,20 +12,27 @@ import (
 // account. An empty text leaves its file out.
 func defaultsRepo(t *testing.T, repo, account string) (e *env, root string) {
 	t.Helper()
-	root = t.TempDir()
+	// sessionChoice reads the repository's file from the main worktree.
+	root = newRepo(t)
 	user := filepath.Join(t.TempDir(), "bot-sessions", "defaults.json")
 	e = testEnv(t, root)
 	e.userDefaultsFile = func() (string, error) { return user, nil }
 	for path, text := range map[string]string{repoDefaultsFile(root): repo, user: account} {
-		if text == "" {
-			continue
+		if text != "" {
+			writeDefaultsFile(t, path, text)
 		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		writeFile(t, path, text)
 	}
 	return e, root
+}
+
+// writeDefaultsFile writes text to the defaults file at path, with its
+// folder.
+func writeDefaultsFile(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, text)
 }
 
 func TestStepDefault(t *testing.T) {

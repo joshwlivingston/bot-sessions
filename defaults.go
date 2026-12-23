@@ -48,10 +48,14 @@ func defaultUserDefaultsFile() (string, error) {
 }
 
 // defaultsFiles returns the defaults files for the repository whose main
-// worktree is root, from the one that wins to the one that loses. An
-// account whose config folder is unknown lacks a file.
+// worktree is root, from the one that wins to the one that loses. An empty
+// root, outside a repository, and an account whose config folder is
+// unknown each lack a file.
 func (e *env) defaultsFiles(root string) []string {
-	files := []string{repoDefaultsFile(root)}
+	var files []string
+	if root != "" {
+		files = append(files, repoDefaultsFile(root))
+	}
 	if path, err := e.userDefaultsFile(); err == nil {
 		files = append(files, path)
 	}

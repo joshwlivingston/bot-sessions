@@ -51,6 +51,15 @@ func (o opening) title(root string) string {
 	return o.Step().Title(filepath.Base(root))
 }
 
+// issue is the session's issue, or 0 for a step without one, such as a
+// draft, whose Issue numbers its folder.
+func (o opening) issue() int {
+	if !o.Step().HasIssue() {
+		return 0
+	}
+	return o.Issue
+}
+
 // firstPrompt is the prompt on the tab's command line, or "" when the
 // prompt file holds it.
 func (o opening) firstPrompt() string {
@@ -69,7 +78,7 @@ func (e *env) openNew(root string, sessions []opening, ask bool, before func() e
 		// them.
 		var agents []agent.Agent
 		for _, s := range sessions {
-			a, err := e.agentNamed(e.selectedAgent(s.Issue))
+			a, err := e.agentNamed(e.selectedAgent(s.issue(), s.Mode))
 			if err == nil && !slices.ContainsFunc(agents, func(b agent.Agent) bool { return b.Name() == a.Name() }) {
 				agents = append(agents, a)
 			}
@@ -149,8 +158,18 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 			}
 		}
 	}()
-	for _, s := range sessions {
-		s.Agent = recordAgent(e.selectedAgent(s.Issue))
+	extras := make([][]string, len(sessions))
+	for i, s := range sessions {
+		c, _, cerr := e.sessionChoice(s.issue(), s.Mode)
+		if cerr != nil {
+			return cerr
+		}
+		var used bool
+		extras[i], used = e.modelArgs(c)
+		s.Agent = recordAgent(c.Agent)
+		if used {
+			s.Model, s.Effort = c.Model, c.Effort
+		}
 		switch {
 		case s.replace:
 			// A failed record lets every command replace the session.
@@ -164,7 +183,7 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 			})
 		case s.existing:
 			err = e.updateSessions(func(r []session.Session) ([]session.Session, error) {
-				return append(r, session.Session{Agent: s.Agent, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now(), Auto: s.Auto}), nil
+				return append(r, session.Session{Agent: s.Agent, Model: s.Model, Effort: s.Effort, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now(), Auto: s.Auto}), nil
 			})
 		default:
 			err = e.addWorktree(root, s, base)
@@ -177,11 +196,7 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 
 	windows := make([]runner.Window, len(sessions))
 	for i, s := range sessions {
-		extra := e.extra
-		if e.handOffArgsOnly && e.selectedAgent(s.Issue) != e.handOffAgent {
-			extra = nil
-		}
-		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, extra...)}
+		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, extras[i]...)}
 	}
 	opened := e.now()
 	opening = true
@@ -477,7 +492,7 @@ func (e *env) addWorktree(root string, s opening, base string) error {
 		// Left in place, it would share the path, and prune or end would
 		// remove the new session's worktree with it.
 		r = slices.DeleteFunc(r, func(old session.Session) bool { return e.samePath(old.Worktree, s.Worktree) })
-		return append(r, session.Session{Agent: s.Agent, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now(), Auto: s.Auto}), nil
+		return append(r, session.Session{Agent: s.Agent, Model: s.Model, Effort: s.Effort, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now(), Auto: s.Auto}), nil
 	})
 	if err != nil {
 		return err
@@ -504,6 +519,12 @@ func sessionArgs(root, self string, s opening, extra ...string) []string {
 	}
 	if s.fresh != "" {
 		argv = append(argv, "--fresh", s.fresh)
+	}
+	if s.Model != "" {
+		argv = append(argv, "--model", s.Model)
+	}
+	if s.Effort != "" {
+		argv = append(argv, "--effort", s.Effort)
 	}
 	argv = append(argv, "--")
 	a := agentOrDefault(agentList(claude.Claude{}), recordedAgent(s.Agent))

@@ -486,13 +486,16 @@ func (e *env) addToQueue(issues []int) error {
 		for _, n := range issues {
 			if !slices.Contains(q.Issues, n) {
 				q.Issues = append(q.Issues, n)
-			} else if e.agent == "" {
+			}
+			// Without --agent, each step's default or the issue's last
+			// choice applies when the step opens.
+			if e.agent == "" {
 				continue
 			}
 			if q.Agents == nil {
 				q.Agents = make(map[int]string)
 			}
-			q.Agents[n] = e.selectedAgent(n)
+			q.Agents[n] = e.agent
 		}
 		slices.Sort(q.Issues)
 	})

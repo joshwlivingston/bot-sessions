@@ -1450,12 +1450,12 @@ func TestNextDraftAgents(t *testing.T) {
 	draft.Agent = "codex"
 	t.Setenv(worktreeEnv, draft.Worktree)
 	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{41, 42}}))
-	code, out, stderr := runNextCode(e, "--dry-run", "43", "draft-1")
-	if code != 0 || out != "bot-sessions plan 43 --agent claude\nbot-sessions plan 41 --agent codex\nbot-sessions plan 42 --agent codex\n" {
+	code, out, stderr := runNextCode(e, "--dry-run", "--keep-agent", "43", "draft-1")
+	if code != 0 || out != "bot-sessions plan 43 --agent claude --keep-agent\nbot-sessions plan 41 --agent codex --keep-agent\nbot-sessions plan 42 --agent codex --keep-agent\n" {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
 	t.Setenv(worktreeEnv, "")
-	if code, _, stderr := runNextCode(e, "43", "draft-1"); code != 0 || len(*tabs) != 3 {
+	if code, _, stderr := runNextCode(e, "--keep-agent", "43", "draft-1"); code != 0 || len(*tabs) != 3 {
 		t.Fatalf("stderr %q, tabs %q", stderr, *tabs)
 	}
 	for i, name := range []string{"claude", "codex", "codex"} {
@@ -1534,11 +1534,11 @@ func TestCodexOnlyWorkflow(t *testing.T) {
 	draft := session.New(e.dir, 1, "draft")
 	draft.Agent = "codex"
 	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{14}}))
-	workflowStep(t, e, tabs, "codex", "plan", "14")
+	workflowStep(t, e, tabs, "codex", "plan", "14", "--keep-agent")
 	writeRendered(t, dir, 14, draftFile(14), "Plan")
-	workflowStep(t, e, tabs, "codex", "build", "14")
+	workflowStep(t, e, tabs, "codex", "build", "14", "--keep-agent")
 	mustGit(t, worktreeOf(t, e, 14), "switch", "-q", "-c", "feat/x")
-	workflowStep(t, e, tabs, "codex", "review", "14")
+	workflowStep(t, e, tabs, "codex", "review", "14", "--keep-agent")
 }
 
 func TestSwitchAgentsBetweenSteps(t *testing.T) {
@@ -1563,10 +1563,10 @@ func TestMixedAgentHandOff(t *testing.T) {
 	draft := session.New(e.dir, 2, "draft")
 	draft.Agent = "codex"
 	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{16}}))
-	if code, out, stderr := runNextCode(e, "14", "--dry-run"); code != 0 || out != "bot-sessions 14 16\n  #14 --agent claude\n  #16 --agent codex\n" {
+	if code, out, stderr := runNextCode(e, "14", "--keep-agent", "--dry-run"); code != 0 || out != "bot-sessions 14 16 --keep-agent\n  #14 --agent claude\n  #16 --agent codex\n" {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
-	if code, _, stderr := runNextCode(e, "14"); code != 0 || len(*tabs) != 2 || !slices.Contains((*tabs)[0], "claude") || !slices.Contains((*tabs)[1], "codex") {
+	if code, _, stderr := runNextCode(e, "14", "--keep-agent"); code != 0 || len(*tabs) != 2 || !slices.Contains((*tabs)[0], "claude") || !slices.Contains((*tabs)[1], "codex") {
 		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
 	}
 }

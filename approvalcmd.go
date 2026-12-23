@@ -386,6 +386,7 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 	}
 	a, mode := r.Action, r.Mode
 	e.liveSession, e.liveMode, e.liveWorktree, e.approved = live, mode, r.Worktree, a
+	e.autoRun = a != nil && a.Targets.Auto
 	if a == nil {
 		return nil
 	}

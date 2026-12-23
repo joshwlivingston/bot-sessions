@@ -75,7 +75,7 @@ func (e *env) build(issues []int, all, ask bool, earlier error, stdout io.Writer
 	recorded := slices.DeleteFunc(slices.Clone(issues), func(n int) bool { return !isRecorded(n) })
 	if unrecorded := slices.DeleteFunc(slices.Clone(issues), isRecorded); len(unrecorded) > 0 {
 		// approve does both for the recorded issues.
-		if err := e.resolveAgents(records, unrecorded); err != nil {
+		if err := e.resolveAgents(records, unrecorded, "build"); err != nil {
 			return errors.Join(earlier, err)
 		}
 		if err := e.writeAutoFiles(unrecorded); err != nil {

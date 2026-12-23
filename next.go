@@ -154,9 +154,14 @@ func (e *env) runNext(opts nextOptions, args []string, stdout, stderr io.Writer)
 // command args, or print note. handOff is the worktree of the session that
 // recorded args as its hand-off command.
 type step struct {
-	agents  []string
-	issue   int
-	agent   string
+	agents []string
+	issue  int
+	agent  string
+	// mode is the step of the session that the command opens, or "" when
+	// it opens none or the hand-off decides.
+	mode string
+	// flagged is set when a command's flags chose agent.
+	flagged bool
 	saved   string
 	pending []string
 	preview string
@@ -349,7 +354,7 @@ func (e *env) nextSteps(root string, records []session.Session) (steps []step, i
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := e.resolveAgents(records, nil); err != nil {
+	if err := e.resolveAgents(records, nil, ""); err != nil {
 		return nil, nil, err
 	}
 	var handOffs []string
@@ -453,7 +458,7 @@ func (e *env) issueSteps(numbers []int, labels []string, mode string, stderr io.
 	if !ok {
 		return nil, false
 	}
-	if err := e.resolveAgents(records, nil); err != nil {
+	if err := e.resolveAgents(records, nil, ""); err != nil {
 		fail("%v", err)
 		return nil, false
 	}
@@ -651,7 +656,12 @@ func (e *env) prepareSteps(steps []step) error {
 		if !launches(s.args) || s.agent != "" {
 			continue
 		}
-		s.agent = e.selectedAgent(s.issue)
+		s.mode = stepMode(s.args)
+		c, flagged, err := e.sessionChoice(s.issue, s.mode)
+		if err != nil {
+			return err
+		}
+		s.agent, s.flagged = c.Agent, flagged
 		if s.handOff != "" {
 			if err := e.prepareHandOff(s); err != nil {
 				return err
@@ -751,7 +761,9 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 		if run.handOffArgsOnly && s.agent != run.handOffAgent {
 			run.text, run.extra = "", nil
 		}
-		if s.agent != defaultAgent || e.agent != "" {
+		// A step whose agent comes from its default or the issue's last
+		// choice keeps the model and effort that its command looks up.
+		if s.flagged || e.agent != "" {
 			run.agent = s.agent
 		}
 		if run.batch != nil {
@@ -768,6 +780,23 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 		code = 1
 	}
 	return code
+}
+
+// stepMode is the mode of the session that a step's command opens: plan,
+// build or review, restart's --mode, or plan for replan. It is "" for any
+// other command and for a hand-off to bot-sessions N.
+func stepMode(args []string) string {
+	switch {
+	case len(args) == 0:
+		return ""
+	case args[0] == "plan" || args[0] == "build" || args[0] == "review":
+		return args[0]
+	case args[0] == "replan":
+		return "plan"
+	case args[0] == "restart" && len(args) > 2 && args[1] == "--mode":
+		return args[2]
+	}
+	return ""
 }
 
 // stepWords is args without the subcommand's name, when args name one.

@@ -118,7 +118,7 @@ func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Wri
 	if err != nil {
 		return err
 	}
-	if err := e.resolveAgents(records, issues); err != nil {
+	if err := e.resolveAgents(records, issues, "review"); err != nil {
 		return err
 	}
 	targets := make([]reviewTarget, len(issues))

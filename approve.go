@@ -91,7 +91,7 @@ func (e *env) approve(issues []int, all, hint bool, stdout io.Writer) (missing [
 	}
 	// Build must reject unknown agents before approving any draft.
 	if !hint {
-		if err := e.resolveAgents(records, issues); err != nil {
+		if err := e.resolveAgents(records, issues, "build"); err != nil {
 			return nil, err
 		}
 	}
