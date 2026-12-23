@@ -295,6 +295,8 @@ type env struct {
 	userRulesDir func() (string, error)
 	// userAutoFile is the user level's auto file.
 	userAutoFile func() (string, error)
+	// userDefaultsFile is the account's defaults file.
+	userDefaultsFile func() (string, error)
 	// autoSet is whether the command has --auto, and autoList holds its
 	// commands.
 	autoSet  bool
@@ -426,6 +428,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		sshHostname:        defaultSSHHostname,
 		userRulesDir:       defaultUserRulesDir,
 		userAutoFile:       defaultUserAutoFile,
+		userDefaultsFile:   defaultUserDefaultsFile,
 		machineRulesDir:    defaultMachineRulesDir,
 		testContext:        signalContext,
 		after:              time.After,
