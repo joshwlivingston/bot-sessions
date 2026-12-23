@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -521,11 +520,11 @@ type stamp struct {
 // repository, or the copy fails to open, each stamp is unread.
 func (e *env) watchedCopy() (read func() stamp, closeCopy func()) {
 	none := func() stamp { return stamp{} }
-	worktrees, err := e.worktreePaths()
+	root, err := e.mainWorktree(e.dir)
 	if err != nil {
 		return none, func() {}
 	}
-	r, err := e.cloneRepo(worktrees[0], e.upstreamRemote(worktrees[0]))
+	r, err := e.cloneRepo(root, e.upstreamRemote(root))
 	if err != nil {
 		return none, func() {}
 	}
@@ -587,12 +586,11 @@ func (e *env) refresh(ctx context.Context, spin func(string)) ([]*item, error) {
 // status reads the repository's open issues and pull requests from the local copy
 // and its plan files from disk.
 func (e *env) status(ctx context.Context) ([]*item, error) {
-	worktrees, err := e.worktreePaths()
+	// Plan files are gitignored, so they live in the main worktree only.
+	root, err := e.mainWorktree(e.dir)
 	if err != nil {
 		return nil, err
 	}
-	// Plan files are gitignored, so they live in the main worktree only.
-	root := worktrees[0]
 	repo, err := e.loadRepo(e, ctx, root, e.upstreamRemote(root))
 	if err != nil {
 		return nil, err
@@ -616,8 +614,8 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 			failed[r.Issue] = true
 		}
 		if modeRank[r.Mode] > 0 && r.Issue > 0 &&
-			r.WrapperPID > 0 && r.AgentPID > 0 && inWorktree(r.Worktree, worktrees) &&
-			!r.Closing() && e.sessionRunning(r) && e.newRunner(e).Running(r.AgentPID, r.Started) {
+			r.WrapperPID > 0 && r.AgentPID > 0 && !r.Closing() &&
+			e.sessionRunning(r) && e.newRunner(e).Running(r.AgentPID, r.Started) && e.inRepo(r.Worktree) {
 			addSession(running, r.Issue, r.Mode)
 		}
 	}
@@ -690,20 +688,6 @@ func addSession(sessions map[int]string, n int, mode string) {
 	if modeRank[mode] > modeRank[sessions[n]] {
 		sessions[n] = mode
 	}
-}
-
-func inWorktree(cwd string, worktrees []string) bool {
-	if cwd == "" {
-		return false
-	}
-	cwd = filepath.Clean(cwd)
-	for _, w := range worktrees {
-		w = filepath.Clean(w)
-		if cwd == w || runtime.GOOS == "windows" && strings.EqualFold(cwd, w) {
-			return true
-		}
-	}
-	return false
 }
 
 const (

@@ -8,23 +8,34 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
-// worktreePaths lists the worktrees of the repository that holds e.dir, the
-// main one first. Under localOnly it reads git's files instead of running
-// git.
-func (e *env) worktreePaths() ([]string, error) {
-	if e.localOnly {
-		return git.FilesWorktreePaths(e.dir)
+// commonDir is the Git common directory of the repository that holds e.dir.
+// Under localOnly it reads git's files instead of running git, once for e.
+func (e *env) commonDir() (string, error) {
+	if !e.localOnly {
+		return e.git.CommonDir(e.dir)
 	}
-	return e.git.WorktreePaths(e.dir)
+	if e.localCommon == "" {
+		common, err := git.FilesCommonDir(e.dir)
+		if err != nil {
+			return "", err
+		}
+		e.localCommon = common
+	}
+	return e.localCommon, nil
 }
 
-// commonDir is the Git common directory of the repository that holds e.dir.
-// Under localOnly it reads git's files instead of running git.
-func (e *env) commonDir() (string, error) {
-	if e.localOnly {
-		return git.FilesCommonDir(e.dir)
+// inRepo reports whether dir is in a worktree of the repository that holds
+// e.dir. It reads git's files only.
+func (e *env) inRepo(dir string) bool {
+	if dir == "" {
+		return false
 	}
-	return e.git.CommonDir(e.dir)
+	own, err := e.commonDir()
+	if err != nil {
+		return false
+	}
+	common, err := git.FilesCommonDir(dir)
+	return err == nil && e.samePath(common, own)
 }
 
 // remoteGitHubRepo reads remote's URL in dir and returns the host that

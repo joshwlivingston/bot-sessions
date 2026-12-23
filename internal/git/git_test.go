@@ -435,6 +435,10 @@ func checkFiles(t *testing.T, dir string) {
 	if !slices.Equal(gotPaths, wantPaths) || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
 		t.Errorf("FilesWorktreePaths(%s) = %q, %v, want %q, %v", dir, gotPaths, gotErr, wantPaths, wantErr)
 	}
+	gotMain, gotErr := FilesMainWorktree(dir)
+	if wantMain := strings.Join(wantPaths[:min(1, len(wantPaths))], ""); gotMain != wantMain || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
+		t.Errorf("FilesMainWorktree(%s) = %q, %v, want %q, %v", dir, gotMain, gotErr, wantMain, wantErr)
+	}
 	wantCommon, wantErr := g.CommonDir(dir)
 	gotCommon, gotErr := FilesCommonDir(dir)
 	if gotCommon != wantCommon || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {

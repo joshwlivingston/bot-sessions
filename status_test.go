@@ -2041,6 +2041,22 @@ func TestStatusStartsNoProgram(t *testing.T) {
 	}
 }
 
+func TestStatusSessionsInOwnWorktrees(t *testing.T) {
+	t.Parallel()
+	e, wt := localStatusEnv(t, "https://github.com/o/r.git")
+	fillStatusCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"})
+	running := func(n int, mode, worktree string) session.Session {
+		return session.Session{Issue: n, Mode: mode, Worktree: worktree, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()}
+	}
+	addRecord(t, e, running(11, "build", wt))
+	// A session in another repository's folder stays out.
+	addRecord(t, e, running(9, "plan", newRepo(t)))
+	want := "## Building\n\n- #11 Eleven (session)\n\n## Ready to review\n\n- #9 Nine (PR #30)\n"
+	if md := runStatusOK(t, e, "--md"); md != want {
+		t.Errorf("markdown = %q, want %q", md, want)
+	}
+}
+
 func TestStatusLocalCopyErrors(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

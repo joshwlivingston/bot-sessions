@@ -131,10 +131,7 @@ func FilesWorktreePaths(dir string) ([]string, error) {
 		return strings.Compare(a.path, b.path)
 	})
 	if !config.flag("core", "bare") {
-		// git cuts /.git from the common directory, and keeps any other name,
-		// such as the folder that --separate-git-dir names.
-		main, _ := strings.CutSuffix(filepath.ToSlash(common), "/.git")
-		paths := []string{main}
+		paths := []string{mainOf(common)}
 		for _, w := range worktrees {
 			paths = append(paths, w.path)
 		}
@@ -158,6 +155,36 @@ func FilesWorktreePaths(dir string) ([]string, error) {
 		return nil, fmt.Errorf("bare repository: check out %s in a worktree to hold the plan files", strings.TrimPrefix(branch, "refs/heads/"))
 	}
 	return append([]string{main}, others...), nil
+}
+
+// FilesMainWorktree is the main worktree of the repository that holds dir,
+// as the first path that WorktreePaths lists. Outside a bare repository, it
+// reads no worktree's files.
+func FilesMainWorktree(dir string) (string, error) {
+	common, err := FilesCommonDir(dir)
+	if err != nil {
+		return "", err
+	}
+	config, err := readConfig(common)
+	if err != nil {
+		return "", err
+	}
+	if !config.flag("core", "bare") {
+		return mainOf(common), nil
+	}
+	paths, err := FilesWorktreePaths(dir)
+	if err != nil {
+		return "", err
+	}
+	return paths[0], nil
+}
+
+// mainOf is the main worktree of a repository that isn't bare. git cuts
+// /.git from the common directory, and keeps any other name, such as the
+// folder that --separate-git-dir names.
+func mainOf(common string) string {
+	main, _ := strings.CutSuffix(filepath.ToSlash(common), "/.git")
+	return main
 }
 
 // FilesRemotes lists the remotes in the repository that holds dir, sorted,

@@ -73,9 +73,12 @@ type env struct {
 	// stoppedNoticed is whether a read under localOnly has checked for
 	// the background refresh.
 	stoppedNoticed bool
-	approved       *approval.Action
-	liveSession    bool
-	liveMode       string
+	// localCommon is the Git common directory that commonDir read under
+	// localOnly, or "" before the first read.
+	localCommon string
+	approved    *approval.Action
+	liveSession bool
+	liveMode    string
 	// liveWorktree is the worktree of the live session that bot-sessions
 	// runs in, as its broker reports it.
 	liveWorktree string
