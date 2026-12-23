@@ -212,7 +212,9 @@ func newDefaultsCmd(e *env) *cobra.Command {
 				return 2
 			}
 			if err := e.printDefaults(stdout); err != nil {
-				fmt.Fprintf(stderr, "bot-sessions defaults: %v\n", err)
+				if !errors.Is(err, errReported) {
+					fmt.Fprintf(stderr, "bot-sessions defaults: %v\n", err)
+				}
 				return 1
 			}
 			return 0
@@ -275,7 +277,7 @@ func (e *env) printDefaults(stdout io.Writer) error {
 		c, err := r.CommitDefault(dir)
 		switch {
 		case err != nil:
-			lookupErr = err
+			lookupErr = errReported
 			fmt.Fprintf(stdout, "%-14sunknown: %v\n", name, err)
 		case c.Agent == "":
 			c.Agent = r.Name() + "'s default agent"

@@ -611,14 +611,15 @@ func (e *env) defaultsChecks() []doctorCheck {
 	return fileChecks("defaults", e.defaultsFiles(root), func(path string, data []byte) error {
 		_, err := parseDefaults(path, data)
 		return err
-	}, "no defaults file exists", "only known steps, reviewers, agents and efforts", "names", "name")
+	}, "no defaults file exists", "names only known steps, reviewers, agents and efforts", "name only known steps, reviewers, agents and efforts")
 }
 
 // fileChecks fails once for each file in paths that parse rejects, and
-// passes once when every file that exists parses. The passing text names
-// the files, then one or many, the verb for one file or for several, then
-// what. none is the text when no file exists.
-func fileChecks(name string, paths []string, parse func(path string, data []byte) error, none, what, one, many string) []doctorCheck {
+// passes once when every file that exists parses. none is the passing text
+// when no file exists. The passing text otherwise names the files, followed
+// by one for a single file or many for several, such as "lists only ..."
+// and "list only ...".
+func fileChecks(name string, paths []string, parse func(path string, data []byte) error, none, one, many string) []doctorCheck {
 	var failures []doctorCheck
 	var found []string
 	for _, path := range paths {
@@ -641,9 +642,9 @@ func fileChecks(name string, paths []string, parse func(path string, data []byte
 	case len(found) == 0:
 		return []doctorCheck{{mark: markOK, name: name, text: none}}
 	case len(found) == 1:
-		return []doctorCheck{{mark: markOK, name: name, text: found[0] + " " + one + " " + what}}
+		return []doctorCheck{{mark: markOK, name: name, text: found[0] + " " + one}}
 	}
-	return []doctorCheck{{mark: markOK, name: name, text: joinList(found, "and") + " " + many + " " + what}}
+	return []doctorCheck{{mark: markOK, name: name, text: joinList(found, "and") + " " + many}}
 }
 
 // autoChecks fails once for each auto file with an error, and passes once
@@ -671,7 +672,7 @@ func (e *env) autoChecks() []doctorCheck {
 	return fileChecks(name, paths, func(path string, data []byte) error {
 		_, err := parseAuto(path, data)
 		return err
-	}, "no auto file exists", "only commands that approval asks about", "lists", "list")
+	}, "no auto file exists", "lists only commands that approval asks about", "list only commands that approval asks about")
 }
 
 // binariesCheck warns when PATH holds several bot-sessions binaries and names

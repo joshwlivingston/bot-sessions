@@ -272,7 +272,10 @@ func TestDefaultsPrintsWithoutRoborevSettings(t *testing.T) {
 	e.roborev.Command = func(context.Context, string, ...string) *exec.Cmd {
 		return helperCommand("stderr", "daemon is not running")
 	}
-	code, stdout, _ = runDefaultsCode(e)
+	code, stdout, stderr = runDefaultsCode(e)
+	if stderr != "" {
+		t.Errorf("stderr = %q, want the error on the commit-review line alone", stderr)
+	}
 	if code != 1 || !strings.Contains(stdout, "commit-review unknown: roborev config get review_agent") || !strings.HasSuffix(stdout, "pr-review     claude\n") {
 		t.Errorf("exit code = %d, stdout = %q, want 1, the error on the commit-review line and every other line", code, stdout)
 	}
