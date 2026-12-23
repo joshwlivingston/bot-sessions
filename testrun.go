@@ -47,7 +47,7 @@ With --draft, test opens one bot-sessions draft session and leaves the tests to 
 			{"agent-args", "use --draft-agent-args to pass flags to the draft session"},
 		} {
 			if cmd.Flags().Changed(old.name) {
-				fmt.Fprintf(stderr, "bot-sessions test: %s\n", old.want)
+				fmt.Fprintf(stderr, "bot-sessions test: %s\nusage: %s\n", old.want, testSynopsis)
 				return 2
 			}
 		}

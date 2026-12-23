@@ -408,8 +408,9 @@ func TestTestRefusesOldAgentFlags(t *testing.T) {
 		{[]string{"--draft", "--agent", "codex"}, "bot-sessions test: use --draft-agent to choose the draft session's agent\n"},
 		{[]string{"--draft", "--agent-args", "x"}, "bot-sessions test: use --draft-agent-args to pass flags to the draft session\n"},
 	} {
-		if code, _, stderr := runTestCmd(t, e, c.args...); code != 2 || stderr != c.want {
-			t.Errorf("test %q = %d %q, want 2 %q", c.args, code, stderr, c.want)
+		want := c.want + "usage: " + testSynopsis + "\n"
+		if code, _, stderr := runTestCmd(t, e, c.args...); code != 2 || stderr != want {
+			t.Errorf("test %q = %d %q, want 2 %q", c.args, code, stderr, want)
 		}
 	}
 	if len(*drafts) != 0 {
