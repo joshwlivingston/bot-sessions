@@ -571,9 +571,13 @@ func TestDoctorOutsideRepository(t *testing.T) {
 
 func TestDoctorRepository(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct{ name, sub, want string }{
-		{"root", "", "repository: <repo>\nok   git:"},
-		{"subfolder", "sub", "repository: <repo>\nfolder: " + filepath.Join("<repo>", "sub") + "\nok   git:"},
+	for _, tt := range []struct {
+		name, sub, want string
+		link            bool
+	}{
+		{"root", "", "repository: <repo>\nok   git:", false},
+		{"subfolder", "sub", "repository: <repo>\nfolder: " + filepath.Join("<repo>", "sub") + "\nok   git:", false},
+		{"root through a symlink", "", "repository: <repo>\nok   git:", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newRepo(t)
@@ -589,6 +593,13 @@ func TestDoctorRepository(t *testing.T) {
 					t.Fatal(err)
 				}
 				e.moveTo(sub)
+			}
+			if tt.link {
+				link := filepath.Join(t.TempDir(), "link")
+				if err := os.Symlink(dir, link); err != nil {
+					t.Skipf("os.Symlink: %v", err)
+				}
+				e.moveTo(link)
 			}
 			code, stdout, stderr := runDoctorCode(t, e)
 			got := withoutRepo(t, e, stdout)
