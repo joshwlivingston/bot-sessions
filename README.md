@@ -124,3 +124,12 @@ bot-sessions N
 ```
 
 This command runs whichever of plan, build, review, merge and end comes next for issue N.
+
+## Prompts in a session
+
+A session that bot-sessions starts can ask you for a decision in four ways:
+
+- The run tool asks before a bot-sessions command runs. You answer in the Claude app.
+- The agent asks a question with `AskUserQuestion`. You answer in the Claude app.
+- Claude Code's auto permission mode blocks a call. The agent names the command and the reason in chat, and you answer its question in the Claude app.
+- A prompt shows only in the session's terminal tab. Claude Code refuses the call after its countdown, and the agent asks you in the Claude app.
