@@ -46,8 +46,7 @@ func (c Codex) ReadStop(r io.Reader) (string, error) {
 }
 
 // ReadToolUse reads the approval server's check call, which Codex's hook
-// sends before each call of the run tool: the tool's input and the session's
-// transcript.
+// sends before each call of the run tool with the tool's input.
 func (Codex) ReadToolUse(r io.Reader) (agent.ToolUse, error) {
 	data, err := io.ReadAll(r)
 	var in struct {

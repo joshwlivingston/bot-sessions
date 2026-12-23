@@ -59,10 +59,9 @@ func RunTool(name string) string {
 }
 
 // approvalHandlers returns the hook that sends each call of the approval
-// server name's run tool, with the session's transcript, to the server's
-// check tool. With block, a failed check blocks the call.
+// server name's run tool to the server's check tool. With block, a failed check blocks the call.
 func approvalHandlers(name string, block bool) []handler {
-	input := []field{{"input", "${tool_input}"}, {"transcript", "${transcript_path}"}}
+	input := []field{{"input", "${tool_input}"}}
 	fields := []field{{"type", "mcp_tool"}, {"server", name}, {"tool", "check"}, {"input", input}}
 	if block {
 		fields = append(fields, field{"onFailure", "block"})

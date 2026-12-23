@@ -10,7 +10,7 @@ import (
 func TestApprovalHooks(t *testing.T) {
 	t.Parallel()
 	hooks := approvalHooks("server")
-	want := `{type="mcp_tool",server="server",tool="check",input={input="${tool_input}",transcript="${transcript_path}"},onFailure="block"}`
+	want := `{type="mcp_tool",server="server",tool="check",input={input="${tool_input}"},onFailure="block"}`
 	if len(hooks) != 1 || hooks[0].Event != "PreToolUse" || hooks[0].Matcher != `\Amcp__server__run\z` || hooks[0].Tool != "check" || hooks[0].Definition != want {
 		t.Errorf("hooks = %+v, want one PreToolUse hook on the run tool with %s", hooks, want)
 	}
@@ -18,7 +18,7 @@ func TestApprovalHooks(t *testing.T) {
 
 func TestReadCheckCall(t *testing.T) {
 	t.Parallel()
-	u, err := Codex{}.ReadToolUse(strings.NewReader(`{"input":{"dir":"/x","command":"bot-sessions merge 4"},"transcript":"/t.jsonl"}`))
+	u, err := Codex{}.ReadToolUse(strings.NewReader(`{"input":{"dir":"/x","command":"bot-sessions merge 4"}}`))
 	if err != nil || u.ToolInput != `{"dir":"/x","command":"bot-sessions merge 4"}` {
 		t.Errorf("tool use = %+v, %v", u, err)
 	}

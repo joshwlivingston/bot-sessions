@@ -208,27 +208,15 @@ func TestCheckTool(t *testing.T) {
 	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}
-	item := func(typ, text string) string {
-		data, _ := json.Marshal(map[string]any{"type": "event_msg", "payload": map[string]any{"type": "item_completed", "turn_id": "t", "item": map[string]any{"type": typ, "content": []map[string]string{{"type": "Text", "text": text}}}}})
-		return string(data) + "\n"
-	}
-	rollout := func(lines ...string) string {
-		path := filepath.Join(t.TempDir(), "rollout.jsonl")
-		if err := os.WriteFile(path, []byte(strings.Join(lines, "")), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
-	pasted := rollout(item("UserMessage", "file it"), item("AgentMessage", "Title: Fix it\n\n```\nBody text.\n```"))
 	issue := approval.Call{Dir: dir, Command: "bot-sessions issue --repo o/r --title 'Fix it' --body-file body.md"}
-	check := func(t *testing.T, f *fixture, cs *mcp.ClientSession, in approval.Call, transcript string, asText bool) (decision, reason string) {
+	check := func(t *testing.T, f *fixture, cs *mcp.ClientSession, in approval.Call, asText bool) (decision, reason string) {
 		t.Helper()
 		var input any = in
 		if asText {
 			data, _ := json.Marshal(in)
 			input = string(data)
 		}
-		got, failed := call(t, cs, "check", map[string]any{"input": input, "transcript": transcript})
+		got, failed := call(t, cs, "check", map[string]any{"input": input})
 		if failed {
 			t.Fatalf("check failed: %s", got)
 		}
@@ -253,14 +241,14 @@ func TestCheckTool(t *testing.T) {
 	for _, asText := range []bool{false, true} {
 		f := newFixture(t, "draft")
 		cs := f.connect(t)
-		if d, reason := check(t, f, cs, issue, pasted, asText); d != "deny" || !strings.HasPrefix(reason, chatcheck.DenyUnshown) {
-			t.Errorf("pasted without show: %s %q, want the unshown denial", d, reason)
+		if d, reason := check(t, f, cs, issue, asText); d != "deny" || !strings.HasPrefix(reason, chatcheck.DenyUnshown) {
+			t.Errorf("before show: %s %q, want the unshown denial", d, reason)
 		}
 	}
 	recordShown(t, dir, "draft", nil, "issue", "--repo", "o/r", "--title", "Fix it", "--body-file", "body.md")
 	for _, asText := range []bool{false, true} {
 		f := newFixture(t, "draft")
-		if d, reason := check(t, f, f.connect(t), issue, "", asText); d != "" {
+		if d, reason := check(t, f, f.connect(t), issue, asText); d != "" {
 			t.Errorf("shown draft: %s %q, want no decision", d, reason)
 		}
 	}
@@ -291,24 +279,23 @@ func TestCheckTool(t *testing.T) {
 		f.server.Resolve = func(string, []string) (approval.Targets, error) { return approval.Targets{Auto: true}, nil }
 		cs := f.connect(t)
 		submit := approval.Call{Dir: root, Args: []string{"submit", "3"}}
-		pastedPR := rollout(item("UserMessage", "submit"), item("AgentMessage", "Title: feat: add x\n\n```\nAdds x.\n```"))
-		if d, reason := check(t, f, cs, submit, pastedPR, false); d != "deny" || !strings.HasPrefix(reason, chatcheck.DenyUnshown) {
-			t.Errorf("pasted without show: %s %q, want the unshown denial", d, reason)
+		if d, reason := check(t, f, cs, submit, false); d != "deny" || !strings.HasPrefix(reason, chatcheck.DenyUnshown) {
+			t.Errorf("before show: %s %q, want the unshown denial", d, reason)
 		}
 		show := approval.Call{Dir: root, Command: "bot-sessions show submit 3"}
-		got, failed := call(t, cs, "check", map[string]any{"input": show, "transcript": ""})
+		got, failed := call(t, cs, "check", map[string]any{"input": show})
 		var out struct{ SystemMessage string }
 		if err := json.Unmarshal([]byte(got), &out); err != nil || failed || !strings.Contains(out.SystemMessage, "Title: feat: add x\n\n```\nAdds x.\n```\n") {
 			t.Errorf("show: check = %s, want the draft as its systemMessage", got)
 		}
 		recordShown(t, root, "build", f.server.Resolve, "submit", "3")
-		if d, reason := check(t, f, cs, submit, "", false); d != "" {
+		if d, reason := check(t, f, cs, submit, false); d != "" {
 			t.Errorf("shown draft: %s %q, want no decision", d, reason)
 		}
 	})
 	t.Run("denied command", func(t *testing.T) {
 		f := newFixture(t, "build")
-		if d, reason := check(t, f, f.connect(t), issue, "", false); d != "deny" || reason != session.DenyIssueCreate("build") {
+		if d, reason := check(t, f, f.connect(t), issue, false); d != "deny" || reason != session.DenyIssueCreate("build") {
 			t.Errorf("issue in a build session: %s %q", d, reason)
 		}
 	})
