@@ -45,6 +45,7 @@ func TestNextSavedCodexPlan(t *testing.T) {
 		{"two helpers", false, ""},
 		{"another thread", false, "node_repl.exe"},
 		{"completed handoff", true, "node_repl.exe"},
+		{"wrapper timeout", false, "plan wrapper"},
 		{"unrelated program", false, filepath.Base(os.Args[0])},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,7 +55,12 @@ func TestNextSavedCodexPlan(t *testing.T) {
 			e.codexUnloadWait = 0
 			terminal := terminals[14]
 			// The wrapper finishes unsubscribing after the terminal exits.
-			wrapper := helperCommand("thread-helper", strconv.Itoa(terminal.pid), "100ms")
+			delay := "100ms"
+			if tc.blocker == "plan wrapper" {
+				delay = "stay"
+				e.killWait = 500 * time.Millisecond
+			}
+			wrapper := helperCommand("thread-helper", strconv.Itoa(terminal.pid), delay)
 			if err := wrapper.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +100,9 @@ func TestNextSavedCodexPlan(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if tc.blocker != "" && tc.blocker != "node_repl.exe" {
+			if tc.blocker == "plan wrapper" {
+				pid = wrapper.Process.Pid
+			} else if tc.blocker == filepath.Base(os.Args[0]) {
 				other := helperCommand("sleep")
 				other.Dir = wt
 				if err := other.Start(); err != nil {
@@ -103,7 +111,9 @@ func TestNextSavedCodexPlan(t *testing.T) {
 				t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
 				pid = other.Process.Pid
 			}
-			waitForProcessIn(t, e, wt, pid)
+			if tc.blocker != "plan wrapper" {
+				waitForProcessIn(t, e, wt, pid)
+			}
 			code, stdout, stderr := runNextCode(e, "14")
 			if !runner.Alive(cmd.Process.Pid, started) {
 				t.Error("the shared server exited")
@@ -115,7 +125,7 @@ func TestNextSavedCodexPlan(t *testing.T) {
 				return
 			}
 			want := fmt.Sprintf("%s (process %d)", tc.blocker, pid)
-			if !tc.handedOff && terminal.running() != (tc.blocker != "node_repl.exe") {
+			if !tc.handedOff && terminal.running() != (tc.blocker == filepath.Base(os.Args[0])) {
 				t.Errorf("unexpected terminal state for %s", tc.blocker)
 			}
 			if code == 0 || !strings.Contains(stderr, want) || len(*argvs) != 0 || !runner.Alive(pid, time.Time{}) {
