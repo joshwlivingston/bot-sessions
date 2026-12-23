@@ -595,12 +595,22 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 	if err != nil {
 		return nil, err
 	}
-	planSaved := func(n int) (time.Time, bool) {
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
-		if err != nil {
-			return time.Time{}, false
+	// One read of the plans folder replaces a check for each issue.
+	saved := map[string]time.Time{}
+	entries, _ := os.ReadDir(filepath.Join(root, planDir))
+	for _, entry := range entries {
+		info, err := entry.Info()
+		// A link reads as its target, as os.Stat reads it.
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			info, err = os.Stat(filepath.Join(root, planDir, entry.Name()))
 		}
-		return info.ModTime(), true
+		if err == nil && !info.IsDir() {
+			saved[planDir+"/"+entry.Name()] = info.ModTime()
+		}
+	}
+	planSaved := func(n int) (time.Time, bool) {
+		at, ok := saved[planFile(n)]
+		return at, ok
 	}
 	records, err := e.loadSessions()
 	if err != nil {
