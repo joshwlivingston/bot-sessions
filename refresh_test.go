@@ -410,3 +410,44 @@ func TestNumberedReadFetchesMissingNumber(t *testing.T) {
 		t.Errorf("queries = %d, want 1", queries)
 	}
 }
+
+func TestNumberedReadSkipsGoneNumber(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	stubGhRepo(t, e)
+	fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN"})
+	queries := 0
+	e.gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
+		queries++
+		return []byte(`{"data":{"repository":{"nameWithOwner":"o/r","n5":null}},"errors":[{"type":"NOT_FOUND","message":"no #5"}]}`), nil
+	}
+	for range 2 {
+		states, err := defaultFetchIssueStates(e, e.dir, "origin", []int{1, 5})
+		if want := map[int]string{1: "OPEN"}; err != nil || !reflect.DeepEqual(states, want) {
+			t.Errorf("fetchIssueStates = %v, %v, want %v", states, err, want)
+		}
+	}
+	if queries != 1 {
+		t.Errorf("queries = %d, want 1", queries)
+	}
+}
+
+func TestNumberedReadAnswersWhenGitHubFails(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	stubGhRepo(t, e)
+	fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN"})
+	e.gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
+		return nil, errors.New("HTTP 502")
+	}
+	var notices bytes.Buffer
+	e.notices = &notices
+	states, err := defaultFetchIssueStates(e, e.dir, "origin", []int{1, 5})
+	if want := map[int]string{1: "OPEN"}; err != nil || !reflect.DeepEqual(states, want) {
+		t.Errorf("fetchIssueStates = %v, %v, want %v", states, err, want)
+	}
+	if want := "bot-sessions: can't read #5 from GitHub: HTTP 502\n"; notices.String() != want {
+		t.Errorf("notices = %q, want %q", notices.String(), want)
+	}
+	if _, err := defaultFetchChanged(e, e.dir, "origin", []int{5}); err == nil || err.Error() != "the local copy of github.com/o/r lacks #5" {
+		t.Errorf("fetchChanged error = %v, want the lacking error", err)
+	}
+}

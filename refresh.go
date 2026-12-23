@@ -407,7 +407,9 @@ func (e *env) prepareCopy(db *ghcopy.DB, r ghcopy.Repo) error {
 
 // withNumbers runs read on the copy of the clone's remote's repository,
 // after it reads from GitHub each of the numbers that the copy lacks, such
-// as an issue filed after the last refresh.
+// as an issue filed after the last refresh. When GitHub can't answer, read
+// still answers from the copy, and a read that needs the number fails with
+// the number that the copy lacks.
 func withNumbers[T any](e *env, root, remote string, numbers []int, read func(db *ghcopy.DB, r ghcopy.Repo) (T, error)) (T, error) {
 	return withCopy(e, root, remote, func(db *ghcopy.DB, r ghcopy.Repo) (T, error) {
 		missing, err := db.Missing(r, numbers)
@@ -415,7 +417,7 @@ func withNumbers[T any](e *env, root, remote string, numbers []int, read func(db
 			return *new(T), err
 		}
 		if err := e.refresher(db).Update(context.Background(), r, missing); err != nil {
-			return *new(T), err
+			fmt.Fprintf(e.notices, "bot-sessions: can't read %s from GitHub: %v\n", refs(missing), err)
 		}
 		return read(db, r)
 	})
