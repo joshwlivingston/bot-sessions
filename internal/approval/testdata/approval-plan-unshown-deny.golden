@@ -1,6 +1,5 @@
-bot-sessions approval blocked this command, because the chat in this turn lacks the plan that the Missing line names. Run the command that the Next line names with the run tool, then call the run tool again with the same arguments.
+The run tool blocked this command, because bot-sessions show hasn't shown its current title, body or plan. Run the command that the Next line names with the run tool, copy its draft into your chat message, then call the run tool again with the same arguments.
 
 Action: bot-sessions build
 Repository: o/r
-Missing: plan in /repo/plans/14.draft.md
 Next: bot-sessions show build 14

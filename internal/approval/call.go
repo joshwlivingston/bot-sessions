@@ -104,20 +104,26 @@ func ReadCall(raw json.RawMessage) (Call, error) {
 const callUsage = "the run tool needs dir, the absolute folder that the command runs in, and command, the command line that starts with bot-sessions, such as bot-sessions -C C:/projects/app merge 157"
 
 // Unreadable returns the denial for an action whose title, body or file the
-// prompt can't show, or "".
+// prompt can't show, or "". The denial names the cause.
 func Unreadable(a Action) string {
 	for _, draft := range a.Drafts {
 		for _, texts := range [][]chatcheck.Text{draft.Titles, draft.Bodies} {
 			for _, t := range texts {
-				if !t.Known {
-					return chatcheck.DenyUnknown
+				switch {
+				case !t.Known && t.Source != "":
+					return chatcheck.DenyUnknown + " Its title or body " + t.Source + "."
+				case !t.Known:
+					return chatcheck.DenyUnknown + " " + chatcheck.DenyUnread
 				}
 			}
 		}
 	}
 	name := CommandName(a.Args)
-	if name == "submit" && len(a.Targets.Issues) != len(a.Drafts) || name == "draft" && a.Targets.Files != nil && len(a.Targets.Files) == 0 {
+	switch {
+	case name == "submit" && len(a.Targets.Issues) != len(a.Drafts):
 		return chatcheck.DenyUnknown
+	case name == "draft" && a.Targets.Files != nil && len(a.Targets.Files) == 0:
+		return chatcheck.DenyUnknown + " Pass --file a file that bot-sessions can read."
 	}
 	return ""
 }
@@ -134,12 +140,4 @@ func DescribeCall(c Call, mode string, commands Commands, resolve Resolver) (Act
 		return a, errors.New(text)
 	}
 	return a, nil
-}
-
-// DeniesUnshown reports whether the run tool denies a while the current
-// turn's chat lacks a title or body that a sends, in place of a warning in
-// the prompt. The agent never sees the warning, and a command that runs
-// automatically has no prompt to show it.
-func DeniesUnshown(a Action) bool {
-	return CommandName(a.Args) == "issue" || a.Targets.Auto
 }

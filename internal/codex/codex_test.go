@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,37 +29,6 @@ func TestReadTurnEvent(t *testing.T) {
 	}
 	if got, err := (Codex{}).ReadTurnEvent(strings.NewReader(`{"hook_event_name":"UserPromptSubmit"}`)); err != nil || !got.Prompt() || got.Stop() {
 		t.Errorf("ReadTurnEvent for a prompt = %+v, %v, want a prompt event", got, err)
-	}
-}
-
-func TestReadTurn(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "rollout.jsonl")
-	item := func(typ, text string) string {
-		return `{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t","item":{"type":"` + typ + `","content":[{"type":"Text","text":"` + text + `"}]}}}` + "\n"
-	}
-	rollout := item("UserMessage", "draft an issue") +
-		item("AgentMessage", "Title: old") +
-		item("UserMessage", "file it") +
-		`{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"Title: tool"}}` + "\n" +
-		`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c2","output":"Title: tool"}}` + "\n" +
-		item("AgentMessage", "first") +
-		item("AgentMessage", "second") +
-		item("UserMessage", "also add a label") +
-		item("Reasoning", "hidden") +
-		"not json\n" +
-		`{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t","item":{"type":"AgentMessage","content":[{"type":"Text","text":"Title: x"},{"type":"Text","text":"Body: y"}]}}}` + "\n" +
-		item("CommandExecution", "bot-sessions issue") +
-		item("AgentMessage", "done")
-	if err := os.WriteFile(path, []byte(rollout), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got, err := (Codex{}).ReadTurn(path)
-	if want := []string{"Title: x\nBody: y", "done"}; err != nil || !slices.Equal(got.Texts, want) {
-		t.Errorf("ReadTurn Texts = %q, %v, want %q", got.Texts, err, want)
-	}
-	if _, err := (Codex{}).ReadTurn(filepath.Join(t.TempDir(), "missing.jsonl")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("ReadTurn with a missing file returned error %v, want fs.ErrNotExist", err)
 	}
 }
 

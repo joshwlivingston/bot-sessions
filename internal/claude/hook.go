@@ -15,13 +15,12 @@ func (Claude) ReadToolUse(r io.Reader) (agent.ToolUse, error) {
 		ToolName      string          `json:"tool_name"`
 		ToolInput     json.RawMessage `json:"tool_input"`
 		Cwd           string          `json:"cwd"`
-		Transcript    string          `json:"transcript_path"`
 	}
 	data, err := io.ReadAll(r)
 	if err == nil {
 		err = json.Unmarshal(data, &in)
 	}
-	return agent.ToolUse{Event: in.HookEventName, Tool: in.ToolName, Cwd: in.Cwd, ToolInput: string(in.ToolInput), TranscriptPath: in.Transcript}, err
+	return agent.ToolUse{Event: in.HookEventName, Tool: in.ToolName, Cwd: in.Cwd, ToolInput: string(in.ToolInput)}, err
 }
 
 // WriteDecision writes a tool hook's decision, with the reason that the

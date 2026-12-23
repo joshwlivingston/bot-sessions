@@ -3,8 +3,6 @@ package claude
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,7 +115,7 @@ func TestSettings(t *testing.T) {
 func TestReadToolUse(t *testing.T) {
 	t.Parallel()
 	input := `{"hook_event_name": "PreToolUse", "tool_name": "mcp__bot-sessions__run", "tool_input": {"dir": "/r", "command": "bot-sessions merge 4"}, "cwd": "/r", "transcript_path": "/t/s.jsonl"}`
-	want := agent.ToolUse{Event: "PreToolUse", Tool: "mcp__bot-sessions__run", Cwd: "/r", ToolInput: `{"dir": "/r", "command": "bot-sessions merge 4"}`, TranscriptPath: "/t/s.jsonl"}
+	want := agent.ToolUse{Event: "PreToolUse", Tool: "mcp__bot-sessions__run", Cwd: "/r", ToolInput: `{"dir": "/r", "command": "bot-sessions merge 4"}`}
 	if got, err := (Claude{}).ReadToolUse(strings.NewReader(input)); err != nil || got != want {
 		t.Errorf("ReadToolUse = %+v, %v, want %+v", got, err, want)
 	}
@@ -167,78 +165,6 @@ func TestFirstPrompts(t *testing.T) {
 	c.ProjectsDir = func() string { return filepath.Join(projects, "missing") }
 	if got, ok, err := c.FirstPrompts([]string{dir}); got != nil || !ok || err != nil {
 		t.Errorf("FirstPrompts with a missing folder = %+v, %v, %v, want none", got, ok, err)
-	}
-}
-
-func TestReadTurn(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "s.jsonl")
-	transcript := `{"type":"user","message":{"content":"plan 9"}}
-{"type":"assistant","message":{"content":[{"type":"text","text":"old draft"}]}}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t0","name":"Bash","input":{"command":"old command"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t0","content":"old result"}]}}
-{"type":"user","message":{"content":[{"type":"text","text":"build 9"}]}}
-{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Title: x"}]}}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"gh issue create"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"PreToolUse:Bash hook error: denied"}]}}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"PowerShell","input":{"command":"ls"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":[{"type":"text","text":"a.txt"}]}]}}
-{"type":"user","isMeta":true,"message":{"content":"<system-reminder>"}}
-{"type":"user","isSidechain":true,"message":{"content":"subagent task"}}
-{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"subagent text"}]}}
-not json
-{"type":"assistant","message":{"content":[{"type":"text","text":"Body: y"}]}}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t3","name":"Bash","input":{"command":"pending"}}]}}
-`
-	if err := os.WriteFile(path, []byte(transcript), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got, err := (Claude{}).ReadTurn(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"Title: x", "Body: y"}; !slices.Equal(got.Texts, want) {
-		t.Errorf("ReadTurn Texts = %q, want %q", got.Texts, want)
-	}
-	if want := []string{"hidden"}; !slices.Equal(got.Summaries, want) {
-		t.Errorf("ReadTurn Summaries = %q, want %q", got.Summaries, want)
-	}
-	if _, err := (Claude{}).ReadTurn(filepath.Join(t.TempDir(), "missing.jsonl")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("ReadTurn with a missing file returned error %v, want fs.ErrNotExist", err)
-	}
-}
-
-func TestReadTurnSummaries(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		transcript       string
-		texts, summaries []string
-	}{
-		"summary in place of text": {
-			transcript: `{"type":"user","message":{"content":"draft"}}
-{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"I'm drafting a GitHub issue.","signature":"s"}]}}
-{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"","signature":"s"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"x"}}]}}
-`,
-			summaries: []string{"I'm drafting a GitHub issue."},
-		},
-		"empty thinking and text": {
-			transcript: `{"type":"user","message":{"content":"draft"}}
-{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"","signature":"s"},{"type":"text","text":"Title: x"}]}}
-`,
-			texts: []string{"Title: x"},
-		},
-	} {
-		path := filepath.Join(t.TempDir(), "s.jsonl")
-		if err := os.WriteFile(path, []byte(tc.transcript), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		got, err := (Claude{}).ReadTurn(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Equal(got.Texts, tc.texts) || !slices.Equal(got.Summaries, tc.summaries) {
-			t.Errorf("%s: ReadTurn = %q, %q, want %q, %q", name, got.Texts, got.Summaries, tc.texts, tc.summaries)
-		}
 	}
 }
 

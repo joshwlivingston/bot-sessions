@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"bufio"
 	"encoding/json"
 	"io"
 	"os"
@@ -47,18 +46,16 @@ func (c Codex) ReadStop(r io.Reader) (string, error) {
 }
 
 // ReadToolUse reads the approval server's check call, which Codex's hook
-// sends before each call of the run tool: the tool's input and the session's
-// transcript.
+// sends before each call of the run tool with the tool's input.
 func (Codex) ReadToolUse(r io.Reader) (agent.ToolUse, error) {
 	data, err := io.ReadAll(r)
 	var in struct {
-		Input      json.RawMessage
-		Transcript string
+		Input json.RawMessage
 	}
 	if err == nil {
 		err = json.Unmarshal(data, &in)
 	}
-	return agent.ToolUse{Event: "PreToolUse", ToolInput: string(in.Input), TranscriptPath: in.Transcript}, err
+	return agent.ToolUse{Event: "PreToolUse", ToolInput: string(in.Input)}, err
 }
 
 // WriteDecision writes the approval server's reply to the check call.
@@ -69,51 +66,6 @@ func (Codex) WriteDecision(w io.Writer, _ agent.ToolUse, d agent.Decision) int {
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": out})
 	return 0
-}
-
-// ReadTurn reads the current turn's chat from the Codex rollout at path.
-// A message that the maintainer types, including one sent while the agent
-// works, starts a new turn. A tool's output sits on other lines, which the
-// chat leaves out.
-func (Codex) ReadTurn(path string) (agent.Turn, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return agent.Turn{}, err
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, 64<<20)
-	var turn agent.Turn
-	for sc.Scan() {
-		var line struct {
-			Type    string `json:"type"`
-			Payload struct {
-				Type string `json:"type"`
-				Item struct {
-					Type    string `json:"type"`
-					Content []struct {
-						Text string `json:"text"`
-					} `json:"content"`
-				} `json:"item"`
-			} `json:"payload"`
-		}
-		if json.Unmarshal(sc.Bytes(), &line) != nil || line.Type != "event_msg" || line.Payload.Type != "item_completed" {
-			continue
-		}
-		switch line.Payload.Item.Type {
-		case "UserMessage":
-			turn = agent.Turn{}
-		case "AgentMessage":
-			var texts []string
-			for _, c := range line.Payload.Item.Content {
-				texts = append(texts, c.Text)
-			}
-			if t := strings.Join(texts, "\n"); t != "" {
-				turn.Texts = append(turn.Texts, t)
-			}
-		}
-	}
-	return turn, sc.Err()
 }
 
 // FirstPrompts reports false, because bot-sessions doesn't look up a

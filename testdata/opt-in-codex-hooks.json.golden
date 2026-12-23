@@ -5,8 +5,7 @@
         "hooks": [
           {
             "input": {
-              "input": "${tool_input}",
-              "transcript": "${transcript_path}"
+              "input": "${tool_input}"
             },
             "server": "bot_sessions",
             "tool": "check",

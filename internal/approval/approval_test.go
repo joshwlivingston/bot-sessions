@@ -8,17 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/*.golden")
-
-// TestMain runs the tests without waiting for the transcript.
-func TestMain(m *testing.M) {
-	chatcheck.Wait = 0
-	os.Exit(m.Run())
-}
 
 // testdataDir is absolute because tests change the working directory.
 var testdataDir = func() string {

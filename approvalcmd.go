@@ -43,7 +43,6 @@ func newApprovalCmd(e *env) *cobra.Command {
 			Rules:    e.ruleText,
 			Ask:      serverAsker(a),
 			Run:      approvalserver.Program(self),
-			ReadTurn: a.ReadTurn,
 		}
 		if len(args) == 0 {
 			return approvalserver.Direct(cmd.Context(), a, self, s)
