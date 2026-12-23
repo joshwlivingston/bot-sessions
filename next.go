@@ -718,6 +718,11 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 			return 1
 		}
 	}
+	// A hand-off that runs bot-sessions N again joins this batch.
+	if e.batch == nil && !dryRun {
+		e.batch = &launchBatch{}
+		defer func() { e.batch = nil }()
+	}
 	code, index := 0, 0
 	for _, s := range steps {
 		if s.note != "" {

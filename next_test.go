@@ -334,6 +334,36 @@ func TestNextRunsEachIssuesNextStep(t *testing.T) {
 	}
 }
 
+func TestNextFetchesOnce(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	origin := strings.TrimSpace(mustGit(t, dir, "remote", "get-url", "origin"))
+	fakeRunnerOf(t, e).run = func(runner.Window) {
+		if err := os.RemoveAll(origin); err != nil {
+			t.Error(err)
+		}
+	}
+	if code, _, stderr := runNextCode(e, "14", "16"); code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 14, plan 16"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+
+	control := testEnv(t, newStartRepo(t))
+	fakeStart(t, control, "windows")
+	gone := strings.TrimSpace(mustGit(t, control.dir, "remote", "get-url", "origin"))
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runPlanCode(control, "14"); code != 1 || !strings.Contains(stderr, "git fetch origin") {
+		t.Errorf("control: exit code = %d, stderr = %q, want 1 and the git fetch error", code, stderr)
+	}
+}
+
 func TestNextSkipsUnlabeledIssues(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))

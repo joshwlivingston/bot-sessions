@@ -81,6 +81,9 @@ type env struct {
 	// A nested bot-sessions N sees hand-offs its parent will already have taken.
 	resolvedHandOffs []string
 	handOffArgsOnly  bool
+	// batch is shared by every command that one bot-sessions N runs, and
+	// is nil outside bot-sessions N.
+	batch *launchBatch
 	// reviewerArgs holds the words of this run's --reviewer-args, which the
 	// roborev review that the run queues gets.
 	reviewerArgs []string

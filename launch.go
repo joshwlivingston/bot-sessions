@@ -317,12 +317,42 @@ func (e *env) samePath(a, b string) bool {
 	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) && (e.goos == "windows" || filepath.Clean(a) == filepath.Clean(b))
 }
 
-// freshBase fetches remote and returns the commit that new worktrees start
+// freshBase returns fetchBase's result. Inside a batch, it fetches each
+// remote only the first time.
+func (e *env) freshBase(root, remote string) (string, error) {
+	if e.batch == nil {
+		return e.fetchBase(root, remote)
+	}
+	key := [2]string{root, remote}
+	if f, ok := e.batch.bases[key]; ok {
+		return f.base, f.err
+	}
+	base, err := e.fetchBase(root, remote)
+	if e.batch.bases == nil {
+		e.batch.bases = map[[2]string]fetchedBase{}
+	}
+	e.batch.bases[key] = fetchedBase{base, err}
+	return base, err
+}
+
+// launchBatch is what the commands that one bot-sessions N runs share.
+// Each remote is fetched once for all of them.
+type launchBatch struct {
+	// bases holds freshBase's result for each main worktree and remote.
+	bases map[[2]string]fetchedBase
+}
+
+type fetchedBase struct {
+	base string
+	err  error
+}
+
+// fetchBase fetches remote and returns the commit that new worktrees start
 // from: remote's default branch, or <remote>/main when <remote>/HEAD is
 // unset. A remote without branches, such as a new GitHub repository, gets
 // its own error, because git remote set-head fails there too. Otherwise the
 // error lists the remote's branches for git remote set-head.
-func (e *env) freshBase(root, remote string) (string, error) {
+func (e *env) fetchBase(root, remote string) (string, error) {
 	if out, err := e.git.Cmd(root, "fetch", "-q", remote).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git fetch %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
