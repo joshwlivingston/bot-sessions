@@ -108,6 +108,25 @@ func TestMerge(t *testing.T) {
 	}
 }
 
+func TestMergeFetchesAgainInBatch(t *testing.T) {
+	t.Parallel()
+	targets := map[int]gh.MergeTarget{12: {OpenPRs: []int{20}}, 14: {}, 20: {IsPR: true, State: "OPEN"}}
+	for _, tc := range []struct {
+		issue      string
+		wantCached bool
+	}{
+		{"12", false},
+		{"14", true},
+	} {
+		e, _ := setMerge(t, targets)
+		e.batch = &launchBatch{bases: map[[2]string]fetchedBase{{e.dir, "origin"}: {base: "old"}}}
+		runMergeCode(e, tc.issue)
+		if _, cached := e.batch.bases[[2]string{e.dir, "origin"}]; cached != tc.wantCached {
+			t.Errorf("merge %s: base cached = %v, want %v", tc.issue, cached, tc.wantCached)
+		}
+	}
+}
+
 func TestMergeResolveFails(t *testing.T) {
 	t.Parallel()
 	targets := map[int]gh.MergeTarget{
