@@ -18,23 +18,18 @@ import (
 )
 
 // Elicit asks the maintainer in a form that the agent shows, such as Codex
-// CLI's. A command that runs automatically skips the form unless the chat
-// check warned. The maintainer types a code that the form shows, so a reply
+// CLI's. A command that runs automatically skips the form. The maintainer types a code that the form shows, so a reply
 // from another form never suffices.
-func Elicit(ctx context.Context, req *mcp.CallToolRequest, _ approval.Call, a approval.Action, warning string) error {
-	if a.Targets.Auto && warning == "" {
+func Elicit(ctx context.Context, req *mcp.CallToolRequest, _ approval.Call, a approval.Action) error {
+	if a.Targets.Auto {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	prompt := a.Prompt
-	if warning != "" {
-		prompt = warning + "\n\n" + prompt
-	}
 	confirmation := "approve " + rand.Text()[:6]
 	form := &mcp.ElicitParams{
 		Mode:    "form",
-		Message: fmt.Sprintf("Directory: %s\nCommand: bot-sessions %s\n\n%s\n\nType %s to run this command once.", a.Dir, strings.Join(a.Args, " "), prompt, confirmation),
+		Message: fmt.Sprintf("Directory: %s\nCommand: bot-sessions %s\n\n%s\n\nType %s to run this command once.", a.Dir, strings.Join(a.Args, " "), a.Prompt, confirmation),
 		RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{
 			"confirmation": map[string]string{"type": "string", "title": "Type " + confirmation},
 		}, "required": []string{"confirmation"}},
@@ -95,7 +90,7 @@ func Direct(ctx context.Context, a agent.Agent, self string, s *Server) error {
 // the approval hook sets the call's approval to the hash of the action that
 // the prompt showed. A call whose action differs at run time, such as after
 // a file changed, refuses.
-func Approved(_ context.Context, _ *mcp.CallToolRequest, c approval.Call, a approval.Action, _ string) error {
+func Approved(_ context.Context, _ *mcp.CallToolRequest, c approval.Call, a approval.Action) error {
 	if c.Approval == "" || c.Approval != approval.Hash(a) {
 		return errors.New("The command changed after the maintainer's approval, or the approval hook didn't run, so it didn't run. Call the run tool again for a fresh approval.") //nolint:staticcheck // The text is the run tool's result, which the agent reads as sentences.
 	}

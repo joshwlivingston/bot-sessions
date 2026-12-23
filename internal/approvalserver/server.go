@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
@@ -27,10 +26,9 @@ import (
 // RunTool is the run tool's name.
 const RunTool = "run"
 
-// Asker asks the maintainer to approve a. warning starts the prompt when
-// the chat lacks a title or body that a sends. It returns an error when the
+// Asker asks the maintainer to approve a. It returns an error when the
 // maintainer didn't approve.
-type Asker func(ctx context.Context, req *mcp.CallToolRequest, in approval.Call, a approval.Action, warning string) error
+type Asker func(ctx context.Context, req *mcp.CallToolRequest, in approval.Call, a approval.Action) error
 
 // Authorize registers g with the session's broker for this server's process,
 // and returns the grant's reference. A grant without actions drops the
@@ -57,11 +55,6 @@ type Server struct {
 	Rules     Rules
 	Ask       Asker
 	Run       Runner
-	// ReadTurn reads the session's transcript for the check tool.
-	ReadTurn func(path string) (agent.Turn, error)
-
-	mu       sync.Mutex
-	warnings map[string]string
 }
 
 // NoBroker is the error of a protected command in a session whose approval
@@ -151,9 +144,8 @@ func (s *Server) describe(c approval.Call) (approval.Action, error) {
 }
 
 // check runs before Codex calls the run tool. It denies a call that can't
-// run, and a call that approval.DeniesUnshown names whose title or body the
-// chat lacks. Any other warning from the chat check waits for the run
-// tool's prompt.
+// run, and a call whose current title, body or plan bot-sessions show hasn't
+// shown.
 func (s *Server) check(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	u, err := codex.Codex{}.ReadToolUse(bytes.NewReader(req.Params.Arguments))
 	if err != nil {
@@ -167,33 +159,13 @@ func (s *Server) check(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallTo
 	if err != nil {
 		return deny(err.Error()), nil
 	}
-	text, denied := chatcheck.Check(u.TranscriptPath, a.Drafts, approval.DeniesUnshown(a), approval.ShownDraft(a.Dir), in.ShowLine(), s.ReadTurn)
-	if denied {
+	if text := chatcheck.Unshown(a.Drafts, approval.ShownDraft(a.Dir), in.ShowLine()); text != "" {
 		return deny(text), nil
 	}
 	if msg := approval.ShowMessage(a); msg != "" {
 		return result(map[string]any{"systemMessage": msg}), nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.warnings == nil {
-		s.warnings = map[string]string{}
-	}
-	if text != "" {
-		s.warnings[in.Key()] = text
-	} else {
-		delete(s.warnings, in.Key())
-	}
 	return result(map[string]any{}), nil
-}
-
-// takeWarning returns and drops the chat check's warning for in.
-func (s *Server) takeWarning(in approval.Call) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	w := s.warnings[in.Key()]
-	delete(s.warnings, in.Key())
-	return w
 }
 
 // run runs a protected command once the maintainer approves it, as a child
@@ -210,7 +182,7 @@ func (s *Server) run(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallTo
 	if s.Authorize == nil {
 		return failed(NoBroker), nil
 	}
-	if err := s.Ask(ctx, req, in, a, s.takeWarning(in)); err != nil {
+	if err := s.Ask(ctx, req, in, a); err != nil {
 		return failed(err.Error()), nil
 	}
 	ref, err := s.Authorize(broker.Grant{Actions: []approval.Action{a}})

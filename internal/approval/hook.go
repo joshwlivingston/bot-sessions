@@ -16,13 +16,10 @@ import (
 // the bot-sessions MCP server. It shows the protected command in the
 // permission prompt, with the full text of each title and body that it
 // sends. The permission prompt is the only approval, except for a command
-// that the maintainer's auto files let run without it. When the current
-// turn's chat lacks a title or body that the command sends, the prompt
-// starts with a warning, and a body counts only inside a fenced code block.
-// For bot-sessions issue and for a command that runs automatically, the
-// hook denies the call instead on every run while the chat lacks its title
-// or body, as DeniesUnshown describes. The hook denies a call whose title
-// or body it can't read, because the prompt can't show it.
+// that the maintainer's auto files let run without it. The hook denies a call
+// whose current title, body or plan bot-sessions show hasn't shown, as
+// chatcheck.Unshown describes, and a call whose title or body it can't read,
+// because the prompt can't show it.
 //
 // An ask or an allow sets the call's approval to the hash of the action
 // that the prompt shows. The run tool refuses the call when the action
@@ -48,18 +45,12 @@ func Run(a agent.Agent, commands Commands, stdin io.Reader, stdout, _ io.Writer,
 	if err != nil {
 		return decide(agent.Decision{Kind: agent.Deny, Text: err.Error()})
 	}
-	text, denied := chatcheck.Check(in.TranscriptPath, act.Drafts, DeniesUnshown(act), ShownDraft(act.Dir), call.ShowLine(), a.ReadTurn)
-	if denied {
+	if text := chatcheck.Unshown(act.Drafts, ShownDraft(act.Dir), call.ShowLine()); text != "" {
 		return decide(agent.Decision{Kind: agent.Deny, Text: text})
 	}
 	call.Approval = Hash(act)
-	// A warning about the chat is for the maintainer, so it still asks.
-	if act.Targets.Auto && text == "" {
+	if act.Targets.Auto {
 		return decide(agent.Decision{Kind: agent.Allow, Input: call})
 	}
-	reason := act.Prompt
-	if text != "" {
-		reason = text + "\n\n" + reason
-	}
-	return decide(agent.Decision{Kind: agent.Ask, Text: reason, Input: call})
+	return decide(agent.Decision{Kind: agent.Ask, Text: act.Prompt, Input: call})
 }
