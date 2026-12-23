@@ -113,6 +113,25 @@ func (Codex) Args(name, prompt string, extra []string) []string {
 	return argv
 }
 
+// ModelArgs returns -m for the model, and sets model_reasoning_effort with
+// -c for the effort, because Codex CLI lacks an effort flag.
+func (Codex) ModelArgs(model, effort string) []string {
+	var argv []string
+	if model != "" {
+		argv = append(argv, "-m", model)
+	}
+	if effort != "" {
+		argv = append(argv, "-c", "model_reasoning_effort="+effort)
+	}
+	return argv
+}
+
+// Efforts lists the levels of model_reasoning_effort that Codex CLI's config
+// reference names. Each model accepts some of them.
+func (Codex) Efforts() []string {
+	return []string{"low", "medium", "high", "xhigh", "max", "ultra"}
+}
+
 // HookProgram is self, quoted for the shell that runs a Codex hook's
 // command: PowerShell on Windows and sh -lc elsewhere. PowerShell reads a
 // quoted path as a string unless the call operator & comes first, and
