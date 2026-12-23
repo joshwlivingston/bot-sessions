@@ -555,6 +555,7 @@ func submitPrompt(dir string, args []string, targets *Targets) (string, []chatch
 		title, body, err := prdraft.Parse(data)
 		if err != nil {
 			p.add("Draft", fmt.Sprintf("(%s: %v; submit stops for #%d before it pushes)", path, err, n))
+			drafts = append(drafts, chatcheck.Draft{Action: "bot-sessions submit", Repo: repo, Titles: []chatcheck.Text{{Source: fmt.Sprintf("comes from %s, which bot-sessions can't parse (%v)", path, err)}}})
 			continue
 		}
 		p.add("Title", title)

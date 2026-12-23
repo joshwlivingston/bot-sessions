@@ -270,6 +270,7 @@ func TestDescribeSubmit(t *testing.T) {
 	// Issue 5's draft outlived its worktree, so submit --all leaves it out.
 	writeFile(t, filepath.Join(repo, "plans", "5.pr.md"), "feat: add y\n\nCloses #5.\n")
 	writeFile(t, filepath.Join(repo, "plans", "6.pr.md"), "feat: add z\n\nCloses #6.\n")
+	writeFile(t, filepath.Join(repo, "plans", "7.pr.md"), "feat: add w\nCloses #7.\n")
 	shown := "Action: bot-sessions submit\nRepository: o/r (from the origin remote)\nArguments: %s\nIssue: #3\nPush: feat/x to origin (o/r)\nTitle: feat: add x\nBody:\nAdds x.\n\nCloses #3."
 	for _, tc := range []struct {
 		name string
@@ -306,6 +307,7 @@ func TestDescribeSubmit(t *testing.T) {
 		want string
 	}{
 		{"missing draft", []string{"submit", "4"}, "4.pr.md, which bot-sessions can't read"},
+		{"unparsable draft", []string{"submit", "7"}, filepath.Join(repo, "plans", "7.pr.md") + ", which bot-sessions can't parse (a blank line must follow the title)"},
 		{"range", []string{"submit", "3:4"}, "comes from a range"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

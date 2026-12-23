@@ -85,6 +85,7 @@ func TestUnreadable(t *testing.T) {
 		want string
 	}{
 		{"readable", Action{Args: []string{"issue"}, Drafts: []chatcheck.Draft{{Titles: known, Bodies: known}}}, ""},
+		{"submit without resolved issues", Action{Args: []string{"submit", "3"}, Drafts: []chatcheck.Draft{{Titles: known, Bodies: known}}}, ""},
 		{"shell", Action{Args: []string{"issue"}, Drafts: []chatcheck.Draft{{Titles: known, Bodies: []chatcheck.Text{{}}}}}, chatcheck.DenyUnknown + " " + chatcheck.DenyUnread},
 		{"source", Action{Args: []string{"submit", "3"}, Targets: Targets{Issues: []int{3}}, Drafts: []chatcheck.Draft{{Titles: []chatcheck.Text{{Source: "comes from /r/plans/3.pr.md, which bot-sessions can't read"}}}}}, chatcheck.DenyUnknown + " Its title or body comes from /r/plans/3.pr.md, which bot-sessions can't read."},
 		{"draft file", Action{Args: []string{"draft", "--file", "x.md"}, Targets: Targets{Files: map[string]string{}}}, chatcheck.DenyUnknown + " Pass --file a file that bot-sessions can read."},

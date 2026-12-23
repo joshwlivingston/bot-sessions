@@ -259,6 +259,24 @@ func TestHookDeniesAutoUnshown(t *testing.T) {
 	}
 }
 
+func TestHookDeniesUnusableDraft(t *testing.T) {
+	t.Setenv(session.ModeEnv, "build")
+	repo := submitRepo(t)
+	path := filepath.Join(repo, "plans", "3.pr.md")
+	writeFile(t, path, "feat: add x\nAdds x.\n")
+	want := chatcheck.DenyUnknown + " Its title or body comes from " + path + ", which bot-sessions can't parse (a blank line must follow the title)."
+	if got := runHook(t, repo, "", nil, "submit", "3"); got.Decision != "deny" || got.Reason != want {
+		t.Errorf("unparsable draft: output = %+v, want a deny with reason %q", got, want)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	want = chatcheck.DenyUnknown + " Its title or body comes from " + path + ", which bot-sessions can't read."
+	if got := runHook(t, repo, "", nil, "submit", "3"); got.Decision != "deny" || got.Reason != want {
+		t.Errorf("missing draft: output = %+v, want a deny with reason %q", got, want)
+	}
+}
+
 func TestHookPassesOtherTools(t *testing.T) {
 	t.Parallel()
 	input := `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"bot-sessions merge 3"},"cwd":"/r"}`
