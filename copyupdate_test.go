@@ -291,3 +291,41 @@ func TestSubmitFailsWhenCheckFails(t *testing.T) {
 		t.Errorf("gh calls = %q, want none", f.calls)
 	}
 }
+
+func TestUpdateCopyReadsIssuesThatPullRequestCloses(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	stubGhRepo(t, e)
+	r := ghcopy.Repo{Host: "github.com", Name: "o/r"}
+	fillCopy(t, e, r, ghcopy.Item{Number: 30, IsPR: true, State: "OPEN", Closes: []gh.IssueRef{ref(13, "OPEN")}})
+	var reads []string
+	stubFeeds(e, nil, map[int]string{
+		30: `{"__typename":"PullRequest","number":30,"state":"OPEN","closingIssuesReferences":{"nodes":[{"number":14,"state":"OPEN","repository":{"nameWithOwner":"o/r"}}]}}`,
+		14: `{"__typename":"Issue","number":14,"state":"OPEN","title":"Issue 14"}`,
+	})
+	inner := e.gh.GraphQL
+	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+		for _, m := range aliasNumber.FindAllStringSubmatch(query, -1) {
+			reads = append(reads, m[1])
+		}
+		return inner(ctx, host, repo, query, vars)
+	}
+	if err := defaultUpdateCopy(e, e.dir, []copyTarget{{numbers: []int{30}}}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"30", "14"}; !slices.Equal(reads, want) {
+		t.Errorf("reads = %v, want %v", reads, want)
+	}
+	if got := copied(t, e, r, 14); !slices.Equal(got, []int{14}) {
+		t.Errorf("copy holds %v, want #14", got)
+	}
+}
+
+func TestUpdateCopyReportsMissingUpstreamOnce(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	err := defaultUpdateCopy(e, "", []copyTarget{{numbers: []int{1}}, {numbers: []int{2}}})
+	if err == nil || strings.Count(err.Error(), "no clone names the repository") != 1 {
+		t.Errorf("error = %v, want the missing upstream once", err)
+	}
+}

@@ -466,7 +466,9 @@ type copyTarget struct {
 }
 
 // defaultUpdateCopy reads each target's numbers from GitHub into the local
-// copy. A repository as OWNER/NAME is on the upstream remote's host.
+// copy, and then each issue in the same repository that a pull request among
+// them closes, because a pull request's new body can close another issue.
+// A repository as OWNER/NAME is on the upstream remote's host.
 func defaultUpdateCopy(e *env, root string, targets []copyTarget) error {
 	db, err := e.openCopy()
 	if err != nil {
@@ -490,7 +492,9 @@ func defaultUpdateCopy(e *env, root string, targets []copyTarget) error {
 				r.Host = upstream.Host
 			}
 		case upErr != nil:
-			errs = append(errs, upErr)
+			if !slices.Contains(errs, upErr) {
+				errs = append(errs, upErr)
+			}
 			continue
 		}
 		for _, n := range t.numbers {
@@ -501,11 +505,34 @@ func defaultUpdateCopy(e *env, root string, targets []copyTarget) error {
 	}
 	repos := slices.SortedFunc(maps.Keys(byRepo), func(a, b ghcopy.Repo) int { return strings.Compare(a.String(), b.String()) })
 	for _, r := range repos {
-		if err := e.refresher(db).Update(context.Background(), r, byRepo[r]); err != nil {
+		if err := e.updateWithClosings(db, r, byRepo[r]); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %v", r, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// updateWithClosings reads numbers in r from GitHub into db, and then each
+// issue in r that a pull request among them closes.
+func (e *env) updateWithClosings(db *ghcopy.DB, r ghcopy.Repo, numbers []int) error {
+	f := e.refresher(db)
+	if err := f.Update(context.Background(), r, numbers); err != nil {
+		return err
+	}
+	closings, err := db.PullRequestClosings(r, numbers)
+	if err != nil {
+		return err
+	}
+	var closed []int
+	for _, issues := range closings {
+		for _, n := range issues {
+			if !slices.Contains(numbers, n) && !slices.Contains(closed, n) {
+				closed = append(closed, n)
+			}
+		}
+	}
+	slices.Sort(closed)
+	return f.Update(context.Background(), r, closed)
 }
 
 // afterWrite updates the local copy with the numbers that command's write
