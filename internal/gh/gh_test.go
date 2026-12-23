@@ -279,6 +279,21 @@ func TestParseChanged(t *testing.T) {
 	}
 }
 
+func TestChangeFieldsCountMentions(t *testing.T) {
+	t.Parallel()
+	types := strings.Fields(changeItemTypes)
+	for _, mention := range []string{"CROSS_REFERENCED_EVENT", "REFERENCED_EVENT"} {
+		if !slices.Contains(types, mention) {
+			t.Errorf("changeItemTypes lacks %s", mention)
+		}
+	}
+	for _, left := range []string{"SUBSCRIBED_EVENT", "UNSUBSCRIBED_EVENT", "ISSUE_COMMENT"} {
+		if slices.Contains(types, left) {
+			t.Errorf("changeItemTypes has %s", left)
+		}
+	}
+}
+
 func TestOpenWorkReadsLabelsAndComments(t *testing.T) {
 	t.Parallel()
 	out := `{"data":{"repository":{"nameWithOwner":"o/r","issues":{"pageInfo":{"hasNextPage":false},"nodes":[` +
