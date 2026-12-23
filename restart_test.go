@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -168,6 +169,34 @@ func TestRestartReason(t *testing.T) {
 	}
 	if got, want := tabs(*argvs), []string{"--issue 16 --mode build --replace build 16"}; !slices.Equal(got, want) {
 		t.Errorf("without --reason: tabs = %q, want %q", got, want)
+	}
+}
+
+func TestRestartPlanListsChanges(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, dir, 14, "build", "feat/x")
+	saved := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	planSavedAt(t, dir, 14, saved)
+	e.fetchChanges = func(_ *env, _, _ string, n int, since time.Time) ([]gh.Change, error) {
+		if n != 14 || !since.Equal(saved) {
+			t.Errorf("changes for #%d since %v, want #14 since %v", n, since, saved)
+		}
+		return []gh.Change{{Kind: "blocker added", At: saved.Add(time.Hour), Subject: "#9"}}, nil
+	}
+	if code, _, stderr := runRestartCode(e, "--mode", "plan", "--reason", "The issue gained a blocker.", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	argv := (*argvs)[0]
+	i := slices.Index(argv, "--prompt-file")
+	if i < 0 {
+		t.Fatalf("tab command = %q, want --prompt-file", argv)
+	}
+	want := "plan 14\n\nChanges to #14 after plans/14.md was saved:\n\n- 2026-01-02T01:00:00Z blocker added: #9\n\nReason for going back: The issue gained a blocker."
+	if got := readFile(t, argv[i+1]); got != want {
+		t.Errorf("prompt = %q, want %q", got, want)
 	}
 }
 

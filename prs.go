@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 )
 
 // defaultFetchNumbers asks GitHub which of the numbers name pull requests, and
@@ -23,4 +25,14 @@ func defaultFetchChanged(e *env, root, remote string, issues []int) (map[int]tim
 		return nil, err
 	}
 	return e.gh.Changed(context.Background(), host, repo, issues)
+}
+
+// defaultFetchChanges asks GitHub for the changes made to issue n at or
+// after since.
+func defaultFetchChanges(e *env, root, remote string, n int, since time.Time) ([]gh.Change, error) {
+	host, repo, err := e.ghRepo(e, root, remote)
+	if err != nil {
+		return nil, err
+	}
+	return e.gh.Changes(context.Background(), host, repo, n, since)
 }

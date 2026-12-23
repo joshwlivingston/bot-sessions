@@ -65,7 +65,8 @@ func (e *env) runRestart(mode, reason string, all bool, kinds kindFlags, args []
 // recorded session before the new session starts, so restart can run inside the
 // session that it replaces. An issue that can't restart is reported in the
 // error, and the other issues restart. A reason goes into each new
-// session's first prompt. With fresh, each new session's wrapper recreates
+// session's first prompt. A new plan session's first prompt also lists each
+// change made to its issue after its plan was saved. With fresh, each new session's wrapper recreates
 // the worktree from the default branch and deletes the plan files. earlier
 // is an error from before restart, which it reports with its own.
 func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier error, stdout io.Writer) error {
@@ -139,7 +140,15 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 			replace:  true,
 			fresh:    base,
 		}
-		if reason != "" {
+		switch {
+		// A fresh plan session writes a new plan, which no change
+		// predates.
+		case m == "plan" && !fresh:
+			if err := e.setChangesPrompt(root, &s, reason); err != nil {
+				errs = append(errs, fmt.Errorf("#%d: %v", r.Issue, err))
+				continue
+			}
+		case reason != "":
 			file, err := e.writeRestartPrompt(r.Issue, s.firstPrompt()+"\n\nReason for going back: "+reason)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("#%d: %v", r.Issue, err))

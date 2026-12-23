@@ -134,6 +134,9 @@ type env struct {
 	fetchNumbers func(e *env, root, remote string, numbers []int) (map[int][]int, error)
 	// fetchChanged asks GitHub when each issue last changed.
 	fetchChanged func(e *env, root, remote string, issues []int) (map[int]time.Time, error)
+	// fetchChanges asks GitHub for the changes made to issue n at or after
+	// since, oldest first.
+	fetchChanges func(e *env, root, remote string, n int, since time.Time) ([]gh.Change, error)
 	// fetchUnlabeled asks GitHub which of the issues are open and lack
 	// gh.ReadyLabel, and returns them with the repository as gh's --repo
 	// takes it: OWNER/NAME on github.com, and HOST/OWNER/NAME elsewhere.
@@ -297,6 +300,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		killWait:           runner.DefaultKillWait,
 		fetchNumbers:       defaultFetchNumbers,
 		fetchChanged:       defaultFetchChanged,
+		fetchChanges:       defaultFetchChanges,
 		fetchUnlabeled:     defaultFetchUnlabeled,
 		askOptIn:           (*env).offerOptIn,
 		runCommand:         (*env).runStepCommand,
