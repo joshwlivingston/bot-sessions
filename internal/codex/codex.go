@@ -38,13 +38,6 @@ func (Codex) ReadTurnEvent(r io.Reader) (agent.TurnEvent, error) {
 	return agent.TurnEvent{Event: in.Event, Cwd: cwd, SessionID: in.SessionID, LastMessage: in.Last, Ends: in.Event == "Stop", Prompted: in.Event == "UserPromptSubmit"}, err
 }
 
-// ReadStop returns the session's worktree, because Codex runs the hook
-// there.
-func (c Codex) ReadStop(r io.Reader) (string, error) {
-	ev, err := c.ReadTurnEvent(r)
-	return ev.Cwd, err
-}
-
 // ReadToolUse reads the approval server's check call, which Codex's hook
 // sends before each call of the run tool with the tool's input.
 func (Codex) ReadToolUse(r io.Reader) (agent.ToolUse, error) {
@@ -100,12 +93,16 @@ type Codex struct{}
 func (Codex) Name() string { return Program }
 
 // Args is the command line that starts a Codex session with an optional
-// first prompt. Codex can't name a thread at start, and the session hook
-// renames the thread after each turn. A named session clears Codex's own
-// terminal title, which would replace the tab's name. extra comes after,
-// so a title in extra wins.
+// first prompt. Every session starts with --approve-for-me: Codex's
+// automatic reviewer answers Codex's own approval requests in a
+// workspace-write sandbox, because the maintainer can answer them only in
+// the terminal tab. The run tool's form still asks the maintainer. Codex
+// can't name a thread at start, and the session hook renames the thread
+// after each turn. A named session clears Codex's own terminal title,
+// which would replace the tab's name. extra comes after, so a title in
+// extra wins.
 func (Codex) Args(name, prompt string, extra []string) []string {
-	argv := []string{Program}
+	argv := []string{Program, "--approve-for-me"}
 	if name != "" {
 		argv = append(argv, "-c", "tui.terminal_title=[]")
 	}

@@ -353,8 +353,8 @@ func TestReviewLeavesBranchCheckedOutElsewhere(t *testing.T) {
 	before := mustGit(t, dir, "rev-parse", "feat/x")
 	argvs := fakeReview(t, e, nil, map[int][]int{14: {30}}, map[int]string{30: "feat/x"})
 	code, _, stderr := runReviewCode(e, "14")
-	if code != 1 || !strings.HasPrefix(stderr, "bot-sessions review: git worktree add") {
-		t.Errorf("exit code = %d, stderr = %q, want git worktree add's error", code, stderr)
+	if want := "bot-sessions review: the main checkout " + dir + " has feat/x checked out; switch it to another branch first\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	if after := mustGit(t, dir, "rev-parse", "feat/x"); after != before {
 		t.Errorf("feat/x moved from %s to %s", before, after)
@@ -364,6 +364,95 @@ func TestReviewLeavesBranchCheckedOutElsewhere(t *testing.T) {
 	}
 	if len(*argvs) != 0 {
 		t.Errorf("review opened tabs: %q", *argvs)
+	}
+}
+
+// otherIssueBranch puts feat/x in issue 75's worktree with a commit that
+// origin lacks, and fakes pull request 30 on feat/x, which closes #14. It
+// returns the worktree, the commit and the faked tabs.
+func otherIssueBranch(t *testing.T, e *env, dir string) (wt, tip string, argvs *[][]string) {
+	t.Helper()
+	argvs = fakeReview(t, e, map[int][]int{30: {14}}, map[int][]int{14: {30}}, map[int]string{30: "feat/x"})
+	wt = branchWorktree(t, e, dir, 75, "feat/x")
+	commitAll(t, wt, "feat: x")
+	return wt, mustGit(t, wt, "rev-parse", "HEAD"), argvs
+}
+
+func TestReviewOpensInWorktreeThatHasBranch(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	wt, tip, argvs := otherIssueBranch(t, e, dir)
+	code, _, stderr := runReviewCode(e, "30")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	assertReviewSession(t, e, *argvs, wt, 14)
+	if got := mustGit(t, wt, "rev-parse", "HEAD"); got != tip {
+		t.Errorf("worktree HEAD = %s, want the unpushed commit %s", got, tip)
+	}
+	if _, err := os.Lstat(worktreeOf(t, e, 14)); !os.IsNotExist(err) {
+		t.Errorf("#14's own worktree exists: %v", err)
+	}
+}
+
+func TestReviewInWorktreeThatHasBranchHandsOverOrRefuses(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		mode, stdout, stderr string
+	}{
+		{mode: "build", stdout: "ending the build session for #75 and keeping WT\n"},
+		{mode: "plan", stderr: "bot-sessions review: #75 has a running plan session in WT; end it first\n"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			dir := newStartRepo(t)
+			e := testEnv(t, dir)
+			wt, _, argvs := otherIssueBranch(t, e, dir)
+			wrapper := startSleeper(t)
+			claude := startSleeper(t)
+			addRecord(t, e, session.Session{Issue: 75, Mode: tc.mode, WrapperPID: wrapper.pid, AgentPID: claude.pid, Worktree: wt, Started: claude.started})
+			code, stdout, stderr := runReviewCode(e, "30")
+			wantOut := strings.ReplaceAll(tc.stdout, "WT", wt)
+			wantErr := strings.ReplaceAll(tc.stderr, "WT", wt)
+			if !strings.HasPrefix(stdout, "PR #30 closes #14\n"+wantOut) || stderr != wantErr {
+				t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want %q after the pull request line and %q", code, stdout, stderr, wantOut, wantErr)
+			}
+			if tc.stderr != "" {
+				if code != 1 || !wrapper.running() || len(*argvs) != 0 {
+					t.Errorf("exit code = %d, plan session running = %v, tabs = %q, want 1, true and none", code, wrapper.running(), *argvs)
+				}
+				return
+			}
+			if code != 0 || wrapper.running() || claude.running() {
+				t.Errorf("exit code = %d, build session running = %v, want 0 and false", code, wrapper.running() || claude.running())
+			}
+			assertReviewSession(t, e, *argvs, wt, 14)
+		})
+	}
+}
+
+func TestReviewHandsOffInsideBuildSessionThatHasBranch(t *testing.T) {
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	wt, _, argvs := otherIssueBranch(t, e, dir)
+	wrapper := startSleeper(t)
+	claude := startSleeper(t)
+	addRecord(t, e, session.Session{Issue: 75, Mode: "build", WrapperPID: wrapper.pid, AgentPID: claude.pid, Worktree: wt, Started: claude.started})
+	readyReviews(t, e, wt)
+	t.Setenv(worktreeEnv, wt)
+	code, stdout, stderr := runReviewCode(e, "30")
+	if want := "PR #30 closes #14\nthe build session for #75 closes after this turn when it is ready, and then bot-sessions review 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
+	}
+	if !wrapper.running() || len(*argvs) != 0 {
+		t.Errorf("build session running = %v, tabs = %q, want true and none", wrapper.running(), *argvs)
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Issue != 75 || !slices.Equal(records[0].Next(), []string{"review", "14"}) {
+		t.Errorf("records = %+v, want #75's build session with review 14 as its next command", records)
 	}
 }
 

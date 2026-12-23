@@ -19,13 +19,15 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/gittest"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/spf13/cobra"
 )
 
 // TestMain lets tests run the test binary as a helper process, chosen by
-// BOT_SESSIONS_HELPER. The tests unset a developer's own gh.TokenEnv, so it
-// can't change them.
+// BOT_SESSIONS_HELPER. The tests unset a developer's own gh.TokenEnv, and
+// run git without the developer's Git configuration, so neither can change
+// them.
 func TestMain(m *testing.M) {
 	if strings.HasPrefix(filepath.Base(os.Args[0]), "codex") {
 		logCodexArgs(os.Args[1:])
@@ -40,7 +42,7 @@ func TestMain(m *testing.M) {
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
 		os.Unsetenv(gh.TokenEnv)
-		os.Exit(runWithFixtures(m))
+		os.Exit(gittest.Run(func() int { return runWithFixtures(m) }))
 	case "report-pid":
 		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS"), []byte(fmt.Sprint(os.Getpid())), 0o644); err != nil {
 			os.Exit(1)
@@ -424,6 +426,7 @@ func fakeCodexConfig(args []string) {
 	}
 	var hooks []map[string]any
 	var defaultPermissions any
+	flagLayer := map[string]any{}
 	permissions := map[string]map[string]any{}
 	var name string
 	servers := map[string]any{}
@@ -432,18 +435,18 @@ func fakeCodexConfig(args []string) {
 		trust = "trusted"
 	}
 	problem := os.Getenv("BOT_SESSIONS_HOOK_FAILURE")
-	var reviewer any
 	switch problem {
 	case "trust":
 		trust = "untrusted"
-	case "reviewer":
-		reviewer = "auto_review"
 	case "permissions":
 		// Managed settings replace the session's default_permissions.
 		defaultPermissions = ":read-only"
 	}
 	for _, arg := range args {
 		key, definition, _ := strings.Cut(arg, "=")
+		if key == "sandbox_mode" {
+			flagLayer[key] = json.RawMessage(definition)
+		}
 		if key == "default_permissions" && problem != "permissions" {
 			defaultPermissions = json.RawMessage(definition)
 		}
@@ -484,7 +487,7 @@ func fakeCodexConfig(args []string) {
 		case "initialized":
 			continue
 		case "config/read":
-			result["config"] = map[string]any{"approvals_reviewer": reviewer, "mcp_servers": servers, "default_permissions": defaultPermissions, "permissions": permissions}
+			result["config"] = map[string]any{"mcp_servers": servers, "default_permissions": defaultPermissions, "permissions": permissions}
 			user := map[string]any{"projects": map[string]any{req.Params.Cwd: map[string]string{"trust_level": "trusted"}}, "windows": map[string]string{"sandbox": "elevated"}}
 			if v := os.Getenv("BOT_SESSIONS_FAKE_CODEX_USER"); v != "" {
 				user = nil
@@ -494,7 +497,7 @@ func fakeCodexConfig(args []string) {
 				}
 			}
 			result["layers"] = []any{
-				map[string]any{"name": map[string]string{"type": "sessionFlags"}, "config": map[string]any{}},
+				map[string]any{"name": map[string]string{"type": "sessionFlags"}, "config": flagLayer},
 				map[string]any{"name": map[string]string{"type": "user", "file": filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")}, "config": user},
 			}
 		case "hooks/list":

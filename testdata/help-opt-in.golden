@@ -2,6 +2,8 @@ write the bot-sessions MCP server, the hook that approves its run tool, and the 
 
 The run tool of the bot-sessions MCP server runs each protected bot-sessions command in a session. For Claude Code, the server goes into .mcp.json, and the hooks go into .claude/settings.json. For Codex CLI, the server goes into .codex/config.toml, and the hooks go into .codex/hooks.json. Every other setting in the files stays as it is. bot-sessions leaves the files uncommitted. Review them and commit them.
 
+From a folder below the repository's root, opt-in asks before it writes the files into the root, and refuses when standard input isn't a terminal.
+
 Usage:
   bot-sessions opt-in
 

@@ -34,10 +34,10 @@ func TestReadTurnEvent(t *testing.T) {
 
 func TestArgs(t *testing.T) {
 	t.Parallel()
-	if got, want := (Codex{}).Args("x/1 (plan)", "plan 1", []string{"-c", "tui.terminal_title=[\"spinner\"]"}), []string{"codex", "-c", "tui.terminal_title=[]", "-c", "tui.terminal_title=[\"spinner\"]", "plan 1"}; !slices.Equal(got, want) {
+	if got, want := (Codex{}).Args("x/1 (plan)", "plan 1", []string{"-c", "tui.terminal_title=[\"spinner\"]"}), []string{"codex", "--approve-for-me", "-c", "tui.terminal_title=[]", "-c", "tui.terminal_title=[\"spinner\"]", "plan 1"}; !slices.Equal(got, want) {
 		t.Errorf("Args for a named session = %q, want %q", got, want)
 	}
-	if got, want := (Codex{}).Args("", "set up", nil), []string{"codex", "set up"}; !slices.Equal(got, want) {
+	if got, want := (Codex{}).Args("", "set up", nil), []string{"codex", "--approve-for-me", "set up"}; !slices.Equal(got, want) {
 		t.Errorf("Args for a setup session = %q, want %q", got, want)
 	}
 }

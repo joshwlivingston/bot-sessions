@@ -145,7 +145,7 @@ func TestApprovalDeclarations(t *testing.T) {
 		"issue":         {},
 		"merge":         {},
 		"prune":         {},
-		"queue":         {},
+		"queue":         {HandOff: true},
 		"release":       {},
 		"show":          {},
 		"submit":        {},

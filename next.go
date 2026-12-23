@@ -71,7 +71,8 @@ const nextHelp = selectionArgsHelp + " " + prClosesHelp + ` N may also be a draf
   8. A session is recorded: it prints that the session is still in progress.
   9. The issue has open blockers or open sub-issues: it prints them.
   10. The issue lacks the bot-sessions label: it prints that the issue lacks the label.
-  11. Otherwise, it runs bot-sessions plan N.
+  11. The issue's plan is approved or saved after the issue's last change: it runs bot-sessions build N.
+  12. Otherwise, it runs bot-sessions plan N.
 
 A session is ready as bot-sessions wait -h describes. For a draft session's label, bot-sessions prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed. When the session is ready without filing an issue, bot-sessions prints that it filed no issue.
 
@@ -178,8 +179,10 @@ type stageFacts struct {
 	// handOffs are the recorded sessions whose hand-off command names the
 	// issue, and the issue's own sessions with a hand-off command.
 	handOffs []session.Session
-	// planReady is whether the plan session's plan is approved or saved,
-	// and planStale whether that happened before the issue last changed.
+	// planReady is whether the issue's plan is approved or saved, and
+	// planStale whether that happened before the issue last changed. Both
+	// cover a recorded plan session and an issue without a recorded
+	// session.
 	planReady, planStale bool
 	// blockers are the issue's open blockers and those of its parents.
 	blockers []string
@@ -226,6 +229,8 @@ func (e *env) nextStep(n int, f stageFacts) step {
 		return step{note: fmt.Sprintf("#%d has open sub-issues: %s", n, refs(f.subs))}
 	case !f.labeled:
 		return step{note: fmt.Sprintf("#%d lacks the %s label", n, gh.ReadyLabel)}
+	case f.planReady:
+		return step{args: []string{"build", num}}
 	}
 	return step{args: []string{"plan", num}}
 }
@@ -541,7 +546,7 @@ func (e *env) loadStageFacts(root string, numbers []int, records []session.Sessi
 		if f.open && len(f.openPRs) == 1 {
 			f.reviewPassed = e.branchReviewPassed(e, root, remote, f.openPRs[0])
 		}
-		if i := slices.IndexFunc(f.records, func(r session.Session) bool { return r.Mode == "plan" }); f.open && i >= 0 {
+		if i := slices.IndexFunc(f.records, func(r session.Session) bool { return r.Mode == "plan" }); f.open && (i >= 0 || len(f.records) == 0) {
 			var changed time.Time
 			if it != nil {
 				changed = it.Changed()
@@ -551,7 +556,9 @@ func (e *env) loadStageFacts(root string, numbers []int, records []session.Sessi
 			}
 			// A plan session that started after the change is revising the
 			// plan already.
-			f.planStale = f.planStale && f.records[i].Started.Before(changed)
+			if i >= 0 {
+				f.planStale = f.planStale && f.records[i].Started.Before(changed)
+			}
 		}
 		facts[n] = f
 	}
@@ -718,6 +725,14 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 			return 1
 		}
 	}
+	// A hand-off that runs bot-sessions N again joins this batch, and the
+	// outer bot-sessions N waits for its sessions.
+	var batch *launchBatch
+	if e.batch == nil && !dryRun {
+		batch = &launchBatch{}
+		e.batch = batch
+		defer func() { e.batch = nil }()
+	}
 	code, index := 0, 0
 	for _, s := range steps {
 		if s.note != "" {
@@ -739,12 +754,18 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 		if s.agent != defaultAgent || e.agent != "" {
 			run.agent = s.agent
 		}
+		if run.batch != nil {
+			run.batch.prefix = stepPrefix(s.args)
+		}
 		if err := run.runCommand(&run, s, ask, stdout, stderr); err != nil {
 			if !errors.Is(err, errReported) {
 				fmt.Fprintf(stderr, "%s: %v\n", stepPrefix(s.args), err)
 			}
 			code = 1
 		}
+	}
+	if batch != nil && !batch.wait(e, stderr) {
+		code = 1
 	}
 	return code
 }

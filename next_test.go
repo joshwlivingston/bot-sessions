@@ -152,6 +152,17 @@ func newStartRepo(t *testing.T) string {
 	return dir
 }
 
+// newUnplannedRepo is newStartRepo without the fixture's saved plan for
+// #12, which bot-sessions 12 would build.
+func newUnplannedRepo(t *testing.T) string {
+	t.Helper()
+	dir := newStartRepo(t)
+	if err := os.Remove(filepath.Join(dir, filepath.FromSlash(planFile(12)))); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestNextMissingSetup(t *testing.T) {
 	t.Parallel()
 	t.Run("no wt", func(t *testing.T) {
@@ -259,6 +270,8 @@ func TestNextStep(t *testing.T) {
 		{"blocked", stageFacts{open: true, blockers: []string{"#5", "o/x#3"}}, step{note: "#12 is blocked by #5, o/x#3"}},
 		{"parent", stageFacts{open: true, subs: []int{8, 9}}, step{note: "#12 has open sub-issues: #8, #9"}},
 		{"ready to plan", stageFacts{open: true, labeled: true}, step{args: []string{"plan", "12"}}},
+		{"saved plan without a session", stageFacts{open: true, labeled: true, planReady: true}, step{args: []string{"build", "12"}}},
+		{"stale plan without a session", stageFacts{open: true, labeled: true, planStale: true}, step{args: []string{"plan", "12"}}},
 		{"unlabeled", stageFacts{open: true}, step{note: "#12 lacks the bot-sessions label"}},
 	}
 	for _, tt := range tests {
@@ -309,7 +322,7 @@ func recordCommands(t *testing.T, e *env, failing ...string) *[]string {
 
 func TestNextRunsEachIssuesNextStep(t *testing.T) {
 	t.Parallel()
-	dir := newStartRepo(t)
+	dir := newUnplannedRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{
@@ -334,9 +347,39 @@ func TestNextRunsEachIssuesNextStep(t *testing.T) {
 	}
 }
 
+func TestNextFetchesOnce(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	origin := strings.TrimSpace(mustGit(t, dir, "remote", "get-url", "origin"))
+	fakeRunnerOf(t, e).run = func(runner.Window) {
+		if err := os.RemoveAll(origin); err != nil {
+			t.Error(err)
+		}
+	}
+	if code, _, stderr := runNextCode(e, "14", "16"); code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 14, plan 16"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+
+	control := testEnv(t, newStartRepo(t))
+	fakeStart(t, control, "windows")
+	gone := strings.TrimSpace(mustGit(t, control.dir, "remote", "get-url", "origin"))
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runPlanCode(control, "14"); code != 1 || !strings.Contains(stderr, "git fetch origin") {
+		t.Errorf("control: exit code = %d, stderr = %q, want 1 and the git fetch error", code, stderr)
+	}
+}
+
 func TestNextSkipsUnlabeledIssues(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newStartRepo(t))
+	e := testEnv(t, newUnplannedRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14, unlabeled)})
 	ran := recordCommands(t, e)
@@ -354,7 +397,7 @@ func TestNextSkipsUnlabeledIssues(t *testing.T) {
 
 func TestNextRange(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newStartRepo(t))
+	e := testEnv(t, newUnplannedRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{
 		12: openIssue,
@@ -425,7 +468,7 @@ func TestNextLargeRange(t *testing.T) {
 
 func TestNextRejectsNumbersThatArentIssues(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newStartRepo(t))
+	e := testEnv(t, newUnplannedRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 20: {IsPR: true, State: "OPEN"}}, []gh.Issue{issue(12)})
 	ran := recordCommands(t, e)
@@ -556,6 +599,58 @@ func TestNextHandsOffInsidePlanSession(t *testing.T) {
 		t.Fatalf("%q: exit code = %d, stdout = %q, stderr:\n%s", next, code, out.String(), errOut.String())
 	}
 	if got, want := prompts(*argvs), "build 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+func TestNextBuildsAfterPlanRecordIsGone(t *testing.T) {
+	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	writeApprovedDraft(t, dir, 14)
+	wt := worktreeOf(t, e, 14)
+	t.Setenv(worktreeEnv, wt)
+	if code, _, stderr := runNextCode(e, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	os.Unsetenv(worktreeEnv)
+	if _, err := e.updateRecord(wt, func(r *session.Session) { handOffTurn(r) }); err != nil {
+		t.Fatal(err)
+	}
+	next, err := e.takeNext(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("records = %+v, %v, want the plan session", records, err)
+	}
+	if _, err := e.closeSession(dir, records[0], true, false, func(string) bool { return true }, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
+		t.Fatalf("records = %+v, %v, want none", records, err)
+	}
+	var out, errOut bytes.Buffer
+	if code := e.run(next, &out, &errOut); code != 0 {
+		t.Fatalf("%q: exit code = %d, stdout = %q, stderr:\n%s", next, code, out.String(), errOut.String())
+	}
+	if got, want := prompts(*argvs), "build 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+func TestNextPlansStaleSavedPlanWithoutSession(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	later := time.Now().Add(time.Hour)
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14, func(is *gh.Issue) { is.LastEditedAt = &later })})
+	writeRendered(t, dir, 14, planFile(14), "Plan")
+	if code, _, stderr := runNextCode(e, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 }
@@ -757,7 +852,7 @@ func TestNextDryRunPrintsAgentArgs(t *testing.T) {
 
 func TestNextAuto(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newStartRepo(t))
+	e := testEnv(t, newUnplannedRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12)})
 	ran := recordCommands(t, e)
@@ -785,7 +880,7 @@ func TestNextAuto(t *testing.T) {
 
 func TestNextContinuesAfterFailedCommand(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newStartRepo(t))
+	e := testEnv(t, newUnplannedRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
 	ran := recordCommands(t, e, "plan 12")
@@ -832,7 +927,7 @@ func TestNextMode(t *testing.T) {
 
 func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
 	t.Parallel()
-	dir := newStartRepo(t)
+	dir := newUnplannedRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12)})
@@ -850,6 +945,9 @@ func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
 // release session are ready and filed nothing.
 func setStartAll(t *testing.T, e *env, dir string) {
 	t.Helper()
+	if err := os.Remove(filepath.Join(dir, filepath.FromSlash(planFile(12)))); err != nil {
+		t.Fatal(err)
+	}
 	setStages(t, e, map[int]gh.MergeTarget{
 		12: openIssue,
 		14: {State: "OPEN", OpenPRs: []int{30}},
@@ -1078,6 +1176,140 @@ func wrapperRun(t *testing.T, e *env, wait time.Duration, change func(r *session
 	}
 }
 
+// registerOnSecondTab makes the second tab that e's fake runner opens
+// register the sessions of both tabs, so a wait that starts before the
+// second tab opens times out.
+func registerOnSecondTab(t *testing.T, e *env, wait time.Duration) {
+	t.Helper()
+	e.launchWait = wait
+	var dirs []string
+	e.newRunner(e).(*fakeRunner).run = func(w runner.Window) {
+		dirs = append(dirs, w.Dir)
+		if len(dirs) != 2 {
+			return
+		}
+		for _, dir := range dirs {
+			if _, err := e.updateRecord(dir, func(r *session.Session) { r.WrapperPID, r.AgentPID, r.Started = os.Getpid(), 42, time.Now() }); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+}
+
+func TestNextOpensEveryTabBeforeWaiting(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	registerOnSecondTab(t, e, 2*time.Second)
+	if code, _, stderr := runNextCode(e, "14", "16"); code != 0 || stderr != "" {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
+	}
+}
+
+func TestNextAllOpensTabsBeforeWaiting(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	registerOnSecondTab(t, e, 2*time.Second)
+	if code, _, stderr := runNextCode(e, "--all", "--yes"); code != 0 || stderr != "" {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 14, plan 16"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+func TestNextReportsEachFailedStart(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	wrapperRun(t, e, time.Minute, func(r *session.Session) {
+		r.Started = time.Now()
+		if r.Issue == 14 {
+			r.Error = "boom"
+		} else {
+			r.WrapperPID, r.AgentPID = os.Getpid(), 42
+		}
+	})
+	code, _, stderr := runNextCode(e, "14", "16")
+	if want := "bot-sessions plan: #14's plan session failed to start: boom\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range records {
+		if r.Issue == 14 && r.Error != "boom" || r.Issue == 16 && (r.Error != "" || r.AgentPID != 42) {
+			t.Errorf("record = %+v, want #14 with boom and #16 started", r)
+		}
+	}
+	if len(records) != 2 {
+		t.Errorf("records = %+v, want #14 and #16", records)
+	}
+}
+
+func TestNextRecordsTabsThatNeverStart(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	wrapperRun(t, e, 10*time.Millisecond, nil)
+	code, _, stderr := runNextCode(e, "14", "16")
+	reason := "its tab opened, but the session didn't start within 10ms; the tab may show why"
+	want := "bot-sessions plan: #14's plan session failed to start: " + reason + "\n" +
+		"bot-sessions plan: #16's plan session failed to start: " + reason + "\n"
+	if code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 2 || records[0].Error != reason || records[1].Error != reason {
+		t.Errorf("records = %+v, %v, want #14 and #16 with %q", records, err, reason)
+	}
+}
+
+func TestNextWaitsBeforeRestartingOwnSession(t *testing.T) {
+	t.Parallel()
+	reason := "its tab opened, but the session didn't start within 10ms; the tab may show why"
+	for _, tc := range []struct {
+		name    string
+		change  func(r *session.Session)
+		code    int
+		stderr  string
+		prompts string
+	}{
+		{"earlier session fails", nil, 1,
+			"bot-sessions restart: a session that this run opened earlier failed to start\n" +
+				"#14's session stays open, so these errors stay readable; run the command again for #14\n" +
+				"bot-sessions plan: #12's plan session failed to start: " + reason + "\n",
+			"plan 12"},
+		{"earlier session starts", func(r *session.Session) { r.WrapperPID, r.AgentPID, r.Started = os.Getpid(), 42, time.Now() }, 0, "", "plan 12, plan 14"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			e := testEnv(t, dir)
+			argvs := fakeReview(t, e, nil, nil, nil)
+			setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
+			wt, wrapper, _ := runningSession(t, e, dir, 14, "build", "feat/x")
+			e.moveTo(wt)
+			wrapperRun(t, e, 10*time.Millisecond, tc.change)
+			code, _, stderr := runNextCode(e, "--mode", "plan", "12", "14")
+			if code != tc.code || stderr != tc.stderr {
+				t.Errorf("exit code = %d, stderr = %q, want %d and %q", code, stderr, tc.code, tc.stderr)
+			}
+			if got := prompts(*argvs); got != tc.prompts {
+				t.Errorf("prompts = %q, want %q", got, tc.prompts)
+			}
+			if !wrapper.running() {
+				t.Error("the session that bot-sessions N runs in ended")
+			}
+		})
+	}
+}
+
 func TestLaunchWaitsForRegistration(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
@@ -1244,7 +1476,7 @@ func TestNextOverridesStoppedHandOff(t *testing.T) {
 	if code, out, stderr := runNextCode(e, append(args, "--dry-run")...); code != 0 || out != "bot-sessions plan 14 --agent codex --agent-args \"--model test\"\n" || !slices.Equal(recordedNext(t, e), next) {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
-	if code, _, stderr := runNextCode(e, args...); code != 0 || len(*tabs) != 1 || !slices.Equal((*tabs)[0][len((*tabs)[0])-6:], []string{"codex", "-c", "tui.terminal_title=[]", "--model", "test", "plan 14"}) {
+	if code, _, stderr := runNextCode(e, args...); code != 0 || len(*tabs) != 1 || !slices.Equal((*tabs)[0][len((*tabs)[0])-7:], []string{"codex", "--approve-for-me", "-c", "tui.terminal_title=[]", "--model", "test", "plan 14"}) {
 		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
 	}
 }

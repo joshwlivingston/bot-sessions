@@ -40,7 +40,7 @@ func newBuildCmd(e *env) *cobra.Command {
 
 const buildSynopsis = "bot-sessions build (--all | N...)"
 
-const buildHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. build runs bot-sessions approve on the named issues, then opens a build session for each issue that approve accepted. approve refuses a draft that differs from the rendering of plans/N.json, and build refuses a saved plans/N.md that differs from it. Run inside the plan session that it replaces, build approves the plan, waits for the session's turn to end, ends the session, and then runs bot-sessions N in the session's tab."
+const buildHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. build runs bot-sessions approve on the named issues, then opens a build session for each issue that approve accepted. approve refuses a draft that differs from the rendering of plans/N.json, and build refuses a saved plans/N.md that differs from it. Run inside the plan session that it replaces, build approves the plan, waits for the session's turn to end, ends the session, and then runs bot-sessions N in the session's tab. For an issue without a recorded session, build opens a build session when plans/N.md is saved after the issue's last change."
 
 const buildUsage = "usage: " + buildSynopsis
 
@@ -58,13 +58,35 @@ func (e *env) runBuild(all bool, kinds kindFlags, args []string, stdout, stderr 
 }
 
 // build approves the plan of each issue's plan session, or of every plan
-// session with all, and opens the build sessions. With ask false, it skips
-// the opt-in question. earlier is an error from before build, which it
-// reports with its own.
+// session with all, and opens the build sessions. It also opens a build
+// session for a named issue without a recorded session whose saved plan is
+// current. With ask false, it skips the opt-in question. earlier is an error
+// from before build, which it reports with its own.
 func (e *env) build(issues []int, all, ask bool, earlier error, stdout io.Writer) error {
-	missing, err := e.approve(issues, all, false, stdout)
+	records, err := e.loadSessions()
 	if err != nil {
 		return errors.Join(earlier, err)
+	}
+	// An issue without a recorded session has no draft to approve, and
+	// readyToBuild checks its saved plan.
+	isRecorded := func(n int) bool {
+		return slices.ContainsFunc(records, func(r session.Session) bool { return r.Issue == n })
+	}
+	recorded := slices.DeleteFunc(slices.Clone(issues), func(n int) bool { return !isRecorded(n) })
+	if unrecorded := slices.DeleteFunc(slices.Clone(issues), isRecorded); len(unrecorded) > 0 {
+		// approve does both for the recorded issues.
+		if err := e.resolveAgents(records, unrecorded); err != nil {
+			return errors.Join(earlier, err)
+		}
+		if err := e.writeAutoFiles(unrecorded); err != nil {
+			return errors.Join(earlier, err)
+		}
+	}
+	var missing []int
+	if all || len(recorded) > 0 {
+		if missing, err = e.approve(recorded, all, false, stdout); err != nil {
+			return errors.Join(earlier, err)
+		}
 	}
 	// approve already reported each issue without a plan session.
 	issues = slices.DeleteFunc(issues, func(n int) bool { return slices.Contains(missing, n) })
@@ -76,10 +98,11 @@ func (e *env) build(issues []int, all, ask bool, earlier error, stdout io.Writer
 
 // startBuildSessions opens a build session for each recorded plan session
 // whose plan file is saved and current, among the named issues or, with all,
-// among every recorded plan session. A plan session that another process is
-// closing stays as it is. With ask false, it skips the opt-in question.
-// earlier is an error from before startBuildSessions, which it reports with
-// its own.
+// among every recorded plan session. A named issue without a recorded
+// session gets a build session when its saved plan is current. A plan
+// session that another process is closing stays as it is. With ask false,
+// it skips the opt-in question. earlier is an error from before
+// startBuildSessions, which it reports with its own.
 func (e *env) startBuildSessions(issues []int, all, ask bool, earlier error, stdout io.Writer) error {
 	ready, onBranch, err := e.readyToBuild(issues, all, stdout)
 	if err != nil {
@@ -121,6 +144,8 @@ func (e *env) startBuildSessions(issues []int, all, ask bool, earlier error, std
 
 // readyToBuild returns the issues whose plan sessions continue: ready
 // ones in a detached worktree, and onBranch ones in a worktree on a branch.
+// A named issue without a recorded plan or build session is ready when its
+// plan is saved or approved in root and current.
 func (e *env) readyToBuild(issues []int, all bool, stdout io.Writer) (ready, onBranch []int, err error) {
 	root, err := e.startRoot()
 	if err != nil {
@@ -161,7 +186,15 @@ func (e *env) readyToBuild(issues []int, all bool, stdout io.Writer) (ready, onB
 		case slices.ContainsFunc(records, func(r session.Session) bool { return r.Issue == n && r.Mode == "plan" }):
 			fmt.Fprintf(stdout, "#%d's plan session is closing\n", n)
 		default:
-			fmt.Fprintf(stdout, "#%d has no recorded plan session\n", n)
+			saved, err := savedPlan(root, n)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !saved {
+				fmt.Fprintf(stdout, "#%d has no recorded plan session or saved plan\n", n)
+			} else if !slices.Contains(candidates, n) {
+				candidates = append(candidates, n)
+			}
 		}
 	}
 	planned, current, refused, err := e.planCurrent(root, candidates, stdout)
@@ -190,6 +223,21 @@ func (e *env) readyToBuild(issues []int, all bool, stdout io.Writer) (ready, onB
 		}
 	}
 	return ready, onBranch, nil
+}
+
+// savedPlan reports whether issue n's plan file or approval exists in root,
+// the main worktree.
+func savedPlan(root string, n int) (bool, error) {
+	for _, rel := range []string{planFile(n), approvalFile(n)} {
+		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 // planCurrent saves each issue's approved draft as its plan file. planned

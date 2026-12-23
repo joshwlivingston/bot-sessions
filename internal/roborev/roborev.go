@@ -54,6 +54,8 @@ type Job struct {
 	Error        string `json:"error"`
 	// EnqueuedAt is when roborev queued the job.
 	EnqueuedAt time.Time `json:"enqueued_at"`
+	// StartedAt is when the job last started running.
+	StartedAt time.Time `json:"started_at"`
 }
 
 // List runs roborev list --json in dir, with args as extra flags, and

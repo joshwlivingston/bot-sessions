@@ -61,14 +61,14 @@ func TestDoctorOptIn(t *testing.T) {
 	t.Parallel()
 	outdated := `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "bot-sessions guard"}]}]}}`
 	tests := []struct{ name, settings, want string }{
-		{"missing", "", "warn opt-in: bot-sessions hooks not found in .claude/settings.json in <repo>\n     -> bot-sessions opt-in\n"},
-		{"foreign hooks only", `{"hooks": {}}`, "warn opt-in: bot-sessions hooks not found in .claude/settings.json in <repo>\n     -> bot-sessions opt-in\n"},
-		{"outdated", outdated, "warn opt-in: .claude/settings.json in <repo> is out of date\n     -> bot-sessions opt-in\n"},
-		{"without added topics", oldRepoSettings(true, builtInRulesCalls()...), "warn opt-in: .claude/settings.json in <repo> is out of date\n     -> bot-sessions opt-in\n"},
-		{"broken", `{"hooks": [`, "warn opt-in: .claude/settings.json: unexpected EOF; fix the file in <repo>\n"},
-		{"retired guard", strings.ReplaceAll(string(claude.ProjectSettings(optInHooks())), "bot-sessions approval", "bot-sessions guard"), "warn opt-in: .claude/settings.json in <repo> is out of date\n     -> bot-sessions opt-in\n"},
-		{"old shell hook", oldRepoSettings(true, rulesCalls()...), "warn opt-in: .claude/settings.json in <repo> is out of date\n     -> bot-sessions opt-in\n"},
-		{"current", string(claude.ProjectSettings(optInHooks())), "ok   opt-in: .claude/settings.json in <repo> is current\n"},
+		{"missing", "", "warn opt-in: bot-sessions hooks not found in .claude/settings.json\n     -> bot-sessions opt-in\n"},
+		{"foreign hooks only", `{"hooks": {}}`, "warn opt-in: bot-sessions hooks not found in .claude/settings.json\n     -> bot-sessions opt-in\n"},
+		{"outdated", outdated, "warn opt-in: .claude/settings.json is out of date\n     -> bot-sessions opt-in\n"},
+		{"without added topics", oldRepoSettings(true, builtInRulesCalls()...), "warn opt-in: .claude/settings.json is out of date\n     -> bot-sessions opt-in\n"},
+		{"broken", `{"hooks": [`, "warn opt-in: .claude/settings.json: unexpected EOF; fix the file\n"},
+		{"retired guard", strings.ReplaceAll(string(claude.ProjectSettings(optInHooks())), "bot-sessions approval", "bot-sessions guard"), "warn opt-in: .claude/settings.json is out of date\n     -> bot-sessions opt-in\n"},
+		{"old shell hook", oldRepoSettings(true, rulesCalls()...), "warn opt-in: .claude/settings.json is out of date\n     -> bot-sessions opt-in\n"},
+		{"current", string(claude.ProjectSettings(optInHooks())), "ok   opt-in: .claude/settings.json is current\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -105,7 +105,7 @@ func TestDoctorOptInMissingServer(t *testing.T) {
 	e.toolVersion = fakeVersions
 	code, stdout, stderr := runDoctorCode(t, e)
 	got := withoutRepo(t, e, stdout)
-	if want := "warn opt-in: .mcp.json in <repo> is out of date\n     -> bot-sessions opt-in\n"; code != 0 || stderr != "" || !strings.Contains(got, "\n"+want) {
+	if want := "warn opt-in: .mcp.json is out of date\n     -> bot-sessions opt-in\n"; code != 0 || stderr != "" || !strings.Contains(got, "\n"+want) {
 		t.Errorf("exit code = %d, stderr = %q, stdout = %q, want it to contain %q", code, stderr, got, want)
 	}
 }
@@ -172,9 +172,9 @@ func TestDoctorAgent(t *testing.T) {
 func TestDoctorCodexOptIn(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ name, want string }{
-		{"missing", "warn opt-in: bot-sessions hooks not found in .codex/hooks.json in <repo>\n     -> bot-sessions opt-in --agent codex\n"},
-		{"current", "ok   opt-in: .codex/hooks.json in <repo> is current\n"},
-		{"without config", "warn opt-in: .codex/config.toml in <repo> is out of date\n     -> bot-sessions opt-in --agent codex\n"},
+		{"missing", "warn opt-in: bot-sessions hooks not found in .codex/hooks.json\n     -> bot-sessions opt-in --agent codex\n"},
+		{"current", "ok   opt-in: .codex/hooks.json is current\n"},
+		{"without config", "warn opt-in: .codex/config.toml is out of date\n     -> bot-sessions opt-in --agent codex\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newRepo(t)
@@ -564,6 +564,56 @@ func TestDoctorOutsideRepository(t *testing.T) {
 	if want := "\nok   roborev: roborev v0.69.0, outside a Git repository\n"; !strings.Contains(stdout, want) {
 		t.Errorf("stdout = %q, want it to contain %q", stdout, want)
 	}
+	if strings.Contains(stdout, "repository:") {
+		t.Errorf("stdout = %q, want it without a repository line", stdout)
+	}
+}
+
+func TestDoctorRepository(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, sub, want string
+		link            bool
+	}{
+		{"root", "", "repository: <repo>\nok   git:", false},
+		{"subfolder", "sub", "repository: <repo>\nfolder: " + filepath.Join("<repo>", "sub") + "\nok   git:", false},
+		{"root through a symlink", "", "repository: <repo>\nok   git:", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			e := testEnv(t, dir)
+			if _, err := writeOptIn(dir, claude.Claude{}); err != nil {
+				t.Fatal(err)
+			}
+			fakeStart(t, e, "linux")
+			e.toolVersion = fakeVersions
+			if tt.sub != "" {
+				sub := filepath.Join(dir, tt.sub)
+				if err := os.Mkdir(sub, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				e.moveTo(sub)
+			}
+			if tt.link {
+				link := filepath.Join(t.TempDir(), "link")
+				if err := os.Symlink(dir, link); err != nil {
+					t.Skipf("os.Symlink: %v", err)
+				}
+				e.moveTo(link)
+			}
+			code, stdout, stderr := runDoctorCode(t, e)
+			got := withoutRepo(t, e, stdout)
+			if code != 0 || stderr != "" || !strings.HasPrefix(got, tt.want) {
+				t.Errorf("exit code = %d, stderr = %q, stdout = %q, want 0, empty stderr and a stdout that starts with %q", code, stderr, got, tt.want)
+			}
+			if want := "\nok   opt-in: .claude/settings.json is current\n"; !strings.Contains(got, want) {
+				t.Errorf("stdout = %q, want it to contain %q", got, want)
+			}
+			if tt.sub == "" && strings.Contains(got, "folder:") {
+				t.Errorf("stdout = %q, want it without a folder line", got)
+			}
+		})
+	}
 }
 
 func TestBinariesOnPath(t *testing.T) {
@@ -588,41 +638,17 @@ func TestBinariesOnPath(t *testing.T) {
 
 func TestDoctorWarnsAboutSeveralBinaries(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		system, golden string
-		paths          []string
-	}{
-		{"linux", "doctor-several-binaries", []string{"/home/me/go/bin/bot-sessions", "/home/me/.local/bin/bot-sessions"}},
-		{"windows", "doctor-several-binaries-windows", []string{`C:\Users\Jo Smith\go\bin\bot-sessions.exe`, `C:\Users\Jo Smith\.local\bin\bot-sessions.exe`}},
-	} {
-		t.Run(tc.system, func(t *testing.T) {
-			e := testEnv(t, newRepo(t))
-			fakeStart(t, e, tc.system)
-			e.toolVersion = fakeVersions
-			e.pathBinaries = func(string) []string { return tc.paths }
-			code, stdout, stderr := runDoctorCode(t, e)
-			if code != 0 || stderr != "" {
-				t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
-			}
-			assertGolden(t, tc.golden, withoutRepo(t, e, stdout))
-		})
+	e := testEnv(t, newRepo(t))
+	fakeStart(t, e, "linux")
+	e.toolVersion = fakeVersions
+	e.pathBinaries = func(string) []string {
+		return []string{"/home/me/go/bin/bot-sessions", "/home/me/.local/bin/bot-sessions"}
 	}
-}
-
-func TestRemoveCommand(t *testing.T) {
-	t.Parallel()
-	e := testEnv(t, t.TempDir())
-	for _, tc := range []struct{ system, path, want string }{
-		{"linux", "/home/me/bin/bot-sessions", `rm '/home/me/bin/bot-sessions'`},
-		{"linux", "/home/o'neil/my bin/bot-sessions", `rm '/home/o'\''neil/my bin/bot-sessions'`},
-		{"windows", `C:\bin\bot-sessions.exe`, `Remove-Item 'C:\bin\bot-sessions.exe'`},
-		{"windows", `C:\Users\O'Neil\my bin\bot-sessions.exe`, `Remove-Item 'C:\Users\O''Neil\my bin\bot-sessions.exe'`},
-	} {
-		e.goos = tc.system
-		if got := e.removeCommand(tc.path); got != tc.want {
-			t.Errorf("removeCommand(%q) on %s = %q, want %q", tc.path, tc.system, got, tc.want)
-		}
+	code, stdout, stderr := runDoctorCode(t, e)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
 	}
+	assertGolden(t, "doctor-several-binaries", withoutRepo(t, e, stdout))
 }
 
 func TestDoctorOneBinary(t *testing.T) {

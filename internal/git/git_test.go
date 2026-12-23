@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/gittest"
 )
 
 func mustGit(t *testing.T, dir string, args ...string) {
@@ -23,11 +24,11 @@ func mustGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// TestMain unsets a developer's own gh.TokenEnv, so it can't change the
-// tests.
+// TestMain unsets a developer's own gh.TokenEnv, and runs git without the
+// developer's Git configuration, so neither can change the tests.
 func TestMain(m *testing.M) {
 	os.Unsetenv(gh.TokenEnv)
-	os.Exit(m.Run())
+	os.Exit(gittest.Run(m.Run))
 }
 
 func TestCommandUsesBotSessionsToken(t *testing.T) {
@@ -139,6 +140,34 @@ func TestParseWorktrees(t *testing.T) {
 				t.Errorf("parseWorktrees = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestBranchWorktree(t *testing.T) {
+	t.Parallel()
+	dir := commitRepo(t)
+	linked := filepath.Join(t.TempDir(), "linked")
+	mustGit(t, dir, "worktree", "add", "-q", "-b", "feat/x", linked)
+	mustGit(t, dir, "branch", "feat/y")
+	g := Git{}
+	for _, tc := range []struct{ branch, want string }{
+		{"feat/x", linked},
+		{"main", dir},
+		{"feat/y", ""},
+	} {
+		got, err := g.BranchWorktree(dir, tc.branch)
+		if err != nil {
+			t.Fatalf("BranchWorktree(%s): %v", tc.branch, err)
+		}
+		if !samePath(got, tc.want) {
+			t.Errorf("BranchWorktree(%s) = %q, want %q", tc.branch, got, tc.want)
+		}
+	}
+	if err := os.RemoveAll(linked); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := g.BranchWorktree(dir, "feat/x"); err != nil || got != "" {
+		t.Errorf("BranchWorktree(feat/x) after its folder is gone = %q, %v, want \"\"", got, err)
 	}
 }
 

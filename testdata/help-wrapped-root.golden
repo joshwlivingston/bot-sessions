@@ -12,7 +12,8 @@ Each N is an issue number, a pull request number, or a range FIRST:LAST, such as
   8. A session is recorded: it prints that the session is still in progress.
   9. The issue has open blockers or open sub-issues: it prints them.
   10. The issue lacks the bot-sessions label: it prints that the issue lacks the label.
-  11. Otherwise, it runs bot-sessions plan N.
+  11. The issue's plan is approved or saved after the issue's last change: it runs bot-sessions build N.
+  12. Otherwise, it runs bot-sessions plan N.
 
 A session is ready as bot-sessions wait -h describes. For a draft session's label, bot-sessions prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed. When the session is ready without filing an issue, bot-sessions prints that it filed no issue.
 
@@ -87,8 +88,8 @@ Available Commands:
   show          show the title and body that a protected
                 command sends, or the plan that it
                 approves, and mark them as shown
-  status        show which open issues are building, ready,
-                blocked or not ready
+  status        show which open issues are ready, in
+                progress, blocked or not ready
   submit        push each issue's branch, and open or
                 update its pull request from the session's
                 draft

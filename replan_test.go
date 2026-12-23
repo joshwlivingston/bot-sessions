@@ -5,7 +5,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -21,6 +23,10 @@ func TestReplan(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	runningSession(t, e, dir, 14, "build", "feat/x")
+	e.fetchChanges = func(*env, string, string, int, time.Time) ([]gh.Change, error) {
+		t.Error("fetchChanges ran for a plan session that writes a new plan")
+		return []gh.Change{{Kind: "body edited", At: time.Now()}}, nil
+	}
 	base := strings.TrimSpace(mustGit(t, dir, "rev-parse", "origin/main"))
 	if code, _, stderr := runReplanCode(e, "--reason", "The issue changed.", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)

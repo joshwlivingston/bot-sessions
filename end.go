@@ -38,7 +38,7 @@ const endInsideHelp = "Inside a session that it names and whose step is done, en
 
 const endUsage = "usage: " + endSynopsis
 
-const endHelp = selectionHelp + " " + prClosesHelp + " N may also be a draft session's label, such as draft-1. --all names each recorded session whose issue is closed, each session of an open issue that has a session started later in another worktree, each draft session whose filed issues all have a recorded session or are closed, and each ready draft session that filed no issue."
+const endHelp = selectionHelp + " " + prClosesHelp + " N also names the session that works in issue N's worktree. N may also be a draft session's label, such as draft-1. --all names each recorded session whose issue is closed, each session of an open issue that has a session started later in another worktree, each draft session whose filed issues all have a recorded session or are closed, and each ready draft session that filed no issue."
 
 // runEnd closes sessions on request. Claude Code records nothing when a
 // session is archived, so after an archive you run end.
@@ -86,15 +86,17 @@ func issueTargets(issues []int) []endTarget {
 	return targets
 }
 
-// matches reports whether t names the session that r records.
-func (e *env) matches(t endTarget, r session.Session) bool {
+// matches reports whether t names the session that r records. An issue
+// number also names the session in the issue's worktree under root, which
+// can review another issue that the worktree's branch closes.
+func (e *env) matches(root string, t endTarget, r session.Session) bool {
 	switch {
 	case t.label != "":
 		return !r.HasIssue() && r.Label() == t.label
 	case t.worktree != "":
 		return r.Issue == t.issue && e.samePath(r.Worktree, t.worktree)
 	}
-	return r.Issue == t.issue
+	return r.Issue == t.issue || e.samePath(r.Worktree, session.IssueDir(root, t.issue))
 }
 
 // name is the target as #N or a draft label.
@@ -203,7 +205,7 @@ func (e *env) end(targets []endTarget, stdout io.Writer) error {
 		}
 	}
 	named := func(r session.Session) bool {
-		return slices.ContainsFunc(targets, func(t endTarget) bool { return e.matches(t, r) })
+		return slices.ContainsFunc(targets, func(t endTarget) bool { return e.matches(root, t, r) })
 	}
 	records, err := e.loadSessions()
 	if err != nil {
@@ -231,7 +233,7 @@ func (e *env) end(targets []endTarget, stdout io.Writer) error {
 	for _, t := range targets {
 		found := false
 		for i, r := range records {
-			if !e.matches(t, r) {
+			if !e.matches(root, t, r) {
 				continue
 			}
 			found = true

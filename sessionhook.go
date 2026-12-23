@@ -76,7 +76,7 @@ func (e *env) runSessionHook(fromCodex bool, stdout, stderr io.Writer) int {
 		done := turnEndsDone(ev.LastMessage)
 		// A review question needs a maintainer reply before work can resume.
 		if fromCodex && (done || strings.TrimSpace(ev.LastMessage) == "") && (rec.Mode == "build" || rec.Mode == "review") {
-			if reason := checks.reviewReason(rec.Worktree, rec.Mode == "review", stderr); reason != "" {
+			if reason := checks.reviewReason(rec.Worktree, rec.Mode == "review", ev.LastMessage, stderr); reason != "" {
 				agent.BlockStop(stdout, reason)
 				return 0
 			}
@@ -297,7 +297,7 @@ func (c *stepChecks) CommitsReviewed(dir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return len(r.jobs) > 0 && gateReason(r.jobs, r.skipped) == "", nil
+	return len(r.jobs) > 0 && gateReason(r.jobs, r.skipped, time.Time{}, "") == "", nil
 }
 
 func (c *stepChecks) BranchReviewed(dir string) (bool, error) {
@@ -305,7 +305,7 @@ func (c *stepChecks) BranchReviewed(dir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	reason, err := c.e.branchGate(dir, r.jobs, r.skipped)
+	reason, err := c.e.branchGate(dir, r.jobs, r.skipped, time.Time{}, "")
 	return err == nil && reason == "", err
 }
 

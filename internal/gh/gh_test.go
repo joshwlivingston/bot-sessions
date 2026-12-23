@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gittest"
 )
 
 // TestMain runs the test binary as gh when GH_TEST_HELPER is set. The fake
@@ -44,7 +46,7 @@ func TestMain(m *testing.M) {
 		fmt.Printf("%s GH_REPO=%s", strings.Join(args, " "), os.Getenv("GH_REPO"))
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	os.Exit(gittest.Run(m.Run))
 }
 
 // stubGh runs the test binary as gh, with env added to its environment.
@@ -277,6 +279,90 @@ func TestParseChanged(t *testing.T) {
 	}
 }
 
+func TestChangeFieldsCountMentions(t *testing.T) {
+	t.Parallel()
+	types := strings.Fields(changeItemTypes)
+	for _, mention := range []string{"CROSS_REFERENCED_EVENT", "REFERENCED_EVENT"} {
+		if !slices.Contains(types, mention) {
+			t.Errorf("changeItemTypes lacks %s", mention)
+		}
+	}
+	for _, left := range []string{"SUBSCRIBED_EVENT", "UNSUBSCRIBED_EVENT", "ISSUE_COMMENT"} {
+		if slices.Contains(types, left) {
+			t.Errorf("changeItemTypes has %s", left)
+		}
+	}
+}
+
+func TestParseChanges(t *testing.T) {
+	t.Parallel()
+	since := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	out := `{"data":{"repository":{"nameWithOwner":"o/r","issue":{"lastEditedAt":"2026-01-08T00:00:00Z",` +
+		`"comments":{"nodes":[` +
+		`{"url":"https://github.com/o/r/issues/7#issuecomment-1","createdAt":"2026-01-01T00:00:00Z","lastEditedAt":"2026-01-06T00:00:00Z"},` +
+		`{"url":"https://github.com/o/r/issues/7#issuecomment-2","createdAt":"2026-01-04T00:00:00Z","lastEditedAt":null},` +
+		`{"url":"https://github.com/o/r/issues/7#issuecomment-3","createdAt":"2026-01-09T00:00:00Z","lastEditedAt":null}]},` +
+		`"timelineItems":{"nodes":[` +
+		`{"__typename":"LabeledEvent","createdAt":"2026-01-02T00:00:00Z","label":{"name":"old"}},` +
+		`{"__typename":"LabeledEvent","createdAt":"2026-01-05T00:00:00Z","label":{"name":"bug"}},` +
+		`{"__typename":"BlockedByAddedEvent","createdAt":"2026-01-07T00:00:00Z","blockingIssue":{"number":3}},` +
+		`{"__typename":"CrossReferencedEvent","createdAt":"2026-01-10T00:00:00Z","source":{"__typename":"PullRequest","number":12,"repository":{"nameWithOwner":"o/r"}}},` +
+		`{"__typename":"CrossReferencedEvent","createdAt":"2026-01-11T00:00:00Z","source":{"__typename":"Issue","number":4,"repository":{"nameWithOwner":"x/y"}}},` +
+		`{"__typename":"ReferencedEvent","createdAt":"2026-01-12T00:00:00Z","commit":{"abbreviatedOid":"abc1234"}},` +
+		`{"__typename":"RenamedTitleEvent","createdAt":"2026-01-13T00:00:00Z","previousTitle":"A","currentTitle":"B"},` +
+		`{"__typename":"AddedToProjectV2Event","createdAt":"2026-01-14T00:00:00Z"}` +
+		`]}}}}}`
+	got, err := parseChanges([]byte(out), since)
+	day := func(d int) time.Time { return time.Date(2026, 1, d, 0, 0, 0, 0, time.UTC) }
+	want := []Change{
+		{"label added", day(5), "bug"},
+		{"comment edited", day(6), "https://github.com/o/r/issues/7#issuecomment-1"},
+		{"blocker added", day(7), "#3"},
+		{"body edited", day(8), ""},
+		{"comment added", day(9), "https://github.com/o/r/issues/7#issuecomment-3"},
+		{"mentioned in", day(10), "pull request #12"},
+		{"mentioned in", day(11), "issue x/y#4"},
+		{"mentioned in", day(12), "commit abc1234"},
+		{"title changed", day(13), `"A" to "B"`},
+		{"added to project v2", day(14), ""},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("parseChanges = %v, %v, want %v", got, err, want)
+	}
+	if got, err := parseChanges([]byte(`{"data":{"repository":{"nameWithOwner":"o/r","issue":null}}}`), since); err == nil || err.Error() != "the gh api graphql output lacks the issue" {
+		t.Errorf("parseChanges without the issue = %v, %v, want the missing issue error", got, err)
+	}
+}
+
+func TestChangesQueryNamesEveryType(t *testing.T) {
+	t.Parallel()
+	q := changesQuery(7, time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC))
+	types := map[string]bool{}
+	for _, it := range strings.Fields(changeItemTypes) {
+		name := timelineTypeName(it)
+		types[name] = true
+		if !strings.Contains(q, "... on "+name+" { createdAt ") {
+			t.Errorf("changesQuery lacks a fragment for %s", name)
+		}
+	}
+	for name := range changeSubjects {
+		if !types[name] {
+			t.Errorf("changeSubjects names %s, which changeItemTypes lacks", name)
+		}
+	}
+	for name := range changeKinds {
+		if !types[name] {
+			t.Errorf("changeKinds names %s, which changeItemTypes lacks", name)
+		}
+	}
+	if !strings.Contains(q, `issue(number: 7)`) || !strings.Contains(q, `since: "2026-01-05T00:00:00Z"`) {
+		t.Errorf("changesQuery lacks the issue or the time: %s", q)
+	}
+	if got := timelineTypeName("ADDED_TO_PROJECT_V2_EVENT"); got != "AddedToProjectV2Event" {
+		t.Errorf("timelineTypeName = %q, want AddedToProjectV2Event", got)
+	}
+}
+
 func TestOpenWorkReadsLabelsAndComments(t *testing.T) {
 	t.Parallel()
 	out := `{"data":{"repository":{"nameWithOwner":"o/r","issues":{"pageInfo":{"hasNextPage":false},"nodes":[` +
@@ -337,6 +423,21 @@ func TestParseIssueStatesKeepsKnownIssues(t *testing.T) {
 	}
 	if _, err := parseIssueStates([]byte(`{"errors":[{"message":"Bad credentials"}]}`), []int{35}); err == nil {
 		t.Error("parseIssueStates accepted output without a repository")
+	}
+}
+
+func TestParseClosedIssues(t *testing.T) {
+	t.Parallel()
+	out := `{"data":{"repository":{` +
+		`"i6":{"number":6,"title":"Six","state":"CLOSED","labels":{"nodes":[{"name":"bug"}]}},` +
+		`"i7":{"number":7,"title":"Seven","state":"OPEN","labels":{"nodes":[]}},` +
+		`"i99999":null}},"errors":[{"type":"NOT_FOUND","path":["repository","i99999"],"message":"Could not resolve to an Issue with the number of 99999."}]}`
+	got, err := parseClosedIssues([]byte(out), []int{6, 7, 99999})
+	if err != nil || len(got) != 1 || got[0].Number != 6 || got[0].Title != "Six" || !got[0].HasLabel("bug") {
+		t.Errorf("parseClosedIssues = %+v, %v, want only #6 Six with the bug label", got, err)
+	}
+	if _, err := parseClosedIssues([]byte(`{`), []int{6}); err == nil || !strings.HasPrefix(err.Error(), "reading the gh api graphql output") {
+		t.Errorf("parseClosedIssues error = %v, want the reading error", err)
 	}
 }
 

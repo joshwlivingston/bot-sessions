@@ -29,8 +29,8 @@ func TestOptInWritesHooks(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
-	if stdout != claudeWrote {
-		t.Errorf("stdout = %q, want %q", stdout, claudeWrote)
+	if want := claudeWrote(dir); stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	assertGolden(t, "opt-in-settings.json", readFile(t, filepath.Join(dir, ".claude", "settings.json")))
 	assertGolden(t, "opt-in-mcp.json", readFile(t, filepath.Join(dir, ".mcp.json")))
@@ -39,12 +39,67 @@ func TestOptInWritesHooks(t *testing.T) {
 	}
 }
 
+func TestOptInFromSubfolder(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, sub, answer, agent string
+		terminal                 bool
+		code                     int
+		written                  bool
+	}{
+		{"root", "", "", "claude", false, 0, true},
+		{"yes", "sub", "y", "claude", true, 0, true},
+		{"no", "sub", "n", "claude", true, 0, false},
+		{"without a terminal", "sub", "", "claude", false, 1, false},
+		{"codex without a terminal", "sub", "", "codex", false, 1, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			e := testEnv(t, dir)
+			sub := filepath.Join(dir, tt.sub)
+			if tt.sub != "" {
+				if err := os.Mkdir(sub, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				e.moveTo(sub)
+			}
+			e.stdinIsTerminal = func() bool { return tt.terminal }
+			setStdin(e, tt.answer+"\n")
+			code, stdout, stderr := runOptInCode(t, e, "--agent", tt.agent)
+			question := sub + " is inside the Git repository " + dir + ". Write the hooks into " + dir + "? [y/N] "
+			var wantOut, wantErr string
+			switch tt.name {
+			case "root":
+				wantOut = claudeWrote(dir)
+			case "yes":
+				wantOut = question + claudeWrote(dir)
+			case "no":
+				wantOut = question + "nothing changed\n"
+			case "without a terminal":
+				wantErr = "bot-sessions opt-in: " + sub + " is inside the Git repository " + dir + ". To write the hooks there, run bot-sessions -C " + shellQuote(dir) + " opt-in. To make " + sub + " its own repository, run git init there.\n"
+			default:
+				wantErr = "bot-sessions opt-in: " + sub + " is inside the Git repository " + dir + ". To write the hooks there, run bot-sessions -C " + shellQuote(dir) + " opt-in --agent codex. To make " + sub + " its own repository, run git init there.\n"
+			}
+			if code != tt.code || stdout != wantOut || stderr != wantErr {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want %d, %q and %q", code, stdout, stderr, tt.code, wantOut, wantErr)
+			}
+			_, err := os.Stat(filepath.Join(dir, ".claude", "settings.json"))
+			if written := err == nil; written != tt.written {
+				t.Errorf("settings written = %v, want %v", written, tt.written)
+			}
+			if _, err := os.Stat(filepath.Join(sub, ".claude")); tt.sub != "" && !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s: %v, want it missing", filepath.Join(sub, ".claude"), err)
+			}
+		})
+	}
+}
+
 func TestOptInAgentClaudeWritesTheDefaultFile(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	code, stdout, stderr := runOptInCode(t, e, "--agent", "claude")
-	if code != 0 || stdout != claudeWrote {
+	if code != 0 || stdout != claudeWrote(dir) {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 	assertGolden(t, "opt-in-settings.json", readFile(t, filepath.Join(dir, ".claude", "settings.json")))
@@ -121,7 +176,7 @@ func TestOptInTwiceChangesNothing(t *testing.T) {
 	path := filepath.Join(dir, ".claude", "settings.json")
 	first := readFile(t, path)
 	code, stdout, _ := runOptInCode(t, e)
-	if code != 0 || stdout != ".claude/settings.json and .mcp.json already hold the current hooks; nothing changed\n" {
+	if code != 0 || stdout != ".claude/settings.json and .mcp.json in "+dir+" already hold the current hooks; nothing changed\n" {
 		t.Errorf("second run: exit code = %d, stdout = %q", code, stdout)
 	}
 	if got := readFile(t, path); got != first {
@@ -143,7 +198,7 @@ func TestOptInKeepsCurrentHooksBeforeOtherGroups(t *testing.T) {
 	data, _ := json.Marshal(settings)
 	writeFile(t, path, string(data))
 	code, stdout, _ := runOptInCode(t, e)
-	if code != 0 || stdout != ".claude/settings.json and .mcp.json already hold the current hooks; nothing changed\n" {
+	if code != 0 || stdout != ".claude/settings.json and .mcp.json in "+dir+" already hold the current hooks; nothing changed\n" {
 		t.Errorf("exit code = %d, stdout = %q, want nothing changed", code, stdout)
 	}
 	if got := readFile(t, path); got != string(data) {
@@ -279,10 +334,12 @@ func TestRepoHooksFindsOptInHooks(t *testing.T) {
 }
 
 // claudeWrote is what opt-in prints when it writes both of Claude Code's
-// files.
-const claudeWrote = `wrote .claude/settings.json; review and commit it
-wrote .mcp.json; review and commit it
-Before Claude Code starts the bot-sessions MCP server:
+// files into root.
+func claudeWrote(root string) string {
+	return "wrote .claude/settings.json in " + root + "; review and commit it\nwrote .mcp.json in " + root + "; review and commit it\n" + claudeTrustSteps
+}
+
+const claudeTrustSteps = `Before Claude Code starts the bot-sessions MCP server:
   1. Approve the bot-sessions server from .mcp.json when Claude Code asks at its next start, or in /mcp.
   2. Keep bot-sessions on PATH.
 `
@@ -329,7 +386,7 @@ func TestOptInCodexWritesFiles(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
-	if want := "wrote .codex/config.toml; review and commit it\nwrote .codex/hooks.json; review and commit it\n" + codexTrustSteps; stdout != want {
+	if want := "wrote .codex/config.toml in " + dir + "; review and commit it\nwrote .codex/hooks.json in " + dir + "; review and commit it\n" + codexTrustSteps; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	assertGolden(t, "opt-in-codex-config.toml", readFile(t, filepath.Join(dir, ".codex", "config.toml")))
@@ -338,7 +395,7 @@ func TestOptInCodexWritesFiles(t *testing.T) {
 		t.Errorf("git status = %q, want only .codex untracked", got)
 	}
 	code, stdout, _ = runOptInCode(t, e, "--agent", "codex")
-	if want := ".codex/config.toml and .codex/hooks.json already hold the current hooks; nothing changed\n"; code != 0 || stdout != want {
+	if want := ".codex/config.toml and .codex/hooks.json in " + dir + " already hold the current hooks; nothing changed\n"; code != 0 || stdout != want {
 		t.Errorf("second run: exit code = %d, stdout = %q, want %q", code, stdout, want)
 	}
 }

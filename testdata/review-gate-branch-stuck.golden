@@ -1,0 +1,2 @@
+This review session hands over the pull request only after its CI run on HEAD passes and its branch merges into its base branch without conflicts. Keep the turn going and send the maintainer nothing until then.
+- GitHub is still checking PR #20 for conflicts with main. Wait a minute, then run `gh pr view 20 --repo <owner>/<repo> --json mergeable`.

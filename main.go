@@ -62,6 +62,9 @@ type env struct {
 	approved    *approval.Action
 	liveSession bool
 	liveMode    string
+	// liveWorktree is the worktree of the live session that bot-sessions
+	// runs in, as its broker reports it.
+	liveWorktree string
 	// dir is the folder that the commands run in, after the -C options. It
 	// is absolute.
 	dir string
@@ -81,6 +84,9 @@ type env struct {
 	// A nested bot-sessions N sees hand-offs its parent will already have taken.
 	resolvedHandOffs []string
 	handOffArgsOnly  bool
+	// batch is shared by every command that one bot-sessions N runs, and
+	// is nil outside bot-sessions N.
+	batch *launchBatch
 	// reviewerArgs holds the words of this run's --reviewer-args, which the
 	// roborev review that the run queues gets.
 	reviewerArgs []string
@@ -134,6 +140,9 @@ type env struct {
 	fetchNumbers func(e *env, root, remote string, numbers []int) (map[int][]int, error)
 	// fetchChanged asks GitHub when each issue last changed.
 	fetchChanged func(e *env, root, remote string, issues []int) (map[int]time.Time, error)
+	// fetchChanges asks GitHub for the changes made to issue n at or after
+	// since, oldest first.
+	fetchChanges func(e *env, root, remote string, n int, since time.Time) ([]gh.Change, error)
 	// fetchUnlabeled asks GitHub which of the issues are open and lack
 	// gh.ReadyLabel, and returns them with the repository as gh's --repo
 	// takes it: OWNER/NAME on github.com, and HOST/OWNER/NAME elsewhere.
@@ -297,6 +306,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		killWait:           runner.DefaultKillWait,
 		fetchNumbers:       defaultFetchNumbers,
 		fetchChanged:       defaultFetchChanged,
+		fetchChanges:       defaultFetchChanges,
 		fetchUnlabeled:     defaultFetchUnlabeled,
 		askOptIn:           (*env).offerOptIn,
 		runCommand:         (*env).runStepCommand,

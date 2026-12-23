@@ -122,12 +122,16 @@ func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Wri
 	if err := e.resolveAgents(records, issues); err != nil {
 		return err
 	}
-	inside := os.Getenv(worktreeEnv)
-	own := slices.IndexFunc(issues, func(n int) bool { return inside != "" && e.samePath(session.IssueDir(root, n), inside) })
-	var errs []error
+	targets := make([]reviewTarget, len(issues))
 	for i, n := range issues {
+		targets[i] = e.resolveReview(root, n, fromPR[n])
+	}
+	inside := os.Getenv(worktreeEnv)
+	own := slices.IndexFunc(targets, func(t reviewTarget) bool { return inside != "" && t.err == nil && e.samePath(t.dir, inside) })
+	var errs []error
+	for i, t := range targets {
 		if i != own {
-			errs = append(errs, e.review(root, n, fromPR[n], false, stdout))
+			errs = append(errs, e.review(root, t, false, stdout))
 		}
 	}
 	if own < 0 {
@@ -141,44 +145,95 @@ func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Wri
 	old := e.runArgs
 	e.runArgs = e.withAgentArgs([]string{"review", strconv.Itoa(n)})
 	defer func() { e.runArgs = old }()
-	return e.review(root, n, fromPR[n], true, stdout)
+	return e.review(root, targets[own], true, stdout)
 }
 
-// review opens a review session for issue, on pull request pr's branch, or
-// on the open pull request that closes the issue when pr is 0. With
-// handOff, inside a ready session, the session's tab runs the command
-// instead, after the session's turn ends.
-func (e *env) review(root string, issue, pr int, handOff bool, stdout io.Writer) error {
+// reviewTarget is what a review of one issue works on: the pull request,
+// its head, and the worktree that the session opens in.
+type reviewTarget struct {
+	issue, pr int
+	head      gh.Head
+	dir       string
+	// exists is true when dir is a worktree already. Otherwise review
+	// creates it on the head branch.
+	exists bool
+	// err is why the review can't open.
+	err error
+}
+
+// resolveReview finds issue's review target, on pull request pr, or on the
+// open pull request that closes the issue when pr is 0.
+func (e *env) resolveReview(root string, issue, pr int) reviewTarget {
+	t := reviewTarget{issue: issue, pr: pr}
 	remote := e.upstreamRemote(root)
-	var err error
-	if pr == 0 {
-		if pr, err = e.openPR(root, remote, issue); err != nil {
-			return err
+	if t.pr == 0 {
+		if t.pr, t.err = e.openPR(root, remote, issue); t.err != nil {
+			return t
 		}
 	}
-	dir := session.IssueDir(root, issue)
-	var head gh.Head
-	if pr != 0 {
-		if head, err = e.fetchPRHead(e, root, remote, pr); err != nil {
-			return err
+	if t.pr != 0 {
+		if t.head, t.err = e.fetchPRHead(e, root, remote, t.pr); t.err != nil {
+			return t
 		}
 	}
+	t.dir, t.exists, t.err = e.reviewDir(root, issue, t.pr, t.head)
+	return t
+}
+
+// reviewDir is the worktree that issue's review opens in: the issue's own
+// worktree when it exists, or else the linked worktree that has pull
+// request pr's head branch checked out. A branch built for one issue can
+// close another, and its worktree holds commits that the remote lacks.
+// exists is false when review creates the issue's own worktree.
+func (e *env) reviewDir(root string, issue, pr int, head gh.Head) (dir string, exists bool, err error) {
+	dir = session.IssueDir(root, issue)
 	if _, err := os.Lstat(dir); err == nil {
-		handedOff, err := e.prepareWorktree(root, issue, pr, head, dir, handOff, stdout)
+		return dir, true, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", false, err
+	}
+	if pr == 0 {
+		return dir, false, nil
+	}
+	// A branch of the same name in another repository is a different
+	// branch, and restoreWorktree refuses it.
+	if _, pushRepo, err := e.pushRepository(e, root); err != nil || !strings.EqualFold(head.Repo, pushRepo) {
+		return dir, false, nil
+	}
+	path, err := e.git.BranchWorktree(root, head.Branch)
+	switch {
+	case err != nil:
+		return "", false, fmt.Errorf("git worktree list: %w", err)
+	case path == "":
+		return dir, false, nil
+	case e.samePath(path, root):
+		return "", false, fmt.Errorf("the main checkout %s has %s checked out; switch it to another branch first", root, head.Branch)
+	}
+	return path, true, nil
+}
+
+// review opens a review session for t.issue in t.dir. With handOff,
+// inside a ready session, the session's tab runs the command instead, after
+// the session's turn ends.
+func (e *env) review(root string, t reviewTarget, handOff bool, stdout io.Writer) error {
+	if t.err != nil {
+		return t.err
+	}
+	if t.exists {
+		handedOff, err := e.prepareWorktree(root, t.issue, t.pr, t.head, t.dir, handOff, stdout)
 		if handedOff || err != nil {
 			return err
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	} else if err := e.restoreWorktree(root, issue, pr, head, dir); err != nil {
+	} else if err := e.restoreWorktree(root, t.issue, t.pr, t.head, t.dir); err != nil {
 		return err
 	}
 	self, err := e.selfPath()
 	if err != nil {
 		return err
 	}
-	s := opening{Session: session.New(root, issue, "review"), existing: true}
-	return e.launch(root, self, "", []opening{s}, stdout)
+	s := session.New(root, t.issue, "review")
+	s.Worktree = t.dir
+	return e.launch(root, self, "", []opening{{Session: s, existing: true}}, stdout)
 }
 
 // openPR is the open pull request that closes issue, or 0 when the issue
@@ -243,7 +298,7 @@ func (e *env) prepareWorktree(root string, issue, pr int, head gh.Head, dir stri
 				return false, err
 			}
 		case !review.Replaces(r.Mode):
-			return false, fmt.Errorf("#%d has a running %s session in %s; end it first", issue, r.Mode, dir)
+			return false, fmt.Errorf("#%d has a running %s session in %s; end it first", r.Issue, r.Mode, dir)
 		default:
 			if err := e.checkStarted(r); err != nil {
 				return false, err
@@ -251,7 +306,7 @@ func (e *env) prepareWorktree(root string, issue, pr int, head gh.Head, dir stri
 			if err := e.checkOutsideSession(r, "review", fmt.Sprintf("reviewing #%d ends the build session there", issue)); err != nil {
 				return false, err
 			}
-			fmt.Fprintf(stdout, "ending the build session for #%d and keeping %s\n", issue, dir)
+			fmt.Fprintf(stdout, "ending the build session for #%d and keeping %s\n", r.Issue, dir)
 			if err := e.handOver(r); err != nil {
 				return false, err
 			}

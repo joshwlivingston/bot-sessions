@@ -38,6 +38,23 @@ jobs:
         with:
           version: v2.16
       - run: go build ./...
+      # Checks that the suite ignores the developer's Git configuration. A
+      # commit or tag that reads it needs a signing program that is missing. A
+      # commit that reads core.hooksPath runs a pre-commit hook that fails. A
+      # repository whose init read init.templateDir gets the same hook.
+      - if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          for hooks in "$RUNNER_TEMP/hostile-hooks" "$RUNNER_TEMP/hostile-template/hooks"; do
+            mkdir -p "$hooks"
+            printf '#!/bin/sh\nexit 1\n' > "$hooks/pre-commit"
+            chmod +x "$hooks/pre-commit"
+          done
+          git config --global commit.gpgsign true
+          git config --global tag.gpgSign true
+          git config --global gpg.program bot-sessions-missing-gpg
+          git config --global core.hooksPath "$RUNNER_TEMP/hostile-hooks"
+          git config --global init.templateDir "$RUNNER_TEMP/hostile-template"
       - if: github.event_name != 'pull_request'
         run: go test ./...
 

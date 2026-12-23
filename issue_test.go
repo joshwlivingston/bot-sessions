@@ -458,6 +458,32 @@ func TestIssueInDraftSessionRecordsFiled(t *testing.T) {
 	}
 }
 
+func TestIssueRecordsFiledOnLiveSessionWorktree(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	e := testEnv(t, root)
+	setSessionsDir(t, e)
+	here, other := filepath.Join(root, "draft-1"), filepath.Join(root, "draft-2")
+	addRecord(t, e, session.Session{Mode: "draft", Worktree: here})
+	addRecord(t, e, session.Session{Mode: "draft", Worktree: other})
+	e.moveTo(root)
+	var stderr bytes.Buffer
+	e.markFiled(&stderr, "7", true)
+	if !strings.HasPrefix(stderr.String(), "bot-sessions issue: warning: recording the filed issue for bot-sessions wait: no draft session's worktree holds ") {
+		t.Errorf("stderr without a live worktree = %q, want the warning", stderr.String())
+	}
+	e.liveSession, e.liveMode, e.liveWorktree = true, "draft", here
+	stderr.Reset()
+	e.markFiled(&stderr, "7", true)
+	records, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 2 || !slices.Equal(filedOf(records[0]), []int{7}) || isFiled(records[1]) || stderr.String() != "" {
+		t.Errorf("records = %+v, stderr = %q, want only draft-1 filed with #7", records, stderr.String())
+	}
+}
+
 func TestIssueInDraftSessionLeavesOutIssueInAnotherRepository(t *testing.T) {
 	_, records, stderr := fileFromURL(t, true, "https://github.com/o/other/issues/7", "draft", "draft-1")
 	if len(records) != 2 || !isFiled(records[0]) || filedOf(records[0]) != nil || stderr != "" {

@@ -95,6 +95,30 @@ func removePRDraft(root string, n int) error {
 	return err
 }
 
+// submitDir is issue n's worktree, or else the worktree of the issue's
+// recorded build or review session. A review session works in the
+// worktree of another issue when that worktree has the pull request's
+// branch.
+func (e *env) submitDir(root string, n int) (string, error) {
+	dir := session.IssueDir(root, n)
+	if _, err := os.Lstat(dir); err == nil {
+		return dir, nil
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		return "", err
+	}
+	for _, r := range records {
+		if r.Issue != n || (r.Mode != "build" && r.Mode != "review") {
+			continue
+		}
+		if _, err := os.Lstat(r.Worktree); err == nil {
+			return r.Worktree, nil
+		}
+	}
+	return "", fmt.Errorf("#%d has no worktree: %s is missing", n, dir)
+}
+
 // submit pushes issue n's branch, and opens or updates its pull request
 // from the draft that its build or review session wrote.
 func (e *env) submit(root string, n int, stdout, stderr io.Writer) error {
@@ -109,9 +133,9 @@ func (e *env) submit(root string, n int, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("#%d: %s: %v", n, prDraftFile(n), err)
 	}
-	dir := session.IssueDir(root, n)
-	if _, err := os.Lstat(dir); err != nil {
-		return fmt.Errorf("#%d has no worktree: %s is missing", n, dir)
+	dir, err := e.submitDir(root, n)
+	if err != nil {
+		return err
 	}
 	// Git in an unlisted folder acts on the main checkout.
 	registered, err := e.worktreeRegistered(root, dir)

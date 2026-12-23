@@ -221,6 +221,22 @@ func (g Git) PrunableWorktrees(dir string) ([]string, error) {
 	return paths, nil
 }
 
+// BranchWorktree is the path of the worktree in the repository that holds
+// dir that has branch checked out, or "" when none has it. A prunable entry
+// is left out, because its folder is gone.
+func (g Git) BranchWorktree(dir, branch string) (string, error) {
+	entries, err := g.listWorktrees(dir)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range entries {
+		if !e.prunable && e.branch == "refs/heads/"+branch {
+			return e.path, nil
+		}
+	}
+	return "", nil
+}
+
 // PruneWorktrees runs git worktree prune in dir. Git drops the entries whose
 // folders are gone, and keeps locked worktrees.
 func (g Git) PruneWorktrees(dir string) error {

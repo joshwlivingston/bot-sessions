@@ -2,7 +2,7 @@
 
 ### Breaking changes
 
-- Run `bot-sessions` commands on Cobra ([#233](https://github.com/o/r/issues/233)).
+- Run bot-sessions commands on Cobra ([#233](https://github.com/o/r/issues/233)).
 
 ### Features
 
