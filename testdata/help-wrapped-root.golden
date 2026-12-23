@@ -24,6 +24,14 @@ With --all, bot-sessions finds the next step for every open issue, every issue w
 
 bot-sessions prints each command before it runs it. With --dry-run, bot-sessions prints the commands and runs none of them.
 
+Auto mode: an auto file lists the bot-sessions commands that run without the approval prompt, one command name per line, such as merge. A file at one of three levels sets them. The first level that holds a file wins whole, and the levels never merge:
+
+  issue  plans/N.auto in the main worktree, which --auto writes for issue N
+  repo   .bot-sessions/auto in the repository
+  user   bot-sessions/auto in the account's config folder, such as %AppData% on Windows and ~/.config on Linux
+
+An empty file makes every command ask. Without any file, every command asks. A name that approval never asks about makes every command ask until the file is fixed. bot-sessions restart also runs without a prompt when the file lists the mode of each session that it opens, such as plan for restart N --mode plan. bot-sessions replan runs without a prompt only when the file lists replan. A command line with --auto always asks.
+
 Usage:
   bot-sessions [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)
   bot-sessions [command]
@@ -64,8 +72,8 @@ Available Commands:
                 run
   render-plan   check issue N's plan form and render it as
                 the plan draft
-  replan        start each issue over in a new plan session,
-                and close the old session
+  replan        start each issue over in a new plan
+                session, and close the old session
   restart       open a new session in each issue's worktree
                 and mode, and close the old one
   review        open a review session that checks each
@@ -108,6 +116,12 @@ Flags:
                             open issue, every issue with a
                             recorded session and every
                             ready draft session
+      --auto string         write plans/N.auto for each
+                            issue: the comma-separated
+                            commands that run without a
+                            prompt for the issue, such as
+                            "submit,review,merge,end"; ""
+                            makes every command ask
   -n, --dry-run             print the commands that
                             bot-sessions would run, and run
                             none of them
