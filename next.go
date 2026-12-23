@@ -667,6 +667,9 @@ func (e *env) prepareSteps(steps []step) error {
 				return err
 			}
 		}
+		if s.agent == "" {
+			continue
+		}
 		if err := validateAgent(s.agent); err != nil {
 			return err
 		}

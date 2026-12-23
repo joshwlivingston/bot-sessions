@@ -812,7 +812,7 @@ func TestNextRunsHandOffOnceForEachSession(t *testing.T) {
 	}
 	for _, args := range [][]string{{"--dry-run", "14", "16"}, {"--dry-run", "--all"}} {
 		code, stdout, stderr := runNextCode(e, args...)
-		if want := "bot-sessions 14 16 --agent claude\n"; code != 0 || !strings.HasSuffix(stdout, want) || strings.Count(stdout, "bot-sessions ") != 1 {
+		if want := "bot-sessions 14 16\n"; code != 0 || !strings.HasSuffix(stdout, want) || strings.Count(stdout, "bot-sessions ") != 1 {
 			t.Errorf("%v: exit code = %d, stdout = %q, stderr = %q, want 0 and only %q", args, code, stdout, stderr, want)
 		}
 	}

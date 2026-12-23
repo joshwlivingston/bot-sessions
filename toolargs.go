@@ -131,6 +131,13 @@ func (e *env) automatic() bool {
 	return e.autoRun || e.keepAgent
 }
 
+// keepsLast reports whether issue n's session keeps the issue's last
+// choice: the run is automatic, and the issue has a recorded choice.
+func (e *env) keepsLast(n int) bool {
+	_, ok := e.last[n]
+	return ok && n > 0 && e.automatic()
+}
+
 // sessionChoice returns the agent, model and effort of issue n's session in
 // mode, and whether a command's flags chose it. The order is --agent, a
 // hand-off's saved --agent, a queued agent, then for an automatic run the
@@ -149,8 +156,8 @@ func (e *env) sessionChoice(n int, mode string) (choice, bool, error) {
 	if name := e.queued[n]; name != "" {
 		return choice{Agent: name}, true, nil
 	}
-	if c, ok := e.last[n]; ok && n > 0 && e.automatic() {
-		return c, false, nil
+	if e.keepsLast(n) {
+		return e.last[n], false, nil
 	}
 	if !slices.Contains(defaultNames, mode) {
 		return choice{Agent: defaultAgent}, false, nil
@@ -206,10 +213,11 @@ func (e *env) modelArgs(c choice) (extra []string, used bool) {
 // value fails before the review is queued.
 func addReviewerArgsFlag(cmd *cobra.Command, e *env) {
 	var text string
-	reviewer := cmd.Flags().String("reviewer-agent", "", "choose claude or codex for both roborev reviews (default from roborev)")
+	reviewer := cmd.Flags().String("reviewer-agent", "", "choose claude or codex for both roborev reviews, in place of the diff-review and pr-review defaults from bot-sessions defaults")
 	cmd.Flags().StringVar(&text, "reviewer-args", "", `pass these flags to roborev run, such as "--model gpt-5", as one quoted argument`)
 	cmd.PreRunE = func(*cobra.Command, []string) error {
 		var err error
+		e.reviewerSet = cmd.Flags().Changed("reviewer-agent") || cmd.Flags().Changed("reviewer-args")
 		e.reviewerArgs, err = words.Split("--reviewer-args", text)
 		if err != nil || !cmd.Flags().Changed("reviewer-agent") {
 			return err
@@ -254,7 +262,7 @@ func (e *env) withAgentArgs(args []string) []string {
 	if e.text != "" {
 		args = append(args, "--agent-args", e.text)
 	}
-	if e.keepAgent && !slices.ContainsFunc(args, isKeepAgent) {
+	if e.keepAgent && !slices.ContainsFunc(args, isKeepAgent) && (stepPrefix(args) == "bot-sessions" || slices.Contains(keepAgentCommands, args[0])) {
 		args = append(args, "--keep-agent")
 	}
 	return args
@@ -318,15 +326,21 @@ func (e *env) prepareHandOff(s *step) error {
 	})
 	words = append(words, flags.Args()...)
 	var choices []string
-	mixed := false
+	// A hand-off to bot-sessions N leaves each issue's step, and so its
+	// default, to the nested run, which checks and opens its agent.
+	mixed, unknown := false, false
 	for _, arg := range flags.Args() {
 		n, err := strconv.Atoi(arg)
 		if err != nil {
 			continue
 		}
-		c, _, err := run.sessionChoice(n, s.mode)
+		c, flagged, err := run.sessionChoice(n, s.mode)
 		if err != nil {
 			return err
+		}
+		if s.mode == "" && !flagged && !run.keepsLast(n) {
+			unknown = true
+			continue
 		}
 		name := c.Agent
 		if err := validateAgent(name); err != nil {
@@ -343,6 +357,9 @@ func (e *env) prepareHandOff(s *step) error {
 		}
 		choices = append(choices, line)
 	}
+	if unknown {
+		mixed, choices, s.agents, s.agent = false, nil, nil, ""
+	}
 	if mixed {
 		s.pending = run.withAgentArgs(words)
 		if !e.argsSet && saved != "" {
@@ -350,7 +367,7 @@ func (e *env) prepareHandOff(s *step) error {
 		}
 		s.preview = e.selfCommand(quoteWords(run.withAgentArgs(words))) + "\n" + strings.Join(choices, "\n")
 	} else {
-		if len(choices) == 0 {
+		if len(choices) == 0 && !unknown {
 			c, _, err := run.sessionChoice(s.issue, s.mode)
 			if err != nil {
 				return err
