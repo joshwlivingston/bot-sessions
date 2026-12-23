@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"os/exec"
@@ -449,5 +450,33 @@ func TestNumberedReadAnswersWhenGitHubFails(t *testing.T) {
 	}
 	if _, err := defaultFetchChanged(e, e.dir, "origin", []int{5}); err == nil || err.Error() != "the local copy of github.com/o/r lacks #5" {
 		t.Errorf("fetchChanged error = %v, want the lacking error", err)
+	}
+}
+
+func TestNumberedReadFailsWhenSaveFails(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	stubGhRepo(t, e)
+	fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN"})
+	path, _ := e.copyPath(ghcopy.FileName)
+	e.gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
+		// The save that follows the answer fails on the missing table.
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec("DROP TABLE checks"); err != nil {
+			t.Fatal(err)
+		}
+		return []byte(`{"data":{"repository":{"nameWithOwner":"o/r","n5":{"__typename":"Issue","number":5,"state":"OPEN"}}}}`), nil
+	}
+	var notices bytes.Buffer
+	e.notices = &notices
+	_, err := defaultFetchIssueStates(e, e.dir, "origin", []int{1, 5})
+	if err == nil || !strings.Contains(err.Error(), "no such table: checks") {
+		t.Errorf("fetchIssueStates error = %v, want the failed save", err)
+	}
+	if notices.Len() != 0 {
+		t.Errorf("notices = %q, want none", notices.String())
 	}
 }

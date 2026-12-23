@@ -96,15 +96,23 @@ func (f Refresher) Repo(ctx context.Context, r Repo) error {
 	return err
 }
 
-// Update reads the numbers in r from GitHub and saves them, for a write
-// that touched them.
+// FetchError is GitHub's failure to answer a read, as opposed to the copy's
+// failure to save the answer.
+type FetchError struct{ Err error }
+
+func (e *FetchError) Error() string { return e.Err.Error() }
+
+func (e *FetchError) Unwrap() error { return e.Err }
+
+// Update reads the numbers in r from GitHub and saves them. A failed read
+// is a *FetchError.
 func (f Refresher) Update(ctx context.Context, r Repo, numbers []int) error {
 	if len(numbers) == 0 {
 		return nil
 	}
 	items, gone, err := f.GH.Items(ctx, r.Host, r.String(), numbers)
 	if err != nil {
-		return err
+		return &FetchError{err}
 	}
 	return f.DB.Save(r, items, gone, nil)
 }
