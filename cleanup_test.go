@@ -18,7 +18,7 @@ import (
 
 // countdownRunner reports a process as running for its first checks.
 type countdownRunner struct {
-	runner.Terminal
+	runner.Multiplexer
 	checks int
 }
 
@@ -338,7 +338,7 @@ func TestCloseSessionRemovesWithoutRoborev(t *testing.T) {
 
 // endingRunner records the processes that its End ends.
 type endingRunner struct {
-	runner.Terminal
+	runner.Multiplexer
 	ended []int
 }
 

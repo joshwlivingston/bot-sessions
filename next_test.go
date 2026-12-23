@@ -23,7 +23,7 @@ import (
 // fakeRunner records the command lines that would open each window instead
 // of running them. It finds and ends real processes.
 type fakeRunner struct {
-	runner.Terminal
+	runner.Multiplexer
 	argvs *[][]string
 	// haveSession is whether the detached tmux session exists.
 	haveSession bool
@@ -81,7 +81,7 @@ func fakeStart(t *testing.T, e *env, system string) *[][]string {
 	e.goos = system
 	e.lookPath = func(file string) (string, error) { return file, nil }
 	e.toolVersion, e.ghAuth = fakeVersions, ghSignedIn
-	fake := &fakeRunner{Terminal: defaultNewRunner(e).(runner.Terminal), argvs: &argvs}
+	fake := &fakeRunner{Multiplexer: defaultNewRunner(e).(runner.Multiplexer), argvs: &argvs}
 	e.newRunner = func(*env) runner.Runner { return fake }
 	// The fake runner runs no wrappers, unless a test sets run.
 	e.launchWait = 0
