@@ -489,7 +489,7 @@ func fakeSecondHelper(file string) int {
 func fakeRemoteControl() int {
 	folder := filepath.Join(os.Getenv("CODEX_HOME"), "app-server-daemon")
 	record := fmt.Sprintf(`{"pid":%d,"processStartTime":"1"}`, os.Getppid())
-	if err := os.MkdirAll(folder, 0o755); err != nil || os.WriteFile(filepath.Join(folder, "app-server.pid"), []byte(record), 0o644) != nil {
+	if err := os.MkdirAll(folder, 0o755); err != nil || os.WriteFile(filepath.Join(folder, "daemon.pid"), []byte(record), 0o644) != nil {
 		fmt.Fprintln(os.Stderr, "can't write the server's record")
 		return 1
 	}

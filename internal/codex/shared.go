@@ -111,7 +111,7 @@ func serverPID() (int, error) {
 		}
 		home = filepath.Join(dir, ".codex")
 	}
-	path := filepath.Join(home, "app-server-daemon", "app-server.pid")
+	path := filepath.Join(home, "app-server-daemon", "daemon.pid")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return 0, err
