@@ -36,7 +36,7 @@ type Agent interface {
 	Requirement() Requirement
 
 	// Settings adds the session's hooks and rules to l.Argv.
-	Settings(l Launch) (argv []string, err error)
+	Settings(l Launch) (Start, error)
 	// OptIn returns each file in the repository at root that opt-in writes,
 	// with the agent's hooks for the rule calls in calls. It reads and checks
 	// every file first, so a malformed file returns an error before any file
@@ -181,6 +181,19 @@ type Launch struct {
 	// DraftFolders lists the folders that the session writes its drafts
 	// to, such as issue bodies and plans.
 	DraftFolders []string
+}
+
+// Start holds the command lines that run a session.
+type Start struct {
+	// Argv is the command line that the wrapper runs in the session's tab.
+	Argv []string
+	// Server is the command line of a server that the wrapper starts before
+	// Argv, and that Argv connects to, or nil.
+	Server []string
+	// Socket is the Unix socket that Server listens on. The wrapper waits
+	// for it before Argv starts, and keeps Server's output in server.log
+	// beside it.
+	Socket string
 }
 
 // Requirement holds an agent's version command, the oldest version that

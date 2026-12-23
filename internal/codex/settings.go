@@ -468,29 +468,58 @@ func rulesHooks(server string, calls []string, missing map[string]string) ([]Req
 
 // Settings adds the session's hooks, rules and approval server to l.Argv,
 // and the permissions profile that lets the session write to
-// l.DraftFolders.
-func (Codex) Settings(l agent.Launch) ([]string, error) {
+// l.DraftFolders. A session with a step runs its own app server with remote
+// control, which sends the run tool's form to each paired device, and the
+// TUI connects to it. Codex's TUI forwards only some -c keys to a server
+// that it joins, so the server starts with the session's flags. A session
+// without a step runs Codex embedded.
+func (Codex) Settings(l agent.Launch) (agent.Start, error) {
 	turn := ""
 	if l.Step != nil && !l.InPlace {
 		turn = HookProgram(l.Self) + " session-hook --codex"
 	}
+	// The session's TEMP may be a folder that only its sandbox writes to.
+	socket := filepath.Join(os.TempDir(), "bot-sessions-codex", strings.ToLower(rand.Text()[:10]), "server.sock")
 	// The wrapper process runs one session, and the probe and Codex inherit
 	// its environment, so both see the changed TEMP and TMP. The user and
 	// machine variables stay as they are.
 	folders, changed := tempFolders(l.DraftFolders)
 	for name, folder := range changed {
 		if err := os.Setenv(name, folder); err != nil {
-			return nil, err
+			return agent.Start{}, err
 		}
 	}
-	argv, err := sessionFlags(l.Worktree, l.Root, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify, folders)
+	own, added, err := sessionFlags(l.Worktree, l.Root, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify, folders)
 	if errors.Is(err, agent.ErrAccess) {
-		return nil, err
+		return agent.Start{}, err
 	}
 	if err != nil {
-		return nil, fmt.Errorf("loading Codex session hooks: %w", err)
+		return agent.Start{}, fmt.Errorf("loading Codex session hooks: %w", err)
 	}
-	return argv, nil
+	return start(l.Argv, own, added, l.Step != nil, l.Worktree, socket), nil
+}
+
+// start returns the command lines of a session whose command line is argv.
+// own lists the -c flags in argv, and added the session's flags. A remote
+// session runs a server on socket in worktree, and an embedded one runs
+// Codex alone.
+func start(argv, own, added []string, remote bool, worktree, socket string) agent.Start {
+	if !remote {
+		// --no-daemon asks for embedded mode, which Codex runs under -c
+		// overrides anyway, so Codex skips the warning about the shared
+		// background server.
+		if !slices.Contains(argv[1:], "--no-daemon") {
+			added = append(slices.Clip(added), "--no-daemon")
+		}
+		return agent.Start{Argv: slices.Insert(slices.Clone(argv), 1, added...)}
+	}
+	address := "unix://" + socket
+	server := slices.Concat([]string{Program}, own, added, []string{"app-server", "--remote-control", "--listen", address})
+	// Codex refuses --no-daemon with --remote, and a remote server starts
+	// the thread in the folder that -C names.
+	tui := slices.DeleteFunc(slices.Clone(argv[1:]), func(a string) bool { return a == "--no-daemon" })
+	tui = slices.Concat([]string{argv[0], "--remote", address, "-C", worktree}, tui)
+	return agent.Start{Argv: tui, Server: server, Socket: socket}
 }
 
 // tempFolders returns folders with each folder that TEMP or TMP names
@@ -859,43 +888,44 @@ func probeCommand(folder, name string) []string {
 	return []string{"/bin/sh", "-c", `set -C && : > "$1" && rm -f "$1"`, "sh", path}
 }
 
-// sessionFlags returns argv with the session's flags, in dir, with root as
-// the main worktree. When folders lists draft folders, the flags select a
+// sessionFlags returns own, the options in argv that change Codex's
+// settings, and added, the session's flags, in dir, with root as the main
+// worktree. When folders lists draft folders, the flags select a
 // permissions profile that lets the session write to them.
-func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules map[string]string, calls []string, identify func(string) []string, folders []string) ([]string, error) {
+func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules map[string]string, calls []string, identify func(string) []string, folders []string) (own, added []string, err error) {
 	o, err := configFlags(argv[1:])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	flags, own := o.flags, o.profile
+	flags, profileFlags := o.flags, o.profile
 	current, err := inspect(dir, flags)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	missing, state, err := missingRules(current.Hooks, rules, identify)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	n := len(flags)
 	off, repoState, err := disableRepoApproval(current)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	flags, state = append(flags, off...), append(state, repoState...)
 	name := "bot_sessions_" + rand.Text()[:10]
 	var permissions []string
 	var profile string
-	layers, err := sandboxLayers(current.Layers, profileName(own))
+	layers, err := sandboxLayers(current.Layers, profileName(profileFlags))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(folders) > 0 {
 		b, err := sandboxBase(layers, dir, root, runtime.GOOS)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if b.access != nil {
-			return nil, b.access
+			return nil, nil, b.access
 		}
 		permissions, profile = permissionFlags(name, b, folders)
 		flags = append(flags, permissions...)
@@ -907,7 +937,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 	}
 	rulesRequired, err := rulesHooks(name, calls, missing)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	required = append(required, rulesRequired...)
 	flags, err = configure(dir, flags, state, required, inspect, func(final settings) error {
@@ -921,20 +951,14 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 		return verifyRepoHooks(final, rules, identify, missing)
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(folders) > 0 {
-		if err := probe(dir, flags, own, profile, folders, userFile(layers), nil); err != nil {
-			return nil, err
+		if err := probe(dir, flags, profileFlags, profile, folders, userFile(layers), nil); err != nil {
+			return nil, nil, err
 		}
 	}
-	added := flags[n:]
-	// Codex runs in embedded mode under -c overrides. --no-daemon asks for
-	// it, so Codex skips the warning about the shared background server.
-	if !slices.Contains(argv[1:], "--no-daemon") {
-		added = append(added, "--no-daemon")
-	}
-	return slices.Insert(argv, 1, added...), nil
+	return flags[:n:n], flags[n:], nil
 }
 
 // verifyRepoHooks fails when final, the settings with the session's flags,

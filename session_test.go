@@ -147,19 +147,24 @@ func installCodexHelper(t *testing.T) {
 	}
 }
 
-// codexPermissions returns the permissions profile that Codex's argv in
-// file selects, and the folders that the profile makes writable.
+// codexPermissions returns Codex's argv in file, the permissions profile
+// that the session's server selects, and the folders that the profile makes
+// writable.
 func codexPermissions(t *testing.T, file string) (argv []string, profile string, folders []string) {
 	t.Helper()
+	var server []string
 	if err := json.Unmarshal([]byte(readFile(t, file)), &argv); err != nil {
 		t.Fatal(err)
 	}
-	for _, arg := range argv {
+	if err := json.Unmarshal([]byte(readFile(t, file+".server")), &server); err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range server {
 		if v, ok := strings.CutPrefix(arg, "default_permissions="); ok {
 			profile, _ = strconv.Unquote(v)
 		}
 	}
-	for _, arg := range argv {
+	for _, arg := range server {
 		table, ok := strings.CutPrefix(arg, "permissions."+profile+".filesystem=")
 		if !ok || profile == "" {
 			continue
@@ -540,23 +545,55 @@ func TestCodexSession(t *testing.T) {
 			if tc.mode == "draft" {
 				prompt = session.Draft{}.MessagePrompt(prompt)
 			}
-			var got []string
+			var got, server []string
 			if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || len(got) < 3 || !slices.Equal(got[len(got)-3:], []string{"--model", "test", prompt}) {
 				t.Fatalf("args %q, %v", got, err)
 			}
-			settings := strings.Join(got[:len(got)-3], " ")
+			if err := json.Unmarshal([]byte(readFile(t, file+".server")), &server); err != nil || len(server) < 4 || !slices.Equal(server[len(server)-4:len(server)-1], []string{"app-server", "--remote-control", "--listen"}) {
+				t.Fatalf("server args %q, %v", server, err)
+			}
+			address := server[len(server)-1]
+			if !strings.HasPrefix(address, "unix://") || !slices.Equal(got[:4], []string{"--remote", address, "-C", wt}) {
+				t.Errorf("args %q, want --remote %s -C %s first", got, address, wt)
+			}
+			settings := strings.Join(server, " ")
 			for _, required := range []string{"hooks.SessionStart=", "hooks.PreToolUse=", `tool="rules"`, `onFailure="block"`, "trusted_hash=", `tool="check"`} {
 				if !strings.Contains(settings, required) {
 					t.Errorf("missing %q in %s", required, settings)
 				}
 			}
-			if n := strings.Count(" "+settings+" ", " --no-daemon "); n != 1 {
-				t.Errorf("--no-daemon appears %d times in %s", n, settings)
+			if slices.Contains(server, "--no-daemon") || slices.Contains(got, "--no-daemon") {
+				t.Errorf("--no-daemon in %q or %q", server, got)
+			}
+			pid, err := strconv.Atoi(readFile(t, file+".server-pid"))
+			if err != nil || runner.Alive(pid, time.Time{}) {
+				t.Errorf("server %d still runs, %v", pid, err)
+			}
+			if _, err := os.Stat(filepath.Dir(strings.TrimPrefix(address, "unix://"))); !os.IsNotExist(err) {
+				t.Errorf("the socket's folder stays: %v", err)
 			}
 			if wd := readFile(t, file+".cwd"); !e.samePath(wd, wt) {
 				t.Fatalf("working directory %q, want %q", wd, wt)
 			}
 		})
+	}
+}
+
+func TestCodexSessionServerFails(t *testing.T) {
+	installCodexHelper(t)
+	e, wt := startedSession(t)
+	file := filepath.Join(t.TempDir(), "args")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_HOOK_FAILURE", "server")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	e.moveTo(wt)
+	var stderr strings.Builder
+	e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "plan 14"}, io.Discard, &stderr)
+	if want := "bot-sessions session: codex's server exited before it accepted a connection on "; !strings.Contains(stderr.String(), want) || !strings.HasSuffix(stderr.String(), ":\nstarting\nError: the remote control host is busy\n") {
+		t.Fatalf("stderr %q, want %q and the server's last lines", stderr.String(), want)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("agent started: %v", err)
 	}
 }
 

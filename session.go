@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
@@ -210,7 +212,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 			_ = approvals.Close()
 		}
 	}()
-	argv, err = a.Settings(agent.Launch{
+	start, err := a.Settings(agent.Launch{
 		Worktree:     worktree,
 		Root:         root,
 		Self:         self,
@@ -233,17 +235,31 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 	if err != nil {
 		return err
 	}
-	cmd := e.sessionCommand(argv)
-	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
 	// session is replaced.
-	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.AgentEnv+"="+approvals.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
+	sessionEnv := append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.AgentEnv+"="+approvals.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
+	var server *sessionServer
+	if start.Server != nil {
+		if server, err = e.startServer(a, start, worktree, sessionEnv); err != nil {
+			return err
+		}
+		defer func() { _ = e.stopServer(a, server) }()
+	}
+	cmd := e.sessionCommand(start.Argv)
+	cmd.Dir = worktree
+	cmd.Env = sessionEnv
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	rec.AgentPID = cmd.Process.Pid
-	if err := approvals.Start(rec.AgentPID); err != nil {
+	// The approval helper, the hooks and the shell commands descend from
+	// the server when the session has one.
+	approver := rec.AgentPID
+	if server != nil {
+		approver = server.cmd.Process.Pid
+	}
+	if err := approvals.Start(approver); err != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		return err
@@ -266,6 +282,9 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 		close(watched)
 	}()
 	_ = cmd.Wait()
+	if server != nil {
+		_ = e.stopServer(a, server)
+	}
 	// A hand-off runs after the agent exits and must not inherit its approvals.
 	_ = approvals.Close()
 	close(exited)
@@ -308,6 +327,103 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 		return errors.New(missedHandOff(self, root, pending))
 	}
 	return nil
+}
+
+// serverWait is how long a session waits for its server to accept a
+// connection.
+const serverWait = 30 * time.Second
+
+// sessionServer is a running server that a session's agent connects to.
+type sessionServer struct {
+	cmd     *exec.Cmd
+	started time.Time
+	socket  string
+	// log holds the server's output. It sits beside the socket's folder,
+	// which Codex creates itself and refuses when it already exists.
+	log    string
+	exited chan struct{}
+	once   sync.Once
+}
+
+// startServer starts s.Server in worktree with env, and waits until it
+// accepts a connection on s.Socket. A server that exits first, or that
+// accepts none within serverWait, fails with the last lines of its output.
+func (e *env) startServer(a agent.Agent, s agent.Start, worktree string, env []string) (*sessionServer, error) {
+	folder := filepath.Dir(s.Socket)
+	if err := os.MkdirAll(filepath.Dir(folder), 0o700); err != nil {
+		return nil, err
+	}
+	srv := &sessionServer{socket: s.Socket, log: folder + ".log", exited: make(chan struct{})}
+	out, err := os.Create(srv.log)
+	if err != nil {
+		return nil, err
+	}
+	cmd := a.Command(s.Server)
+	cmd.Dir, cmd.Env = worktree, env
+	// Output on the tab's console would mix with the TUI's screen.
+	cmd.Stdout, cmd.Stderr = out, out
+	err = cmd.Start()
+	out.Close()
+	if err != nil {
+		_ = os.Remove(srv.log)
+		return nil, err
+	}
+	srv.cmd, srv.started = cmd, e.now()
+	go func() {
+		_ = cmd.Wait()
+		close(srv.exited)
+	}()
+	deadline := time.After(serverWait)
+	for {
+		if c, err := net.Dial("unix", s.Socket); err == nil {
+			c.Close()
+			return srv, nil
+		}
+		var reason string
+		select {
+		case <-srv.exited:
+			reason = "exited before it accepted a connection"
+		case <-deadline:
+			reason = fmt.Sprintf("accepted no connection within %s", serverWait)
+		case <-time.After(50 * time.Millisecond):
+			continue
+		}
+		tail := lastLines(srv.log, 10)
+		_ = e.stopServer(a, srv)
+		err := fmt.Errorf("%s's server %s on %s", a.Name(), reason, s.Socket)
+		if tail != "" {
+			err = fmt.Errorf("%w:\n%s", err, tail)
+		}
+		return nil, err
+	}
+}
+
+// stopServer ends s and the processes it started, then removes its socket's
+// folder and its log. A second call does nothing.
+func (e *env) stopServer(a agent.Agent, s *sessionServer) (err error) {
+	s.once.Do(func() {
+		p := agent.Process{PID: s.cmd.Process.Pid, Started: s.started, KillWait: e.killWait, End: runner.Terminal{KillWait: e.killWait}.End}
+		err = a.End(p)
+		select {
+		case <-s.exited:
+		case <-time.After(e.killWait):
+			_ = s.cmd.Process.Kill()
+			<-s.exited
+		}
+		err = errors.Join(err, os.RemoveAll(filepath.Dir(s.socket)), os.Remove(s.log))
+	})
+	return err
+}
+
+// lastLines returns the last n lines of the file at path, or "" when it
+// can't be read.
+func lastLines(path string, n int) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(data), "\r\n", "\n")), "\n")
+	return strings.Join(lines[max(0, len(lines)-n):], "\n")
 }
 
 // keepDraftMessage writes a failed draft's message to a new file in the
