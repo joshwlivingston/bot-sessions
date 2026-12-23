@@ -10,18 +10,22 @@ import (
 type Write struct {
 	// IsWrite is false only for a command on the read list.
 	IsWrite bool
-	// Repo is the repository that --repo or -R names, else the one that an
-	// issue URL, a pull request URL or an api path names, else GH_REPO. An
-	// empty Repo means the upstream remote's repository.
+	// Repo is the repository that an issue URL, a pull request URL or an
+	// api path names, as gh acts on it, else the one that --repo or -R
+	// names, else GH_REPO. It is HOST/OWNER/NAME for a URL, and OWNER/NAME
+	// otherwise. An empty Repo means the upstream remote's repository.
 	Repo string
 	// Numbers lists each issue and pull request that the command touches.
 	Numbers []string
 	// Created is set for issue create and pr create, whose number comes
 	// from the URL that gh prints.
 	Created bool
-	// CurrentPR is set for a pr command without a number, which acts on the
-	// current branch's pull request.
+	// CurrentPR is set for a pr command without an argument, which acts on
+	// the current branch's pull request.
 	CurrentPR bool
+	// PRBranch is the branch that a pr command names in place of a number.
+	// The command acts on that branch's pull request.
+	PRBranch string
 	// Titles and Bodies list the inline text that the command sends.
 	Titles, Bodies []string
 	// Files lists each file that gh reads for the command.
@@ -63,6 +67,15 @@ var valueFlags = []string{
 	"--duplicate-of", "--method", "-X", "--field", "--raw-field", "-f", "--header",
 	"--input", "--jq", "-q", "--hostname", "--cache", "--preview",
 	"--recover", "--name", "-n", "--branch-repo", "--color", "--description", "-d",
+}
+
+// switches lists the short flags that are switches in one pr command and
+// take a value in others.
+var switches = map[string][]string{
+	"pr create": {"-d", "-f"},
+	"pr merge":  {"-d", "-m", "-r", "-s"},
+	"pr close":  {"-d"},
+	"pr review": {"-a", "-r", "-c", "--comment"},
 }
 
 // numbered lists the issue and pr subcommands that take numbers.
@@ -145,7 +158,7 @@ func ParseWrite(args []string, envRepo string) Write {
 		case "--body", "-b":
 			w.Bodies = append(w.Bodies, f.value)
 		case "--comment", "-c":
-			if !(top == "pr" && sub == "review") {
+			if !slices.Contains(switches[top+" "+sub], f.name) {
 				w.Bodies = append(w.Bodies, f.value)
 			}
 		case "--body-file", "-F":
@@ -161,28 +174,27 @@ func ParseWrite(args []string, envRepo string) Write {
 	}
 	for _, p := range positional[2:] {
 		if m := itemURL.FindStringSubmatch(p); m != nil {
-			if w.Repo == "" {
-				w.Repo = m[1] + "/" + m[2]
-			}
+			w.Repo = m[1] + "/" + m[2]
 			w.Numbers = append(w.Numbers, m[3])
 		} else if m := number.FindStringSubmatch(p); m != nil {
 			w.Numbers = append(w.Numbers, m[1])
+		} else if top == "pr" {
+			w.PRBranch = p
 		}
-		if sub == "transfer" {
-			// The second argument names the destination repository.
+		if sub == "transfer" || top == "pr" {
+			// A pr command takes one argument. transfer's second argument
+			// names the destination repository.
 			break
 		}
 	}
-	if top == "pr" && len(w.Numbers) == 0 {
-		w.CurrentPR = true
-	}
+	w.CurrentPR = top == "pr" && len(positional) == 2
 	return w
 }
 
 // takesValue reports whether the flag name takes the next argument as its
-// value. pr review's --comment and -c are switches.
+// value, in the command that positional starts.
 func takesValue(name string, positional []string) bool {
-	if (name == "--comment" || name == "-c") && len(positional) > 1 && positional[0] == "pr" && positional[1] == "review" {
+	if len(positional) > 1 && slices.Contains(switches[positional[0]+" "+positional[1]], name) {
 		return false
 	}
 	return slices.Contains(valueFlags, name)
@@ -204,6 +216,7 @@ func parseAPI(w Write, flags []flag, positional []string) Write {
 		endpoint = positional[0]
 	}
 	method, sends := "", false
+	// A query from a file or from --input can hold a mutation.
 	query, queryFile := "", false
 	for _, f := range flags {
 		switch f.name {
@@ -222,7 +235,7 @@ func parseAPI(w Write, flags []flag, positional []string) Write {
 				w.Bodies = append(w.Bodies, f.value)
 			}
 		case "--input":
-			sends = true
+			sends, queryFile = true, true
 			w.Files = append(w.Files, FileArg{Flag: f.name, Path: f.value, Prefix: f.prefix, Index: f.index})
 		}
 	}
