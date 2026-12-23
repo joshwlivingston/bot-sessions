@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -441,12 +442,16 @@ func fakeCodexSandbox(args []string) int {
 // fakeSecondHelper runs, below the stand-in TUI, a process that registers
 // two approval helpers with the session's broker, with the token from the
 // session's thread settings, which the file that file names plus .rpc
-// holds. Then it waits for the wrapper to end the TUI.
+// holds. Then it waits for the wrapper to end the TUI. A failure goes to
+// that name plus .helper.
 func fakeSecondHelper(file string) int {
+	fail := func(err error) int {
+		_ = os.WriteFile(file+".helper", []byte(err.Error()), 0o644)
+		return 1
+	}
 	data, err := os.ReadFile(file + ".rpc")
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return fail(err)
 	}
 	token := ""
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
@@ -467,11 +472,13 @@ func fakeSecondHelper(file string) int {
 			}
 		}
 	}
+	if token == "" {
+		return fail(errors.New("thread/start lacks the session token"))
+	}
 	helper := exec.Command(os.Getenv("BOT_SESSIONS_TEST_BINARY"))
 	helper.Env = append(os.Environ(), "BOT_SESSIONS_HELPER=second-helper", runner.SessionTokenEnv+"="+token)
 	if out, err := helper.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "%v: %s", err, out)
-		return 1
+		return fail(fmt.Errorf("%v: %s", err, out))
 	}
 	time.Sleep(time.Minute)
 	return 0

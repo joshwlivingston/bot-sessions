@@ -700,14 +700,18 @@ func TestCodexSessionEndsOnBrokenBroker(t *testing.T) {
 	begun := time.Now()
 	e.run([]string{"session", "--issue", "14", "--mode", "build", "--", "codex", "build 14"}, io.Discard, &stderr)
 	if want := "bot-sessions session: " + broker.ErrBroken.Error() + "\n"; stderr.String() != want {
-		t.Fatalf("stderr %q, want %q", stderr.String(), want)
+		helper, _ := os.ReadFile(file + ".helper")
+		t.Fatalf("stderr %q, want %q; the helper reported %q", stderr.String(), want, helper)
 	}
 	if took := time.Since(begun); took > 50*time.Second {
 		t.Errorf("the session took %s, want the TUI ended before its minute", took)
 	}
-	calls := codexCalls(t, file)
-	if last := calls[len(calls)-1].Method; last != "thread/unsubscribe" {
-		t.Errorf("last call %s, want thread/unsubscribe", last)
+	var methods []string
+	for _, c := range codexCalls(t, file) {
+		methods = append(methods, c.Method)
+	}
+	if want := []string{"initialize", "initialized", "thread/start", "turn/start", "turn/interrupt", "thread/unsubscribe"}; !slices.Equal(methods, want) {
+		t.Errorf("calls %q, want %q", methods, want)
 	}
 }
 
