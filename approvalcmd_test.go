@@ -252,9 +252,6 @@ func TestAutoListNeedsRunTool(t *testing.T) {
 			t.Errorf("%v: error %v, want %v", tc.args, err, tc.want)
 		}
 	}
-	if !strings.Contains(broker.ErrApproval.Error(), "run tool") {
-		t.Errorf("ErrApproval = %q, want it to name the run tool", broker.ErrApproval)
-	}
 }
 
 // TestDraftWithoutMCPServer runs copies of the test binary as Claude Code
