@@ -93,12 +93,16 @@ type Codex struct{}
 func (Codex) Name() string { return Program }
 
 // Args is the command line that starts a Codex session with an optional
-// first prompt. Codex can't name a thread at start, and the session hook
-// renames the thread after each turn. A named session clears Codex's own
-// terminal title, which would replace the tab's name. extra comes after,
-// so a title in extra wins.
+// first prompt. Every session starts with --approve-for-me: Codex's
+// automatic reviewer answers Codex's own approval requests in a
+// workspace-write sandbox, because the maintainer can answer them only in
+// the terminal tab. The run tool's form still asks the maintainer. Codex
+// can't name a thread at start, and the session hook renames the thread
+// after each turn. A named session clears Codex's own terminal title,
+// which would replace the tab's name. extra comes after, so a title in
+// extra wins.
 func (Codex) Args(name, prompt string, extra []string) []string {
-	argv := []string{Program}
+	argv := []string{Program, "--approve-for-me"}
 	if name != "" {
 		argv = append(argv, "-c", "tui.terminal_title=[]")
 	}
