@@ -379,7 +379,7 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 	if name == "gh" && errors.Is(err, broker.ErrApproval) {
 		// The shim on a session's PATH runs a plain gh write as bot-sessions
 		// gh, so the agent learns which command to call.
-		return fmt.Errorf("%w; run bot-sessions %s with the run tool of the bot-sessions MCP server", err, strings.Join(e.runArgs, " "))
+		return fmt.Errorf("%w; run bot-sessions %s with the run tool of the bot-sessions MCP server", err, quoteWords(e.runArgs))
 	}
 	if err != nil {
 		return err

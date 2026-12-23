@@ -268,6 +268,10 @@ func TestGhWriteNeedsRunTool(t *testing.T) {
 	if len(*calls) != 0 {
 		t.Errorf("gh issue close 12: gh ran %q, want no run", *calls)
 	}
+	var stderr2 bytes.Buffer
+	if code := e.run([]string{"gh", "issue", "comment", "12", "--body", "two words"}, io.Discard, &stderr2); code == 0 || !strings.Contains(stderr2.String(), "run bot-sessions gh issue comment 12 --body \"two words\" with the run tool") {
+		t.Errorf("gh issue comment with a quoted body: exit code = %d, stderr = %q, want the command line quoted", code, stderr2.String())
+	}
 	if code, stdout, stderr := runGhArgs(e, "issue view 12"); code != 0 || stdout != "done\n" || len(*calls) != 1 {
 		t.Errorf("gh issue view 12: exit code = %d, stdout = %q, stderr = %q, want gh's output", code, stdout, stderr)
 	}
