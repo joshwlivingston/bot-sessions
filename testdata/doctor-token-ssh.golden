@@ -1,3 +1,4 @@
+repository: <repo>
 ok   git: git version 2.49.0.windows.1
 ok   gh: gh version 2.86.0 (2026-01-21), signed in
 ok   roborev: roborev v0.69.0, reviews <repo>
@@ -8,5 +9,5 @@ warn token: BOT_SESSIONS_GH_TOKEN is set, but git signs in to the origin and for
      -> git remote set-url fork https://github.com/me/r.git
 ok   session token: the gh login can't write to ghe.example.com/o/r or me/r
 ok   bot token: BOT_SESSIONS_GH_TOKEN has read and write access to contents, issues and pull requests, and write access to workflows, on ghe.example.com/o/r and me/r
-ok   opt-in: .claude/settings.json in <repo> is current
+ok   opt-in: .claude/settings.json is current
 ok   auto: no auto file exists

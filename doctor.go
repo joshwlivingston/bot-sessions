@@ -58,6 +58,7 @@ func (e *env) runDoctor(name string, args []string, stdout, stderr io.Writer) in
 			return 2
 		}
 	}
+	e.printRepository(stdout)
 	code := 0
 	report := func(c doctorCheck) {
 		fmt.Fprintf(stdout, "%-4s %s: %s\n", c.mark, c.name, c.text)
@@ -105,6 +106,33 @@ func (e *env) runDoctor(name string, args []string, stdout, stderr io.Writer) in
 		report(c)
 	}
 	return code
+}
+
+// printRepository names the Git repository that doctor checks, and the
+// working folder when it sits below the repository's root, because a folder
+// inside another repository reads as adopted otherwise. It prints nothing
+// outside a Git repository or without git.
+func (e *env) printRepository(w io.Writer) {
+	if _, err := e.lookPath("git"); err != nil {
+		return
+	}
+	root, err := e.git.Root(e.dir)
+	if err != nil {
+		return
+	}
+	root = filepath.FromSlash(root)
+	fmt.Fprintf(w, "repository: %s\n", root)
+	if e.belowRoot() {
+		fmt.Fprintf(w, "folder: %s\n", e.dir)
+	}
+}
+
+// belowRoot reports whether the working folder sits below its repository's
+// root. git answers instead of a path comparison, because git resolves
+// symlinks and short names in the root that the working folder may keep.
+func (e *env) belowRoot() bool {
+	prefix, err := e.git.Output(e.dir, "rev-parse", "--show-prefix")
+	return err == nil && prefix != ""
 }
 
 const (
@@ -533,7 +561,7 @@ func (e *env) optInCheck(a agent.Agent) (doctorCheck, bool) {
 		return doctorCheck{}, false
 	}
 	root = filepath.FromSlash(root)
-	where := hookFile(a) + " in " + root
+	where := hookFile(a)
 	fix := "bot-sessions opt-in"
 	if a.Name() != defaultAgent {
 		fix += " --agent " + a.Name()
@@ -546,7 +574,7 @@ func (e *env) optInCheck(a agent.Agent) (doctorCheck, bool) {
 	case errors.As(err, new(*fs.PathError)):
 		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v", err)}, true
 	case err != nil:
-		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v; fix the file in %s", err, root)}, true
+		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v; fix the file", err)}, true
 	case !a.OptedIn(root, managedCalls):
 		return warn("bot-sessions hooks not found in " + where)
 	}
@@ -559,9 +587,9 @@ func (e *env) optInCheck(a agent.Agent) (doctorCheck, bool) {
 	switch len(changed) {
 	case 0:
 	case 1:
-		return warn(changed[0] + " in " + root + " is out of date")
+		return warn(changed[0] + " is out of date")
 	default:
-		return warn(joinList(changed, "and") + " in " + root + " are out of date")
+		return warn(joinList(changed, "and") + " are out of date")
 	}
 	return doctorCheck{mark: markOK, name: name, text: where + " is current"}, true
 }
