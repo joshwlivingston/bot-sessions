@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
@@ -152,7 +153,8 @@ func (e *env) restartRunsAuto(root string, issues []int, mode string) (bool, err
 func autoNames() []string {
 	names := []string{"issue", "review-gate", "draft"}
 	for name, c := range approvalCommands() {
-		if name != "" && !c.NoApproval && !slices.Contains(names, name) {
+		// Approval never asks about show, which only marks drafts as shown.
+		if name != "" && name != approval.ShowCommand && !c.NoApproval && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
