@@ -39,9 +39,10 @@ func isolate() (cleanup func(), err error) {
 	cleanup = func() { os.RemoveAll(dir) }
 	global := filepath.Join(dir, "gitconfig")
 	// Without these settings, git reads the ignore and attributes files in
-	// the developer's XDG_CONFIG_HOME. The named files don't exist.
+	// the developer's XDG_CONFIG_HOME. The named files don't exist. Quotes
+	// keep a # or ; in the temporary folder from starting a comment.
 	missing := filepath.ToSlash(filepath.Join(dir, "missing"))
-	config := fmt.Sprintf("[core]\n\texcludesFile = %s\n\tattributesFile = %s\n", missing, missing)
+	config := fmt.Sprintf("[core]\n\texcludesFile = \"%s\"\n\tattributesFile = \"%s\"\n", missing, missing)
 	if err := os.WriteFile(global, []byte(config), 0o644); err != nil {
 		cleanup()
 		return nil, err
