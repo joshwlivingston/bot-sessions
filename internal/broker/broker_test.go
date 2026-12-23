@@ -2,6 +2,7 @@ package broker
 
 import (
 	"bufio"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -570,4 +571,317 @@ func TestDirectBroker(t *testing.T) {
 			t.Fatalf("issue: %+v, live %v, error %v", r, live, err)
 		}
 	}
+}
+
+// sharedOp is a request to the stand-in shared server in TestSharedBroker.
+// run runs a stage to its end, start starts one and reads its first line,
+// send writes Line to a started stage and reads its next line, and stop
+// ends a started stage.
+type sharedOp struct {
+	Op, Name, Stage, Line string
+	Env                   []string
+}
+
+// sharedReply is the stand-in server's answer: a line or a stage's output,
+// and the error of a stage that failed.
+type sharedReply struct{ Out, Err string }
+
+// invokeLine asks a helper stage in TestSharedBroker to run args below
+// itself with env, and to expect want: ok or refused.
+type invokeLine struct {
+	Want string
+	Args []string
+	Env  []string
+}
+
+// TestSharedBroker runs copies of the test binary as Codex's shared server,
+// as two session wrappers whose brokers trust that server, as approval
+// helpers that the server starts, and as commands below them. The test
+// process starts the server and the wrappers, so neither wrapper is an
+// ancestor of the server.
+func TestSharedBroker(t *testing.T) {
+	dir := os.Getenv("BOT_SESSIONS_SHARED_DIR")
+	stage := func(name string, env ...string) *exec.Cmd {
+		return stageCmd(os.Getenv("BOT_SESSIONS_TEST_EXE"), dir, name, env)
+	}
+	switch os.Getenv("BOT_SESSIONS_SHARED") {
+	case "":
+		sharedBrokerTest(t)
+	case "server":
+		started := map[string]*sharedStage{}
+		in := bufio.NewScanner(os.Stdin)
+		enc := json.NewEncoder(os.Stdout)
+		for in.Scan() {
+			var op sharedOp
+			if err := json.Unmarshal(in.Bytes(), &op); err != nil {
+				t.Fatal(err)
+			}
+			var reply sharedReply
+			switch op.Op {
+			case "run":
+				out, err := stage(op.Stage, op.Env...).CombinedOutput()
+				reply.Out = string(out)
+				if err != nil {
+					reply.Err = err.Error()
+				}
+			case "start":
+				s, err := startStage(stage(op.Stage, op.Env...))
+				if err != nil {
+					t.Fatal(err)
+				}
+				started[op.Name] = s
+				reply.Out = s.line()
+			case "send":
+				s := started[op.Name]
+				fmt.Fprintln(s.in, op.Line)
+				reply.Out = s.line()
+			case "stop":
+				reply.Out, reply.Err = started[op.Name].stop()
+			}
+			if err := enc.Encode(reply); err != nil {
+				t.Fatal(err)
+			}
+		}
+	case "wrapper":
+		var server int
+		if _, err := fmt.Sscan(os.Getenv("BOT_SESSIONS_SHARED_SERVER"), &server); err != nil {
+			t.Fatal(err)
+		}
+		b, err := NewBroker(helped, "build", os.Args[0], testCommands)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = b.Close() }()
+		if err := b.StartShared(server); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Println(b.Endpoint(), b.Token())
+		// The broker closes before it refuses the second helper, so the
+		// answer needs no wait.
+		in := bufio.NewScanner(os.Stdin)
+		for in.Scan() {
+			select {
+			case <-b.Broken():
+				fmt.Println("broken")
+			default:
+				fmt.Println("open")
+			}
+		}
+	case "impostor":
+		key := "impostor-" + strings.ToLower(rand.Text()[:10])
+		l, err := runner.Listen(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				var r Request
+				if json.NewDecoder(c).Decode(&r) == nil {
+					_ = json.NewEncoder(c).Encode(Response{OK: true, Mode: "build", Action: &approval.Action{Dir: r.Dir, Args: r.Args}})
+				}
+				c.Close()
+			}
+		}()
+		fmt.Println(key)
+		_, _ = io.Copy(io.Discard, os.Stdin)
+	case "helper":
+		c, _, err := Dial(agents, Request{Role: "helper"}, os.Getenv(runner.AgentEnv), false)
+		if os.Getenv("BOT_SESSIONS_SHARED_WANT") == "refused" {
+			if err != ErrApproval {
+				t.Fatalf("helper: %v, want ErrApproval", err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatalf("helper: %v", err)
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Time{})
+		var reply Response
+		grant := Grant{Actions: []approval.Action{{Dir: dir, Args: []string{"plan", "4"}}, {Dir: dir, Args: []string{"plan", "6"}}}}
+		if json.NewEncoder(c).Encode(grant) != nil || json.NewDecoder(c).Decode(&reply) != nil || reply.Ref == "" {
+			t.Fatalf("grant: %+v", reply)
+		}
+		fmt.Println("registered")
+		in := bufio.NewScanner(os.Stdin)
+		for in.Scan() {
+			var l invokeLine
+			if err := json.Unmarshal(in.Bytes(), &l); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := stage("invoke", slices.Concat([]string{"BOT_SESSIONS_SHARED_WANT=" + l.Want, "BOT_SESSIONS_SHARED_ARGS=" + strings.Join(l.Args, " ")}, l.Env)...).CombinedOutput(); err != nil {
+				fmt.Printf("failed: %q\n", out)
+			} else {
+				fmt.Println("ok")
+			}
+		}
+	case "invoke":
+		args := strings.Fields(os.Getenv("BOT_SESSIONS_SHARED_ARGS"))
+		r, live, err := Invoke(agents, dir, args, false, false)
+		if os.Getenv("BOT_SESSIONS_SHARED_WANT") == "refused" {
+			if err != ErrApproval {
+				t.Fatalf("%v: %+v, %v, want ErrApproval", args, r, err)
+			}
+		} else if err != nil || r.Action == nil || !slices.Equal(r.Action.Args, args) || r.Mode != "build" || !live {
+			t.Fatalf("%v: %+v, live %v, %v, want the approved command", args, r, live, err)
+		}
+	}
+}
+
+// sharedStage is a stage that the stand-in server started.
+type sharedStage struct {
+	cmd *exec.Cmd
+	in  io.WriteCloser
+	out *bufio.Reader
+}
+
+func startStage(cmd *exec.Cmd) (*sharedStage, error) {
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &sharedStage{cmd: cmd, in: in, out: bufio.NewReader(out)}, nil
+}
+
+func (s *sharedStage) line() string {
+	l, _ := s.out.ReadString('\n')
+	return strings.TrimSpace(l)
+}
+
+func (s *sharedStage) stop() (string, string) {
+	s.in.Close()
+	rest, _ := io.ReadAll(s.out)
+	if err := s.cmd.Wait(); err != nil {
+		return string(rest), err.Error()
+	}
+	return string(rest), ""
+}
+
+func sharedBrokerTest(t *testing.T) {
+	t.Setenv(runner.AgentEnv, "")
+	t.Setenv(runner.TokenEnv, "")
+	exe := ""
+	if runtime.GOOS == "windows" {
+		exe = ".exe"
+	}
+	data, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies := map[string]string{}
+	for _, name := range []string{"codex", "bot-sessions"} {
+		copies[name] = filepath.Join(t.TempDir(), name+exe)
+		if err := os.WriteFile(copies[name], data, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	t.Setenv("BOT_SESSIONS_TEST_EXE", copies["bot-sessions"])
+	t.Setenv("BOT_SESSIONS_SHARED_DIR", dir)
+	run := func(path, stage string, env ...string) *sharedStage {
+		t.Helper()
+		s, err := startStage(stageCmd(path, dir, stage, env))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = s.stop() })
+		return s
+	}
+	server := run(copies["codex"], "server")
+	enc := json.NewEncoder(server.in)
+	ask := func(op sharedOp) sharedReply {
+		t.Helper()
+		var reply sharedReply
+		if err := enc.Encode(op); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(server.line()), &reply); err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+	type session struct {
+		wrapper  *sharedStage
+		endpoint string
+		env      []string
+	}
+	open := func() session {
+		w := run(copies["bot-sessions"], "wrapper", fmt.Sprint("BOT_SESSIONS_SHARED_SERVER=", server.cmd.Process.Pid))
+		endpoint, token, ok := strings.Cut(w.line(), " ")
+		if !ok {
+			t.Fatal("the wrapper didn't start its broker")
+		}
+		return session{w, endpoint, []string{runner.AgentEnv + "=" + endpoint, runner.TokenEnv + "=" + token}}
+	}
+	a, b := open(), open()
+	invoke := func(want string, args []string, env []string) string {
+		line, _ := json.Marshal(invokeLine{Want: want, Args: args, Env: env})
+		return string(line)
+	}
+	plan4, plan6 := []string{"plan", "4"}, []string{"plan", "6"}
+	if r := ask(sharedOp{Op: "start", Name: "a", Stage: "helper", Env: a.env}); r.Out != "registered" {
+		t.Fatalf("A's helper: %+v", r)
+	}
+	if r := ask(sharedOp{Op: "start", Name: "b", Stage: "helper", Env: b.env}); r.Out != "registered" {
+		t.Fatalf("B's helper: %+v", r)
+	}
+	if r := ask(sharedOp{Op: "send", Name: "b", Line: invoke("refused", plan4, a.env)}); r.Out != "ok" {
+		t.Errorf("A's command below B's helper: %+v", r)
+	}
+	refused := slices.Concat([]string{"BOT_SESSIONS_SHARED_WANT=refused", "BOT_SESSIONS_SHARED_ARGS=plan 4"}, a.env)
+	if r := ask(sharedOp{Op: "run", Stage: "invoke", Env: refused}); r.Err != "" {
+		t.Errorf("A's command below the server outside both helpers: %+v", r)
+	}
+	impostor := run(copies["bot-sessions"], "impostor")
+	key := impostor.line()
+	if r := ask(sharedOp{Op: "run", Stage: "invoke", Env: slices.Concat(refused, []string{runner.AgentEnv + "=" + key})}); r.Err != "" {
+		t.Errorf("a listener at a key other than its own: %+v", r)
+	}
+	if r := ask(sharedOp{Op: "send", Name: "a", Line: invoke("ok", plan4, nil)}); r.Out != "ok" {
+		t.Errorf("A's command below A's helper: %+v", r)
+	}
+	wrong := []string{"BOT_SESSIONS_SHARED_WANT=refused", runner.AgentEnv + "=" + a.endpoint, runner.TokenEnv + "=wrong"}
+	if r := ask(sharedOp{Op: "run", Stage: "helper", Env: wrong}); r.Err != "" {
+		t.Errorf("a helper with a wrong token: %+v", r)
+	}
+	outside := stageCmd(copies["bot-sessions"], dir, "helper", slices.Concat([]string{"BOT_SESSIONS_SHARED_WANT=refused"}, a.env))
+	if out, err := outside.CombinedOutput(); err != nil {
+		t.Errorf("a helper outside the server: %v, %s", err, out)
+	}
+	fmt.Fprintln(a.wrapper.in, "broken?")
+	if got := a.wrapper.line(); got != "open" {
+		t.Fatalf("A's broker %s before a second helper, want open", got)
+	}
+	second := slices.Concat([]string{"BOT_SESSIONS_SHARED_WANT=refused"}, a.env)
+	if r := ask(sharedOp{Op: "run", Stage: "helper", Env: second}); r.Err != "" {
+		t.Errorf("a second helper: %+v", r)
+	}
+	fmt.Fprintln(a.wrapper.in, "broken?")
+	if got := a.wrapper.line(); got != "broken" {
+		t.Errorf("A's broker %s after a second helper, want broken", got)
+	}
+	if r := ask(sharedOp{Op: "send", Name: "a", Line: invoke("refused", plan6, nil)}); r.Out != "ok" {
+		t.Errorf("A's approved command after a second helper: %+v", r)
+	}
+}
+
+// stageCmd runs the test binary at path as stage of TestSharedBroker.
+func stageCmd(path, dir, stage string, env []string) *exec.Cmd {
+	cmd := exec.Command(path, "-test.run", "^TestSharedBroker$")
+	cmd.Dir = dir
+	cmd.Env = slices.Concat(os.Environ(), []string{"BOT_SESSIONS_SHARED=" + stage}, env)
+	return cmd
 }
