@@ -30,13 +30,21 @@ type GH struct {
 	GraphQL func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error)
 }
 
-// command builds a gh command through g.Command, or else through gh on
-// PATH.
+// GHPathEnv names the environment variable that holds the real gh's path in
+// a session. The gh first on a session's PATH runs bot-sessions gh.
+const GHPathEnv = "BOT_SESSIONS_GH_PATH"
+
+// command builds a gh command through g.Command, or else through the gh in
+// GHPathEnv, or else through gh on PATH.
 func (g GH) command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	if g.Command != nil {
 		return g.Command(ctx, dir, args...)
 	}
-	cmd := exec.CommandContext(ctx, "gh", args...)
+	path := os.Getenv(GHPathEnv)
+	if path == "" {
+		path = "gh"
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = dir
 	return cmd
 }
@@ -144,6 +152,13 @@ func (g GH) Version() (version.Info, error) {
 // output to stdout and stderr.
 func (g GH) Stream(dir string, env []string, stdout, stderr io.Writer, args ...string) error {
 	_, err := g.run(context.Background(), call{dir: dir, env: env, stdout: stdout, stderr: stderr}, args...)
+	return err
+}
+
+// Pass runs gh in dir with the session's own credentials, and connects it
+// to stdin, stdout and stderr.
+func (g GH) Pass(dir string, stdin io.Reader, stdout, stderr io.Writer, args ...string) error {
+	_, err := g.run(context.Background(), call{dir: dir, stdin: stdin, stdout: stdout, stderr: stderr, session: true}, args...)
 	return err
 }
 

@@ -65,6 +65,34 @@ var missingGh = GH{Command: func(ctx context.Context, dir string, args ...string
 	return exec.CommandContext(ctx, "gh-does-not-exist", args...)
 }}
 
+func TestCommandUsesGHPathEnv(t *testing.T) {
+	t.Setenv(GHPathEnv, "")
+	if got := (GH{}).command(context.Background(), "", "issue", "view").Args; !slices.Equal(got, []string{"gh", "issue", "view"}) {
+		t.Errorf("without %s, args = %q, want gh issue view", GHPathEnv, got)
+	}
+	t.Setenv(GHPathEnv, os.Args[0])
+	t.Setenv("GH_TEST_HELPER", "1")
+	t.Setenv("GH_REPO", "")
+	out, err := (GH{}).Output("", nil, "issue", "view")
+	if want := "issue view GH_REPO="; err != nil || string(out) != want {
+		t.Errorf("with %s, Output = %q, %v, want %q", GHPathEnv, out, err, want)
+	}
+}
+
+func TestPass(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr strings.Builder
+	err := stubGh("GH_TOKEN=session").Pass("", strings.NewReader(""), &stdout, &stderr, "tokens")
+	if want := "GH_TOKEN=session GH_ENTERPRISE_TOKEN="; err != nil || stdout.String() != want {
+		t.Errorf("Pass = %q, %v, want %q without bot-sessions' token", stdout.String(), err, want)
+	}
+	err = stubGh().Pass("", nil, &stdout, &stderr, "fail")
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || stderr.String() != "HTTP 404: Not Found\n" {
+		t.Errorf("failing Pass = %v, stderr %q, want exit status 1 and gh's stderr", err, stderr.String())
+	}
+}
+
 func TestQuery(t *testing.T) {
 	t.Parallel()
 	g := stubGh()
