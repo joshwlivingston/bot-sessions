@@ -21,6 +21,12 @@ func TestIsolateIgnoresDeveloperGit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[bot-sessions]\n\tleak = global\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(home, ".config", "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".config", "git", "ignore"), []byte("leak.txt\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	system := filepath.Join(t.TempDir(), "gitconfig")
 	if err := os.WriteFile(system, []byte("[bot-sessions]\n\tleak = system\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -42,6 +48,12 @@ func TestIsolateIgnoresDeveloperGit(t *testing.T) {
 	if err != nil || got != "global" {
 		t.Fatalf("before isolate: git config --get bot-sessions.leak = %q, %v; want global", got, err)
 	}
+	if err := os.WriteFile(filepath.Join(other, "leak.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := gitOutput(t, other, "status", "--porcelain"); err != nil || got != "" {
+		t.Fatalf("before isolate: git status --porcelain = %q, %v; want empty output", got, err)
+	}
 
 	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
 	cleanup, err := isolate()
@@ -53,6 +65,12 @@ func TestIsolateIgnoresDeveloperGit(t *testing.T) {
 	repo := t.TempDir()
 	if _, err := gitOutput(t, repo, "init", "-q"); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "leak.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := gitOutput(t, repo, "status", "--porcelain"); err != nil || got != "?? leak.txt" {
+		t.Errorf("after isolate: git status --porcelain = %q, %v; want ?? leak.txt", got, err)
 	}
 	got, err = gitOutput(t, repo, "config", "--show-scope", "--get-all", "bot-sessions.leak")
 	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 || got != "" {

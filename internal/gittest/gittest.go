@@ -25,8 +25,9 @@ func Run(run func() int) int {
 	return run()
 }
 
-// isolate points git's global configuration at an empty file, turns off the
-// system configuration, and unsets the variables that name a repository.
+// isolate points git's global configuration at a file without the developer's
+// settings, turns off the system configuration, and unsets the variables that
+// name a repository.
 // Child processes inherit the environment, so the git that bot-sessions and
 // helper processes run is isolated too. HOME stays as it is, because it also
 // locates the Go cache and the roborev and Claude Code folders.
@@ -37,7 +38,11 @@ func isolate() (cleanup func(), err error) {
 	}
 	cleanup = func() { os.RemoveAll(dir) }
 	global := filepath.Join(dir, "gitconfig")
-	if err := os.WriteFile(global, nil, 0o644); err != nil {
+	// Without these settings, git reads the ignore and attributes files in
+	// the developer's XDG_CONFIG_HOME. The named files don't exist.
+	missing := filepath.ToSlash(filepath.Join(dir, "missing"))
+	config := fmt.Sprintf("[core]\n\texcludesFile = %s\n\tattributesFile = %s\n", missing, missing)
+	if err := os.WriteFile(global, []byte(config), 0o644); err != nil {
 		cleanup()
 		return nil, err
 	}
