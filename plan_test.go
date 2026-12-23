@@ -599,7 +599,7 @@ func TestPlanOptInYesWritesSettings(t *testing.T) {
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
 	stdout := planAsking(t, e, "14", "y\n")
-	if want := optInQuestion + claudeWrote; !strings.HasPrefix(stdout, want) {
+	if want := optInQuestion + claudeWrote(dir); !strings.HasPrefix(stdout, want) {
 		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
 	}
 	if settings, declined := optInState(t, dir); !settings || declined {
@@ -702,7 +702,7 @@ func TestPlanOptInCodexYesWritesFiles(t *testing.T) {
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
 	stdout := planAsking(t, e, "14", "y\n", "--agent", "codex")
-	if want := codexOptInQuestion + "wrote .codex/config.toml; review and commit it\nwrote .codex/hooks.json; review and commit it\n" + codexTrustSteps; !strings.HasPrefix(stdout, want) {
+	if want := codexOptInQuestion + "wrote .codex/config.toml in " + dir + "; review and commit it\nwrote .codex/hooks.json in " + dir + "; review and commit it\n" + codexTrustSteps; !strings.HasPrefix(stdout, want) {
 		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
 	}
 	if strings.Contains(planAsking(t, e, "16", "y\n", "--agent", "codex"), codexOptInQuestion) {

@@ -623,7 +623,7 @@ func (e *env) offerOptIn(root string, a agent.Agent, stdout io.Writer) error {
 		if err := writeFiles(root, files); err != nil {
 			return err
 		}
-		printOptIn(stdout, a, files)
+		printOptIn(stdout, a, root, files)
 		return nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
