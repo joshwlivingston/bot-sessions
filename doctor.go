@@ -122,9 +122,17 @@ func (e *env) printRepository(w io.Writer) {
 	}
 	root = filepath.FromSlash(root)
 	fmt.Fprintf(w, "repository: %s\n", root)
-	if !e.samePath(e.dir, root) {
+	if e.belowRoot() {
 		fmt.Fprintf(w, "folder: %s\n", e.dir)
 	}
+}
+
+// belowRoot reports whether the working folder sits below its repository's
+// root. git answers instead of a path comparison, because git resolves
+// symlinks and short names in the root that the working folder may keep.
+func (e *env) belowRoot() bool {
+	prefix, err := e.git.Output(e.dir, "rev-parse", "--show-prefix")
+	return err == nil && prefix != ""
 }
 
 const (
