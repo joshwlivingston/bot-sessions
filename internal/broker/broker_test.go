@@ -41,7 +41,7 @@ var (
 func TestOneUse(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	b := &Broker{agent: helped, mode: "build", commands: testCommands, tickets: map[string]*ticket{}}
+	b := &Broker{agent: helped, mode: "build", worktree: dir, commands: testCommands, tickets: map[string]*ticket{}}
 	a := approval.Action{Dir: dir, Args: []string{"build", "4"}}
 	helper := runner.Process{PID: 17, Start: 231}
 	peer := runner.Process{PID: 21, Start: 232}
@@ -67,7 +67,7 @@ func TestOneUse(t *testing.T) {
 	if b.consume(changed, lineage, true).OK || b.consume(moved, lineage, true).OK {
 		t.Fatal("accepted changed arguments or another folder")
 	}
-	if got := b.consume(invoke, lineage, true); got.Action == nil || got.Mode != "build" || b.consume(invoke, lineage, true).OK {
+	if got := b.consume(invoke, lineage, true); got.Action == nil || got.Mode != "build" || got.Worktree != dir || b.consume(invoke, lineage, true).OK {
 		t.Fatalf("missing or reusable approval: %+v", got)
 	}
 	ref := grant()
@@ -104,12 +104,12 @@ func TestDryRunWithoutTicket(t *testing.T) {
 func TestBranchBuildTicket(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	b := &Broker{agent: helped, mode: "build", commands: testCommands, tickets: map[string]*ticket{}}
+	b := &Broker{agent: helped, mode: "build", worktree: dir, commands: testCommands, tickets: map[string]*ticket{}}
 	helper := runner.Process{PID: 17, Start: 231}
 	lineage := []runner.Process{{PID: 21, Start: 232}, helper}
 	draft := Request{Role: "invoke", Dir: dir, Args: []string{"draft", "x"}}
-	if !b.consume(draft, lineage, true).OK {
-		t.Fatal("the installed bot-sessions needs a ticket for draft in a build session")
+	if got := b.consume(draft, lineage, true); !got.OK || got.Worktree != dir {
+		t.Fatalf("the installed bot-sessions running draft in a build session = %+v, want OK with worktree %s", got, dir)
 	}
 	if b.consume(draft, lineage, false).OK {
 		t.Fatal("a branch build ran draft without a ticket")
@@ -168,7 +168,7 @@ func TestBranchBuild(t *testing.T) {
 		}
 		return
 	}
-	b, err := NewBroker(stub{name: "claude"}, "build", os.Args[0], testCommands)
+	b, err := NewBroker(stub{name: "claude"}, "build", "", os.Args[0], testCommands)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +361,7 @@ func TestHelperProcess(t *testing.T) {
 		return
 	}
 	dir := t.TempDir()
-	b, err := NewBroker(helped, "build", os.Args[0], testCommands)
+	b, err := NewBroker(helped, "build", "", os.Args[0], testCommands)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -657,7 +657,7 @@ func TestSharedBroker(t *testing.T) {
 		} else if _, err := fmt.Sscan(os.Getenv("BOT_SESSIONS_SHARED_SERVER"), &server); err != nil {
 			t.Fatal(err)
 		}
-		b, err := NewBroker(helped, "build", os.Args[0], testCommands)
+		b, err := NewBroker(helped, "build", "", os.Args[0], testCommands)
 		if err != nil {
 			t.Fatal(err)
 		}

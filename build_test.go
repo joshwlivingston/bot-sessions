@@ -118,7 +118,7 @@ func TestBuildLeavesFiles(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"no recorded plan session", []string{"18"}, "#18 has no recorded plan session\n"},
+		{"no recorded plan session", []string{"18"}, "#18 has no recorded plan session or saved plan\nno plan session is ready to continue\n"},
 		{"no draft", []string{"14"}, "#14's plan session has shown no plan yet: plans/14.draft.md is missing\n#14 is still planning: plans/14.md is missing\nno plan session is ready to continue\n"},
 	}
 	for _, tt := range tests {
@@ -152,6 +152,73 @@ func TestBuildSavedPlan(t *testing.T) {
 	if got, want := prompts(*argvs), "build 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
+}
+
+func TestBuildSavedPlanWithoutSession(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, prompts, want string
+		changed             time.Duration
+	}{
+		{"current", "build 14", "", -time.Hour},
+		{"stale", "", "#14 is still planning: its plan is older than the issue's last change\nno plan session is ready to continue\n", time.Hour},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := newStartRepo(t)
+			e := testEnv(t, dir)
+			argvs := fakeStart(t, e, "windows")
+			writeRendered(t, dir, 14, planFile(14), "Plan")
+			setChanged(t, e, time.Now().Add(tt.changed), nil)
+			code, stdout, stderr := runBuildCode(e, "14")
+			if code != 0 || strings.Contains(stdout, "no recorded plan session") {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and a build without the missing session line", code, stdout, stderr)
+			}
+			if tt.want != "" && stdout != tt.want {
+				t.Errorf("stdout = %q, want %q", stdout, tt.want)
+			}
+			if got := prompts(*argvs); got != tt.prompts {
+				t.Errorf("prompts = %q, want %q", got, tt.prompts)
+			}
+		})
+	}
+}
+
+func TestBuildWithoutSessionChecksAgentAndWritesAuto(t *testing.T) {
+	t.Parallel()
+	saved := func(t *testing.T) (*env, string, *[][]string) {
+		dir := newStartRepo(t)
+		e := testEnv(t, dir)
+		argvs := fakeStart(t, e, "windows")
+		writeRendered(t, dir, 14, planFile(14), "Plan")
+		setChanged(t, e, time.Now().Add(-time.Hour), nil)
+		return e, dir, argvs
+	}
+	t.Run("missing agent", func(t *testing.T) {
+		t.Parallel()
+		e, _, argvs := saved(t)
+		e.lookPath = missingTool("codex")
+		code, _, stderr := runBuildCode(e, "14", "--agent", "codex")
+		if code != 1 || !strings.Contains(stderr, "codex is not installed") {
+			t.Errorf("exit code = %d, stderr = %q, want 1 and codex named as missing", code, stderr)
+		}
+		if len(*argvs) != 0 {
+			t.Errorf("commands = %q, want none", *argvs)
+		}
+	})
+	t.Run("auto", func(t *testing.T) {
+		t.Parallel()
+		e, dir, argvs := saved(t)
+		if code, _, stderr := runBuildCode(e, "14", "--auto", "merge"); code != 0 {
+			t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+		}
+		if got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(autoFile(14)))); err != nil || string(got) != "merge\n" {
+			t.Errorf("%s = %q, %v, want %q", autoFile(14), got, err, "merge\n")
+		}
+		if got, want := prompts(*argvs), "build 14"; got != want {
+			t.Errorf("prompts = %q, want %q", got, want)
+		}
+	})
 }
 
 func TestBuildRejectsArguments(t *testing.T) {
@@ -382,7 +449,7 @@ func TestBuildSessionsSkipsBuildAndClosingSessions(t *testing.T) {
 		code, stdout, stderr := runBuildSessions(e, args...)
 		want := "no plan session is ready to continue\n"
 		if args[0] != "--all" {
-			want = "#12 has a build session\n#14's plan session is closing\n#18 has no recorded plan session\n" + want
+			want = "#12 has a build session\n#14's plan session is closing\n#18 has no recorded plan session or saved plan\n" + want
 		}
 		if code != 0 || stdout != want {
 			t.Errorf("%v: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", args, code, stdout, stderr, want)

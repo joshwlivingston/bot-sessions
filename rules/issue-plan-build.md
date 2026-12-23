@@ -13,7 +13,7 @@ Each session ends with the command that opens the next step. The session shows t
     - Send each unlinked finding to its own `bot-sessions draft` session.
     - Write each title, label and body as [Issues](#issues) describes.
     - Before showing the drafts, ask each question about [behavior or product](#issues) with a [question that keeps the turn going](#questions-that-keep-the-turn-going). Write each answer into the desired outcome or the acceptance criteria.
-    - Check dependencies as [Choosing the next issue](#checklists) describes. Pass each blocker that [Issues](#issues) names with `--blocked-by <n>`, and the parent with `--parent <n>`. When an existing issue depends on a new one, add the blocker after filing, with the `gh api` command in [Issues](#issues).
+    - Check dependencies as [Choosing the next issue](#checklists) describes. Pass each blocker that [Issues](#issues) names with `--blocked-by <n>`, and the parent with `--parent <n>`. When an existing issue depends on a new one, add the blocker after filing, with the `bot-sessions gh api` command in [Issues](#issues).
     - Run the [Before presenting an issue](#checklists) checklist for each issue.
     - After the last answer, save each body in a file outside the repository. File each blocker and each parent before the issues that depend on it, with one `bot-sessions issue` per issue, each run with the [run tool](#the-run-tool). Pass the numbers that earlier commands printed with `--blocked-by` and `--parent`.
     - Show each draft as [Who does what](#who-does-what) describes, and run its `bot-sessions issue` without waiting for a reply.
@@ -23,7 +23,7 @@ Each session ends with the command that opens the next step. The session shows t
         - Don't plan the issues.
 3. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.
-    - If `plans/N.md` already exists, compare it with #N as it is now, and revise `plans/N.json`.
+    - When #N changed after `plans/N.md` was saved, the session's first prompt lists each change. Check each listed change against the plan. Revise `plans/N.json` for each change that affects the plan, and name each change that leaves the plan as it is. When `plans/N.md` exists and the first prompt lacks the list, compare the plan with #N as it is now, and revise `plans/N.json`.
     - A plan session that `restart` opened has a reason in its first prompt. It revises `plans/N.json` for that reason. After `replan`, `plans/N.md` and `plans/N.json` are gone, and the session writes a new plan.
     - If [Choosing the next issue](#checklists) would skip #N, name the dependency. If the dependency isn't recorded as a blocker, show the blocker's draft and add it, as [Drafts and writes](#drafts-and-writes) describes. Then stop.
     - If an answer would change the plan, ask and wait.

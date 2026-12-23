@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/spf13/cobra"
 )
 
@@ -44,32 +45,26 @@ func prReviewRef(sha string) string {
 	return prReviewPrefix + sha
 }
 
-// defaultListBranchPRs returns the open pull requests whose head is branch,
-// in the upstream remote's repository.
+// defaultListBranchPRs reads from the local copy the open pull requests
+// whose head is branch in the push remote's repository, in the upstream
+// remote's repository.
 func defaultListBranchPRs(e *env, root, remote, branch string) ([]gh.BranchPR, error) {
-	_, repo, err := e.ghRepo(e, root, remote)
-	if err != nil {
-		return nil, err
-	}
-	_, nwo, err := e.remoteGitHubRepo(root, remote)
-	if err != nil {
-		return nil, err
-	}
 	_, pushNWO, err := e.remoteGitHubRepo(root, e.pushRemote(root))
 	if err != nil {
 		return nil, err
 	}
 	owner, _, _ := strings.Cut(pushNWO, "/")
-	return e.gh.BranchPRs(root, repo, branch, nwo, owner)
+	return withCopy(e, root, remote, func(db *ghcopy.DB, r ghcopy.Repo) ([]gh.BranchPR, error) {
+		return db.BranchPRs(r, branch, owner)
+	})
 }
 
-// defaultFetchIssueTexts reads each issue's title, body and comments.
+// defaultFetchIssueTexts reads each issue's title, body and comments from
+// the local copy.
 func defaultFetchIssueTexts(e *env, root, remote string, issues []int) ([]gh.IssueThread, error) {
-	_, repo, err := e.ghRepo(e, root, remote)
-	if err != nil {
-		return nil, err
-	}
-	return e.gh.IssueThreads(root, repo, issues)
+	return withNumbers(e, root, remote, issues, func(db *ghcopy.DB, r ghcopy.Repo) ([]gh.IssueThread, error) {
+		return db.IssueThreads(r, issues)
+	})
 }
 
 // defaultEnqueueRun queues prompt as a roborev task labeled label, from dir,

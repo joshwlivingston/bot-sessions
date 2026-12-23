@@ -4,9 +4,11 @@
 package approval
 
 import (
+	"os"
 	"runtime"
 
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -69,5 +71,14 @@ func (c Command) Protected(name string, args []string, mode string, skip bool) b
 	if name == ShowCommand && len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
 		return false
 	}
-	return !c.NoApproval || name == "review-gate" && skip || name == "draft" && mode == session.SetupMode
+	var rest []string
+	if len(args) > 0 {
+		rest = args[1:]
+	}
+	// An auto list on a draft's issues would let a session give them
+	// unprompted commands, such as merge.
+	autoList := name == "draft" && hasFlag(rest, "--auto") || name == "test" && hasFlag(rest, "--draft-auto")
+	// A gh read runs in the shell, as gh does.
+	ghWrite := name == "gh" && gh.ParseWrite(rest, os.Getenv("GH_REPO")).IsWrite
+	return !c.NoApproval || name == "review-gate" && skip || name == "draft" && mode == session.SetupMode || autoList || ghWrite
 }

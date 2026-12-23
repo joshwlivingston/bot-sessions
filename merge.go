@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/cobra"
 )
@@ -66,6 +66,10 @@ func (sel selection) mergeNumbers() []int {
 func (e *env) merge(numbers []int, skipChecks []string, stdout, stderr io.Writer) int {
 	root, remote, err := e.endRemote()
 	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions merge: %v\n", err)
+		return 1
+	}
+	if err := e.checkCopy(e, root, remote); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions merge: %v\n", err)
 		return 1
 	}
@@ -131,12 +135,27 @@ func (e *env) merge(numbers []int, skipChecks []string, stdout, stderr io.Writer
 		fmt.Fprintln(stderr, "bot-sessions merge: merged nothing")
 		return 1
 	}
+	// The copy reads each pull request and the issues that it closes after
+	// the merges, whether they succeed or fail.
+	touched := append(slices.Clone(prs), numbers...)
+	if closings, err := e.fetchNumbers(e, root, remote, prs); err == nil {
+		for _, issues := range closings {
+			touched = append(touched, issues...)
+		}
+	}
+	defer e.afterWrite(stderr, "merge", root, []copyTarget{{numbers: touched}})
 	for i, pr := range prs {
 		for _, c := range skipped[pr] {
 			fmt.Fprintf(stdout, "PR #%d: skipping failed CI check %s\n", pr, c.Name)
 		}
 		fmt.Fprintf(stdout, "merging PR #%d\n", pr)
-		if err := e.mergePR(e, root, remote, pr, heads[pr].SHA, stdout, stderr); err != nil {
+		err := e.mergePR(e, root, remote, pr, heads[pr].SHA, stdout, stderr)
+		// A session that a later step of the batch opens starts from the
+		// merged branch.
+		if e.batch != nil {
+			e.batch.bases = nil
+		}
+		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions merge: PR #%d: %v\n", pr, err)
 			fmt.Fprintf(stderr, "bot-sessions merge: left unmerged: %s\n", refs(prs[i:]))
 			return 1
@@ -278,14 +297,12 @@ func refs(numbers []int) string {
 	return strings.Join(names, ", ")
 }
 
-// defaultFetchMergeTargets asks GitHub what each number names. A number that names
-// nothing is left out.
+// defaultFetchMergeTargets reads from the local copy what each number
+// names. A number that names nothing is left out.
 func defaultFetchMergeTargets(e *env, root, remote string, numbers []int) (map[int]gh.MergeTarget, error) {
-	host, repo, err := e.ghRepo(e, root, remote)
-	if err != nil {
-		return nil, err
-	}
-	return e.gh.MergeTargets(context.Background(), host, repo, numbers)
+	return withNumbers(e, root, remote, numbers, func(db *ghcopy.DB, r ghcopy.Repo) (map[int]gh.MergeTarget, error) {
+		return db.MergeTargets(r, numbers)
+	})
 }
 
 // defaultMergePR squash-merges pull request pr in the upstream remote's

@@ -120,9 +120,11 @@ func TestApprovalDeclarations(t *testing.T) {
 		"completion":    {NoApproval: true},
 		"doctor":        {NoApproval: true},
 		"draft":         {NoApproval: true},
+		"gh":            {NoApproval: true},
 		"help":          {NoApproval: true},
 		"interrupt":     {NoApproval: true},
 		"opt-in":        {NoApproval: true},
+		"refresh":       {NoApproval: true},
 		"render-plan":   {NoApproval: true},
 		"review-branch": {NoApproval: true},
 		"review-gate":   {NoApproval: true},
@@ -222,6 +224,56 @@ func TestQueuePollerSkipsBroker(t *testing.T) {
 		if err := e.checkApproval(cmd); !errors.Is(err, tc.want) {
 			t.Errorf("%v: error %v, want %v", tc.args, err, tc.want)
 		}
+	}
+}
+
+func TestAutoListNeedsRunTool(t *testing.T) {
+	// A session's endpoint without a reachable broker refuses each command
+	// that asks.
+	t.Setenv(runner.AgentEnv, "missing")
+	e := testEnv(t, t.TempDir())
+	for _, tc := range []struct {
+		args []string
+		want error
+	}{
+		{[]string{"test", "--draft", "--draft-auto", "merge"}, broker.ErrApproval},
+		{[]string{"test", "--draft"}, nil},
+		{[]string{"draft", "--auto=merge", "x"}, broker.ErrApproval},
+		{[]string{"draft", "x"}, nil},
+	} {
+		cmd, rest, err := newRootCmd(e, io.Discard, io.Discard).Find(tc.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.ParseFlags(rest); err != nil {
+			t.Fatal(err)
+		}
+		e.runArgs = tc.args
+		if err := e.checkApproval(cmd); !errors.Is(err, tc.want) {
+			t.Errorf("%v: error %v, want %v", tc.args, err, tc.want)
+		}
+	}
+}
+
+func TestGhWriteNeedsRunTool(t *testing.T) {
+	// A session's endpoint without a reachable broker refuses each command
+	// that asks.
+	t.Setenv(runner.AgentEnv, "missing")
+	e := testEnv(t, t.TempDir())
+	calls := stubGhCommand(e, "done", false)
+	code, _, stderr := runGhArgs(e, "issue close 12")
+	if want := "run bot-sessions gh issue close 12 with the run tool of the bot-sessions MCP server"; code == 0 || !strings.Contains(stderr, broker.ErrApproval.Error()) || !strings.Contains(stderr, want) {
+		t.Errorf("gh issue close 12: exit code = %d, stderr = %q, want a refusal that names %q", code, stderr, want)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("gh issue close 12: gh ran %q, want no run", *calls)
+	}
+	var stderr2 bytes.Buffer
+	if code := e.run([]string{"gh", "issue", "comment", "12", "--body", "two words"}, io.Discard, &stderr2); code == 0 || !strings.Contains(stderr2.String(), "run bot-sessions gh issue comment 12 --body \"two words\" with the run tool") {
+		t.Errorf("gh issue comment with a quoted body: exit code = %d, stderr = %q, want the command line quoted", code, stderr2.String())
+	}
+	if code, stdout, stderr := runGhArgs(e, "issue view 12"); code != 0 || stdout != "done\n" || len(*calls) != 1 {
+		t.Errorf("gh issue view 12: exit code = %d, stdout = %q, stderr = %q, want gh's output", code, stdout, stderr)
 	}
 }
 

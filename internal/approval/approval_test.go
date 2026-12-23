@@ -72,6 +72,7 @@ var testCommands = Commands{
 	"completion":    {NoApproval: true},
 	"doctor":        {NoApproval: true},
 	"draft":         {NoApproval: true},
+	"gh":            {NoApproval: true},
 	"help":          {NoApproval: true},
 	"interrupt":     {NoApproval: true},
 	"opt-in":        {NoApproval: true},
@@ -125,6 +126,20 @@ func TestProtected(t *testing.T) {
 		{[]string{"--dry-run", "--frob", "42"}, true},
 	} {
 		if got := testCommands[""].Protected("", tc.args, "build", false); got != tc.want {
+			t.Errorf("Protected(%q) = %v, want %v", tc.args, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"draft", "--auto", "plan", "m"}, true},
+		{[]string{"draft", "--auto=plan", "m"}, true},
+		{[]string{"draft", "m"}, false},
+		{[]string{"test", "--draft", "--draft-auto", "plan"}, true},
+		{[]string{"test", "--draft"}, false},
+	} {
+		if got := (Command{NoApproval: true}).Protected(tc.args[0], tc.args, "build", false); got != tc.want {
 			t.Errorf("Protected(%q) = %v, want %v", tc.args, got, tc.want)
 		}
 	}

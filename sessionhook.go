@@ -14,6 +14,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
@@ -211,10 +212,12 @@ func handOffReason(blocks []string) string {
 	return b.String()
 }
 
-// defaultMergedPR reports whether a merged pull request has the branch as
-// its head.
+// defaultMergedPR reads from the local copy whether a merged pull request
+// in the upstream remote's repository has the branch as its head.
 func defaultMergedPR(e *env, dir, branch string) (bool, error) {
-	return e.gh.MergedPR(dir, branch)
+	return withCopy(e, dir, e.upstreamRemote(dir), func(db *ghcopy.DB, r ghcopy.Repo) (bool, error) {
+		return db.MergedPR(r, branch)
+	})
 }
 
 // turnEndsDone reports whether the turn's last message hands the session

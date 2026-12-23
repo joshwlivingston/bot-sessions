@@ -1,0 +1,23 @@
+keep the local copy of GitHub that bot-sessions reads current
+
+bot-sessions reads issues, pull requests and CI checks from a local copy of GitHub instead of the network. The copy is one database for the account, bot-sessions.db in the bot-sessions folder of the user's cache folder, and every clone of every repository shares it.
+
+refresh adds this clone's repository to the copy, refreshes the copy once in the terminal, and starts the background refresh when it is not running. The background refresh asks GitHub every 2 minutes, or at the interval that --interval saved, whether each repository's issues, pull requests and CI runs changed, and reads only what changed. It runs until refresh --stop or until the computer restarts. Each read starts it again when it is not running, and the first read of a repository waits until the copy holds it. It writes its output and errors to refresh.log, next to the database.
+
+--interval DURATION sets how long the background refresh waits between its passes. DURATION is a Go duration, such as 30s, 2m or 1h30m. The copy keeps the interval, and a running refresh uses it after its current wait.
+
+With --stop, refresh stops the background refresh, and the copy stays as it is.
+
+With --log, refresh prints the background refresh's log.
+
+Usage:
+  bot-sessions refresh [--interval DURATION | --stop | --log]
+
+Flags:
+  -h, --help                help for refresh
+      --interval DURATION   wait DURATION between the background refresh's passes, such as 30s, 2m or 1h30m; the local copy keeps it (default 2m0s)
+      --log                 print the background refresh's log
+      --stop                stop the background refresh, and leave the local copy as it is
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

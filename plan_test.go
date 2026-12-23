@@ -15,6 +15,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -246,14 +247,13 @@ func TestDefaultFetchUnlabeled(t *testing.T) {
 	} {
 		e := testEnv(t, t.TempDir())
 		e.ghRepo = func(*env, string, string) (string, string, error) { return tt.host, tt.repo, nil }
-		e.gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
-			return []byte(`{"data":{"repository":{"nameWithOwner":"x/y",` +
-				`"n1":{"__typename":"Issue","state":"OPEN","labels":{"nodes":[{"name":"bot-sessions"}]}},` +
-				`"n2":{"__typename":"Issue","state":"OPEN","labels":{"nodes":[{"name":"Bot-Sessions"}]}},` +
-				`"n3":{"__typename":"Issue","state":"OPEN","labels":{"nodes":[{"name":"bug"}]}},` +
-				`"n4":{"__typename":"Issue","state":"CLOSED","labels":{"nodes":[]}},` +
-				`"n5":{"__typename":"PullRequest","state":"OPEN"}}}}`), nil
-		}
+		fillCopy(t, e, ghcopy.Repo{Host: tt.host, Name: "o/r"},
+			ghcopy.Item{Number: 1, State: "OPEN", Labels: []string{"bot-sessions"}},
+			ghcopy.Item{Number: 2, State: "OPEN", Labels: []string{"Bot-Sessions"}},
+			ghcopy.Item{Number: 3, State: "OPEN", Labels: []string{"bug"}},
+			ghcopy.Item{Number: 4, State: "CLOSED"},
+			ghcopy.Item{Number: 5, IsPR: true, State: "OPEN"},
+		)
 		unlabeled, repo, err := defaultFetchUnlabeled(e, "", "", []int{1, 2, 3, 4, 5})
 		if err != nil || !slices.Equal(unlabeled, []int{3}) || repo != tt.want {
 			t.Errorf("defaultFetchUnlabeled = %v, %q, %v, want [3], %s and no error", unlabeled, repo, err, tt.want)
@@ -794,11 +794,11 @@ func TestPlanAgentArgs(t *testing.T) {
 	if len(*argvs) != 2 {
 		t.Fatalf("commands = %q, want two", *argvs)
 	}
-	if got, want := claudeFlags((*argvs)[0]), "--model opus"; got != want {
+	if got, want := claudeFlags((*argvs)[0]), "--permission-mode auto --model opus"; got != want {
 		t.Errorf("flags for plan 14 = %q, want %q", got, want)
 	}
-	if got := claudeFlags((*argvs)[1]); got != "" {
-		t.Errorf("flags for the later plan 12 = %q, want none", got)
+	if got, want := claudeFlags((*argvs)[1]), "--permission-mode auto"; got != want {
+		t.Errorf("flags for the later plan 12 = %q, want %q", got, want)
 	}
 }
 
@@ -887,5 +887,76 @@ func TestInvalidStoredAgent(t *testing.T) {
 	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{14}}))
 	if code, _, stderr := runPlanCode(e, "14"); code == 0 || !strings.Contains(stderr, "unknown agent \"other\"; choose claude or codex") || len(*tabs) != 0 {
 		t.Fatalf("stderr %q, tabs %q", stderr, *tabs)
+	}
+}
+
+func TestPlanListsChangesAfterSavedPlan(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	saved := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	planSavedAt(t, dir, 12, saved)
+	var since time.Time
+	e.fetchChanges = func(_ *env, _, _ string, n int, at time.Time) ([]gh.Change, error) {
+		since = at
+		return []gh.Change{
+			{Kind: "label added", At: saved.Add(time.Hour), Subject: "bug"},
+			{Kind: "body edited", At: saved.Add(2 * time.Hour)},
+			{Kind: "mentioned in", At: saved.Add(3 * time.Hour), Subject: "pull request #30"},
+		}, nil
+	}
+	if code, _, stderr := runPlanCode(e, "12"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !since.Equal(saved) {
+		t.Errorf("changes since %v, want %v", since, saved)
+	}
+	argv := (*argvs)[0]
+	i := slices.Index(argv, "--prompt-file")
+	if i < 0 {
+		t.Fatalf("tab command = %q, want --prompt-file", argv)
+	}
+	assertGolden(t, "plan-changes-prompt", readFile(t, argv[i+1]))
+}
+
+func TestPlanWithoutSavedPlanSkipsChanges(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	e.fetchChanges = func(*env, string, string, int, time.Time) ([]gh.Change, error) {
+		t.Error("fetchChanges ran for an issue without a saved plan")
+		return nil, nil
+	}
+	if code, _, stderr := runPlanCode(e, "12"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 12"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	if slices.Contains((*argvs)[0], "--prompt-file") {
+		t.Errorf("tab command = %q, want it without --prompt-file", (*argvs)[0])
+	}
+}
+
+func TestPlanOpensWhenChangesFail(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	planSavedAt(t, dir, 12, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC))
+	e.fetchChanges = func(*env, string, string, int, time.Time) ([]gh.Change, error) {
+		return nil, errors.New("gh api graphql: HTTP 502")
+	}
+	code, stdout, stderr := runPlanCode(e, "12")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "#12: the first prompt lacks the changes after the saved plan, because reading them failed: gh api graphql: HTTP 502\n"; !strings.HasPrefix(stdout, want) {
+		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+	}
+	if got, want := prompts(*argvs), "plan 12"; got != want || slices.Contains((*argvs)[0], "--prompt-file") {
+		t.Errorf("prompts = %q, tab command = %q, want %q without --prompt-file", got, (*argvs)[0], want)
 	}
 }

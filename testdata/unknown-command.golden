@@ -10,6 +10,7 @@ Available Commands:
   doctor        check the tools that bot-sessions needs, and how to fix them
   draft         open a session that drafts an issue, or a set of linked issues, from a message and files them
   end           close each issue's sessions and remove their worktrees
+  gh            run gh, and update the local copy with each issue and pull request that a write touched
   help          Help about any command
   issue         file an issue with its labels, blockers and parent
   merge         squash-merge each pull request, or the open pull request that closes each issue
@@ -17,6 +18,7 @@ Available Commands:
   plan          open a plan session for each issue, or for the issues a pull request closes
   prune         close each closed issue's sessions, remove their worktrees, and drop git's entries for deleted worktrees
   queue         keep a list of blocked issues, and run each one's next step when its blockers close
+  refresh       keep the local copy of GitHub that bot-sessions reads current
   release       cut, tag and push a release, one stage each run
   render-plan   check issue N's plan form and render it as the plan draft
   replan        start each issue over in a new plan session, and close the old session

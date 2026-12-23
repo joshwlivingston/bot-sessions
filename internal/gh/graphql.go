@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -122,192 +121,18 @@ type MergeTarget struct {
 
 const refFields = `number state repository { nameWithOwner }`
 
-// changeItemTypes are the timeline's item types that change an issue.
+// changeItemTypes are the timeline's item types that change an issue. Every
+// change counts, including a mention from another issue, pull request or
+// commit, because a plan session checks each one against the plan.
 // ISSUE_COMMENT is left out, because comments(last: 100) reads comments.
-// Mentions, subscriptions and references are left out, because another
-// issue or comment causes them without a change to this issue.
-const changeItemTypes = `ADDED_TO_PROJECT_EVENT ADDED_TO_PROJECT_V2_EVENT ASSIGNED_EVENT CLOSED_EVENT COMMENT_DELETED_EVENT CONNECTED_EVENT CONVERTED_FROM_DRAFT_EVENT CONVERTED_NOTE_TO_ISSUE_EVENT CONVERTED_TO_DISCUSSION_EVENT DEMILESTONED_EVENT DISCONNECTED_EVENT LABELED_EVENT LOCKED_EVENT MARKED_AS_DUPLICATE_EVENT MILESTONED_EVENT MOVED_COLUMNS_IN_PROJECT_EVENT PINNED_EVENT PROJECT_V2_ITEM_STATUS_CHANGED_EVENT REMOVED_FROM_PROJECT_EVENT REMOVED_FROM_PROJECT_V2_EVENT RENAMED_TITLE_EVENT REOPENED_EVENT TRANSFERRED_EVENT UNASSIGNED_EVENT UNLABELED_EVENT UNLOCKED_EVENT USER_BLOCKED_EVENT UNMARKED_AS_DUPLICATE_EVENT UNPINNED_EVENT ISSUE_COMMENT_PINNED_EVENT ISSUE_COMMENT_UNPINNED_EVENT ISSUE_TYPE_ADDED_EVENT ISSUE_TYPE_REMOVED_EVENT ISSUE_TYPE_CHANGED_EVENT ISSUE_FIELD_ADDED_EVENT ISSUE_FIELD_REMOVED_EVENT ISSUE_FIELD_CHANGED_EVENT SUB_ISSUE_ADDED_EVENT SUB_ISSUE_REMOVED_EVENT PARENT_ISSUE_ADDED_EVENT PARENT_ISSUE_REMOVED_EVENT BLOCKED_BY_ADDED_EVENT BLOCKING_ADDED_EVENT BLOCKED_BY_REMOVED_EVENT BLOCKING_REMOVED_EVENT`
-
-// changeFields read ChangeTimes. The filtered timeline's updatedAt skips
-// comments, which comments(last: 100) reads.
-const changeFields = `lastEditedAt comments(last: 100) { nodes { createdAt lastEditedAt } } timelineItems(last: 1, itemTypes: [` + changeItemTypes + `]) { updatedAt }`
-
-const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
-  repository(owner: $owner, name: $name) {
-    nameWithOwner
-    issues(states: OPEN, first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        number title ` + changeFields + `
-        parent { ` + refFields + ` }
-        blockedBy(first: 50) { nodes { ` + refFields + ` } }
-        subIssues(first: 100) { nodes { ` + refFields + ` } }
-        labels(first: 20, orderBy: {field: NAME, direction: ASC}) { nodes { name } }
-      }
-    }
-    pullRequests(states: OPEN, first: 100) {
-      nodes { number closingIssuesReferences(first: 50) { nodes { ` + refFields + ` } } }
-    }
-  }
-}`
-
-type repoResponse struct {
-	Data struct {
-		Repository struct {
-			NameWithOwner string `json:"nameWithOwner"`
-			Issues        struct {
-				PageInfo struct {
-					HasNextPage bool   `json:"hasNextPage"`
-					EndCursor   string `json:"endCursor"`
-				} `json:"pageInfo"`
-				Nodes []Issue `json:"nodes"`
-			} `json:"issues"`
-			PullRequests struct {
-				Nodes []PR `json:"nodes"`
-			} `json:"pullRequests"`
-		} `json:"repository"`
-	} `json:"data"`
-}
-
-// OpenWork reads repo's open issues, page by page, and its open pull
-// requests.
-func (g GH) OpenWork(ctx context.Context, host, repo string) (Repo, error) {
-	var r Repo
-	cursor := ""
-	for {
-		var vars map[string]string
-		if cursor != "" {
-			vars = map[string]string{"cursor": cursor}
-		}
-		out, err := g.Query(ctx, host, repo, repoQuery, vars)
-		if err != nil {
-			return Repo{}, err
-		}
-		var resp repoResponse
-		if err := json.Unmarshal(out, &resp); err != nil {
-			return Repo{}, fmt.Errorf("reading the gh api graphql output: %v", err)
-		}
-		page := resp.Data.Repository
-		if cursor == "" {
-			r.Name = page.NameWithOwner
-			r.PRs = page.PullRequests.Nodes
-		}
-		r.Issues = append(r.Issues, page.Issues.Nodes...)
-		if !page.Issues.PageInfo.HasNextPage {
-			return r, nil
-		}
-		cursor = page.Issues.PageInfo.EndCursor
-	}
-}
+// Subscriptions are left out, because they change who gets notified and
+// leave the issue as it is.
+const changeItemTypes = `ADDED_TO_PROJECT_EVENT ADDED_TO_PROJECT_V2_EVENT ASSIGNED_EVENT CLOSED_EVENT COMMENT_DELETED_EVENT CONNECTED_EVENT CONVERTED_FROM_DRAFT_EVENT CONVERTED_NOTE_TO_ISSUE_EVENT CONVERTED_TO_DISCUSSION_EVENT DEMILESTONED_EVENT DISCONNECTED_EVENT LABELED_EVENT LOCKED_EVENT MARKED_AS_DUPLICATE_EVENT MILESTONED_EVENT MOVED_COLUMNS_IN_PROJECT_EVENT PINNED_EVENT PROJECT_V2_ITEM_STATUS_CHANGED_EVENT REMOVED_FROM_PROJECT_EVENT REMOVED_FROM_PROJECT_V2_EVENT RENAMED_TITLE_EVENT REOPENED_EVENT TRANSFERRED_EVENT UNASSIGNED_EVENT UNLABELED_EVENT UNLOCKED_EVENT USER_BLOCKED_EVENT UNMARKED_AS_DUPLICATE_EVENT UNPINNED_EVENT ISSUE_COMMENT_PINNED_EVENT ISSUE_COMMENT_UNPINNED_EVENT ISSUE_TYPE_ADDED_EVENT ISSUE_TYPE_REMOVED_EVENT ISSUE_TYPE_CHANGED_EVENT ISSUE_FIELD_ADDED_EVENT ISSUE_FIELD_REMOVED_EVENT ISSUE_FIELD_CHANGED_EVENT SUB_ISSUE_ADDED_EVENT SUB_ISSUE_REMOVED_EVENT PARENT_ISSUE_ADDED_EVENT PARENT_ISSUE_REMOVED_EVENT BLOCKED_BY_ADDED_EVENT BLOCKING_ADDED_EVENT BLOCKED_BY_REMOVED_EVENT BLOCKING_REMOVED_EVENT CROSS_REFERENCED_EVENT REFERENCED_EVENT`
 
 // repositoryQuery wraps fields in a query on the repository that $owner and
 // $name name.
 func repositoryQuery(fields string) string {
 	return `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {` + fields + ` } }`
-}
-
-// partial runs query through g and parses its output. A number that names nothing
-// fails the command, but gh still prints the results for the others, so
-// output that parses wins over the error.
-func partial[T any](ctx context.Context, g GH, host, repo, query string, parse func([]byte) (T, error)) (T, error) {
-	out, err := g.Query(ctx, host, repo, query, nil)
-	if errors.Is(err, ErrNotInstalled) {
-		return *new(T), err
-	}
-	v, perr := parse(out)
-	if perr == nil {
-		return v, nil
-	}
-	var zero T
-	if err != nil {
-		return zero, err
-	}
-	return zero, perr
-}
-
-// IssueStates returns OPEN or CLOSED for each of the numbers that names an
-// issue in repo.
-func (g GH) IssueStates(ctx context.Context, host, repo string, numbers []int) (map[int]string, error) {
-	var fields strings.Builder
-	for _, n := range numbers {
-		fmt.Fprintf(&fields, " i%d: issue(number: %d) { state }", n, n)
-	}
-	return partial(ctx, g, host, repo, repositoryQuery(fields.String()), func(out []byte) (map[int]string, error) {
-		return parseIssueStates(out, numbers)
-	})
-}
-
-func parseIssueStates(out []byte, numbers []int) (map[int]string, error) {
-	var resp struct {
-		Data struct {
-			Repository map[string]*struct {
-				State string `json:"state"`
-			} `json:"repository"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return nil, fmt.Errorf("reading the gh api graphql output: %v", err)
-	}
-	if resp.Data.Repository == nil {
-		return nil, errors.New("the gh api graphql output names no repository")
-	}
-	states := map[int]string{}
-	for _, n := range numbers {
-		if is := resp.Data.Repository[fmt.Sprintf("i%d", n)]; is != nil {
-			states[n] = is.State
-		}
-	}
-	return states, nil
-}
-
-// ClosedIssues returns each of the numbers that names a closed issue in repo,
-// with its title and labels, in the order of numbers.
-func (g GH) ClosedIssues(ctx context.Context, host, repo string, numbers []int) ([]Issue, error) {
-	var fields strings.Builder
-	for _, n := range numbers {
-		fmt.Fprintf(&fields, " i%d: issue(number: %d) { number title state labels(first: 20, orderBy: {field: NAME, direction: ASC}) { nodes { name } } }", n, n)
-	}
-	return partial(ctx, g, host, repo, repositoryQuery(fields.String()), func(out []byte) ([]Issue, error) {
-		return parseClosedIssues(out, numbers)
-	})
-}
-
-func parseClosedIssues(out []byte, numbers []int) ([]Issue, error) {
-	var resp struct {
-		Data struct {
-			Repository map[string]*struct {
-				Issue
-				State string `json:"state"`
-			} `json:"repository"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return nil, fmt.Errorf("reading the gh api graphql output: %v", err)
-	}
-	if resp.Data.Repository == nil {
-		return nil, errors.New("the gh api graphql output names no repository")
-	}
-	var closed []Issue
-	for _, n := range numbers {
-		if is := resp.Data.Repository[fmt.Sprintf("i%d", n)]; is != nil && is.State == "CLOSED" {
-			closed = append(closed, is.Issue)
-		}
-	}
-	return closed, nil
-}
-
-// PullRequestClosings finds which of the numbers name pull requests in
-// repo, and returns each pull request's closing issues in repo. A number
-// that names an issue, or nothing, is left out.
-func (g GH) PullRequestClosings(ctx context.Context, host, repo string, numbers []int) (map[int][]int, error) {
-	var fields strings.Builder
-	fields.WriteString(" nameWithOwner")
-	for _, n := range numbers {
-		fmt.Fprintf(&fields, " n%d: issueOrPullRequest(number: %d) { __typename ... on PullRequest { closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } } } }", n, n)
-	}
-	return partial(ctx, g, host, repo, repositoryQuery(fields.String()), func(out []byte) (map[int][]int, error) {
-		return parseNumbers(out, numbers)
-	})
 }
 
 // graphQLResponse is a response whose repository fields have aliases, with
@@ -340,143 +165,6 @@ func readAliased(out []byte) (map[string]json.RawMessage, string, error) {
 		return nil, "", errors.New("the gh api graphql output names no repository")
 	}
 	return resp.Data.Repository, repo, nil
-}
-
-func parseNumbers(out []byte, numbers []int) (map[int][]int, error) {
-	fields, repo, err := readAliased(out)
-	if err != nil {
-		return nil, err
-	}
-	prs := map[int][]int{}
-	for _, n := range numbers {
-		var item *struct {
-			Typename string `json:"__typename"`
-			Closing  struct {
-				Nodes []struct {
-					Number     int `json:"number"`
-					Repository struct {
-						NameWithOwner string `json:"nameWithOwner"`
-					} `json:"repository"`
-				} `json:"nodes"`
-			} `json:"closingIssuesReferences"`
-		}
-		raw, ok := fields[fmt.Sprintf("n%d", n)]
-		if !ok {
-			continue
-		}
-		if err := json.Unmarshal(raw, &item); err != nil {
-			return nil, fmt.Errorf("reading the gh api graphql output for #%d: %v", n, err)
-		}
-		if item == nil || item.Typename != "PullRequest" {
-			continue
-		}
-		closes := []int{}
-		for _, c := range item.Closing.Nodes {
-			if strings.EqualFold(c.Repository.NameWithOwner, repo) {
-				closes = append(closes, c.Number)
-			}
-		}
-		prs[n] = closes
-	}
-	return prs, nil
-}
-
-// Changed returns when each issue in repo last changed.
-func (g GH) Changed(ctx context.Context, host, repo string, issues []int) (map[int]time.Time, error) {
-	var fields strings.Builder
-	for _, n := range issues {
-		fmt.Fprintf(&fields, " n%d: issue(number: %d) { %s }", n, n, changeFields)
-	}
-	out, err := g.Query(ctx, host, repo, repositoryQuery(fields.String()), nil)
-	if err != nil {
-		return nil, err
-	}
-	return parseChanged(out, issues)
-}
-
-func parseChanged(out []byte, issues []int) (map[int]time.Time, error) {
-	var resp struct {
-		Data struct {
-			Repository map[string]*ChangeTimes `json:"repository"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return nil, fmt.Errorf("reading the gh api graphql output: %v", err)
-	}
-	changed := map[int]time.Time{}
-	for _, n := range issues {
-		c := resp.Data.Repository[fmt.Sprintf("n%d", n)]
-		if c == nil {
-			return nil, fmt.Errorf("the gh api graphql output lacks #%d", n)
-		}
-		changed[n] = c.Changed()
-	}
-	return changed, nil
-}
-
-// MergeTargets finds what each number names in repo. A number that names
-// nothing is left out.
-func (g GH) MergeTargets(ctx context.Context, host, repo string, numbers []int) (map[int]MergeTarget, error) {
-	var fields strings.Builder
-	fields.WriteString(" nameWithOwner")
-	for _, n := range numbers {
-		fmt.Fprintf(&fields, " n%d: issueOrPullRequest(number: %d) { __typename ... on PullRequest { state } ... on Issue { state labels(first: 20) { nodes { name } } closedByPullRequestsReferences(first: 50, includeClosedPrs: false) { nodes { number state repository { nameWithOwner } } } } }", n, n)
-	}
-	return partial(ctx, g, host, repo, repositoryQuery(fields.String()), func(out []byte) (map[int]MergeTarget, error) {
-		return parseMergeTargets(out, numbers)
-	})
-}
-
-func parseMergeTargets(out []byte, numbers []int) (map[int]MergeTarget, error) {
-	fields, repo, err := readAliased(out)
-	if err != nil {
-		return nil, err
-	}
-	targets := map[int]MergeTarget{}
-	for _, n := range numbers {
-		var item *struct {
-			Typename string `json:"__typename"`
-			State    string `json:"state"`
-			Labels   struct {
-				Nodes []struct {
-					Name string `json:"name"`
-				} `json:"nodes"`
-			} `json:"labels"`
-			ClosedBy struct {
-				Nodes []struct {
-					Number     int    `json:"number"`
-					State      string `json:"state"`
-					Repository struct {
-						NameWithOwner string `json:"nameWithOwner"`
-					} `json:"repository"`
-				} `json:"nodes"`
-			} `json:"closedByPullRequestsReferences"`
-		}
-		raw, ok := fields[fmt.Sprintf("n%d", n)]
-		if !ok {
-			continue
-		}
-		if err := json.Unmarshal(raw, &item); err != nil {
-			return nil, fmt.Errorf("reading the gh api graphql output for #%d: %v", n, err)
-		}
-		switch {
-		case item == nil:
-		case item.Typename == "PullRequest":
-			targets[n] = MergeTarget{IsPR: true, State: item.State}
-		case item.Typename == "Issue":
-			t := MergeTarget{State: item.State}
-			for _, l := range item.Labels.Nodes {
-				t.Labels = append(t.Labels, l.Name)
-			}
-			for _, pr := range item.ClosedBy.Nodes {
-				if pr.State == "OPEN" && strings.EqualFold(pr.Repository.NameWithOwner, repo) {
-					t.OpenPRs = append(t.OpenPRs, pr.Number)
-				}
-			}
-			targets[n] = t
-		}
-	}
-	return targets, nil
 }
 
 // ClosedIssue is an issue that a pull request closes, with its labels.
@@ -558,105 +246,152 @@ func parseClosingIssues(out []byte) (string, []ClosedIssue, error) {
 	return repoURL, issues, nil
 }
 
-const issueNumbersQuery = `query($owner: String!, $name: String!, $cursor: String) {
-  repository(owner: $owner, name: $name) {
-    issues(states: [OPEN, CLOSED], first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: DESC}) {
-      pageInfo { hasNextPage endCursor }
-      nodes { number }
-    }
-  }
-}`
-
-const pullRequestNumbersQuery = `query($owner: String!, $name: String!, $cursor: String) {
-  repository(owner: $owner, name: $name) {
-    pullRequests(states: [OPEN, CLOSED, MERGED], first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: DESC}) {
-      pageInfo { hasNextPage endCursor }
-      nodes { number }
-    }
-  }
-}`
-
-// IssueNumbers lists, sorted, the numbers of repo's issues, open and closed,
-// from first to last. Pull requests share the issues' number sequence, so a
-// number in between can name a pull request or nothing. Issues come newest
-// first, because a range usually names recent issues. The pages stop at the
-// first page whose every number is below first, which relies on numbers
-// rising with creation time. An issue transferred from another repository
-// can break that order.
-func (g GH) IssueNumbers(ctx context.Context, host, repo string, first, last int) ([]int, error) {
-	return g.numbers(ctx, host, repo, issueNumbersQuery, "issues", first, last)
+// Change is one change made to an issue: its kind in plain words, when it
+// happened, and the comment, label, issue, pull request or commit that it
+// involves.
+type Change struct {
+	Kind    string
+	At      time.Time
+	Subject string
 }
 
-// PullRequestNumbers lists, sorted, the numbers of repo's pull requests, in
-// every state, from first to last. It pages as IssueNumbers does.
-func (g GH) PullRequestNumbers(ctx context.Context, host, repo string, first, last int) ([]int, error) {
-	return g.numbers(ctx, host, repo, pullRequestNumbersQuery, "pullRequests", first, last)
+// referenced reads the issue or pull request that a ReferencedSubject names.
+const referenced = `source { __typename ... on Issue { number repository { nameWithOwner } } ... on PullRequest { number repository { nameWithOwner } } }`
+
+// changeSubjects are the fields that name what a timeline item involves, by
+// the item's type.
+var changeSubjects = map[string]string{
+	"LabeledEvent":            `label { name }`,
+	"UnlabeledEvent":          `label { name }`,
+	"RenamedTitleEvent":       `previousTitle currentTitle`,
+	"SubIssueAddedEvent":      `subIssue { number }`,
+	"SubIssueRemovedEvent":    `subIssue { number }`,
+	"ParentIssueAddedEvent":   `parent { number }`,
+	"ParentIssueRemovedEvent": `parent { number }`,
+	"BlockedByAddedEvent":     `blockingIssue { number }`,
+	"BlockedByRemovedEvent":   `blockingIssue { number }`,
+	"BlockingAddedEvent":      `blockedIssue { number }`,
+	"BlockingRemovedEvent":    `blockedIssue { number }`,
+	"CrossReferencedEvent":    referenced,
+	"ConnectedEvent":          referenced,
+	"DisconnectedEvent":       referenced,
+	"ReferencedEvent":         `commit { abbreviatedOid }`,
 }
 
-// numbers runs query, whose connection is named field, page by page, and
-// lists the numbers from first to last.
-func (g GH) numbers(ctx context.Context, host, repo, query, field string, first, last int) ([]int, error) {
-	var numbers []int
-	cursor := ""
-	for {
-		var vars map[string]string
-		if cursor != "" {
-			vars = map[string]string{"cursor": cursor}
-		}
-		out, err := g.Query(ctx, host, repo, query, vars)
-		if err != nil {
-			return nil, err
-		}
-		page, next, err := parsePageNumbers(out, field, first, last)
-		if err != nil {
-			return nil, err
-		}
-		numbers = append(numbers, page...)
-		if next == "" {
-			slices.Sort(numbers)
-			return numbers, nil
-		}
-		cursor = next
-	}
+// changeKinds name a timeline item's type in plain words. A type missing
+// here gets the words of its name.
+var changeKinds = map[string]string{
+	"LabeledEvent":            "label added",
+	"UnlabeledEvent":          "label removed",
+	"RenamedTitleEvent":       "title changed",
+	"SubIssueAddedEvent":      "sub-issue added",
+	"SubIssueRemovedEvent":    "sub-issue removed",
+	"ParentIssueAddedEvent":   "parent added",
+	"ParentIssueRemovedEvent": "parent removed",
+	"BlockedByAddedEvent":     "blocker added",
+	"BlockedByRemovedEvent":   "blocker removed",
+	"BlockingAddedEvent":      "now blocks",
+	"BlockingRemovedEvent":    "no longer blocks",
+	"CrossReferencedEvent":    "mentioned in",
+	"ConnectedEvent":          "linked to",
+	"DisconnectedEvent":       "unlinked from",
+	"ReferencedEvent":         "mentioned in",
 }
 
-// parsePageNumbers reads one page of issueNumbersQuery or
-// pullRequestNumbersQuery, whose connection is named field. It returns the
-// page's numbers from first to last, and the cursor of the next page, which
-// is empty when the pages stop.
-func parsePageNumbers(out []byte, field string, first, last int) (numbers []int, next string, err error) {
-	type connection struct {
-		PageInfo struct {
-			HasNextPage bool   `json:"hasNextPage"`
-			EndCursor   string `json:"endCursor"`
-		} `json:"pageInfo"`
-		Nodes []struct {
-			Number int `json:"number"`
-		} `json:"nodes"`
+// timelineTypeName returns the GraphQL type of a timeline item type, such
+// as LabeledEvent for LABELED_EVENT.
+func timelineTypeName(itemType string) string {
+	var b strings.Builder
+	for _, w := range strings.Split(itemType, "_") {
+		b.WriteString(w[:1] + strings.ToLower(w[1:]))
 	}
-	var resp struct {
-		Data struct {
-			Repository map[string]connection `json:"repository"`
-		} `json:"data"`
+	return b.String()
+}
+
+// changeKind returns typename in plain words.
+func changeKind(typename string) string {
+	if k, ok := changeKinds[typename]; ok {
+		return k
 	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return nil, "", fmt.Errorf("reading the gh api graphql output: %v", err)
-	}
-	if resp.Data.Repository == nil {
-		return nil, "", errors.New("the gh api graphql output names no repository")
-	}
-	issues := resp.Data.Repository[field]
-	belowFirst := len(issues.Nodes) > 0
-	for _, n := range issues.Nodes {
-		if first <= n.Number && n.Number <= last {
-			numbers = append(numbers, n.Number)
-		}
-		if n.Number >= first {
-			belowFirst = false
+	var words []string
+	start := 0
+	name := strings.TrimSuffix(typename, "Event")
+	for i := 1; i <= len(name); i++ {
+		if i == len(name) || 'A' <= name[i] && name[i] <= 'Z' {
+			words = append(words, strings.ToLower(name[start:i]))
+			start = i
 		}
 	}
-	if !issues.PageInfo.HasNextPage || belowFirst {
-		return numbers, "", nil
+	return strings.Join(words, " ")
+}
+
+// timelineFragments read each timeline item type's time and subject.
+func timelineFragments() string {
+	var fragments strings.Builder
+	for _, t := range strings.Fields(changeItemTypes) {
+		name := timelineTypeName(t)
+		fmt.Fprintf(&fragments, " ... on %s { createdAt %s }", name, changeSubjects[name])
 	}
-	return numbers, issues.PageInfo.EndCursor, nil
+	return fragments.String()
+}
+
+type numberRef struct {
+	Number int `json:"number"`
+}
+
+type subjectRef struct {
+	Typename   string `json:"__typename"`
+	Number     int    `json:"number"`
+	Repository struct {
+		NameWithOwner string `json:"nameWithOwner"`
+	} `json:"repository"`
+}
+
+// timelineNode is one timeline item that timelineFragments reads.
+type timelineNode struct {
+	Typename      string                 `json:"__typename"`
+	CreatedAt     time.Time              `json:"createdAt"`
+	Label         *struct{ Name string } `json:"label"`
+	PreviousTitle string                 `json:"previousTitle"`
+	CurrentTitle  string                 `json:"currentTitle"`
+	SubIssue      *numberRef             `json:"subIssue"`
+	Parent        *numberRef             `json:"parent"`
+	BlockingIssue *numberRef             `json:"blockingIssue"`
+	BlockedIssue  *numberRef             `json:"blockedIssue"`
+	Source        *subjectRef            `json:"source"`
+	Commit        *struct {
+		AbbreviatedOid string `json:"abbreviatedOid"`
+	} `json:"commit"`
+}
+
+// change is the item as a Change, for an issue in repo, as OWNER/NAME.
+func (it timelineNode) change(repo string) Change {
+	var subject string
+	issue := func(ref *numberRef) {
+		if ref != nil {
+			subject = fmt.Sprintf("#%d", ref.Number)
+		}
+	}
+	issue(it.SubIssue)
+	issue(it.Parent)
+	issue(it.BlockingIssue)
+	issue(it.BlockedIssue)
+	switch {
+	case it.Label != nil:
+		subject = it.Label.Name
+	case it.Typename == "RenamedTitleEvent":
+		subject = fmt.Sprintf("%q to %q", it.PreviousTitle, it.CurrentTitle)
+	case it.Source != nil:
+		kind := "issue"
+		if it.Source.Typename == "PullRequest" {
+			kind = "pull request"
+		}
+		subject = fmt.Sprintf("%s #%d", kind, it.Source.Number)
+		if !strings.EqualFold(it.Source.Repository.NameWithOwner, repo) {
+			subject = fmt.Sprintf("%s %s#%d", kind, it.Source.Repository.NameWithOwner, it.Source.Number)
+		}
+	case it.Commit != nil:
+		subject = "commit " + it.Commit.AbbreviatedOid
+	}
+	return Change{Kind: changeKind(it.Typename), At: it.CreatedAt, Subject: subject}
 }

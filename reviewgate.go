@@ -120,7 +120,7 @@ func gateReason(jobs []roborev.Job, skipped map[int]bool, now time.Time, last st
 	if len(lines) == 0 {
 		return ""
 	}
-	return "roborev reviews on this branch are running or unhandled. Keep the turn going and send the maintainer nothing until every review is closed. Ask a question about a finding or a denied prompt with a question that keeps the turn going, as the shared rules define it. Send an incidental finding to `bot-sessions draft \"<finding>\"`, or to `bot-sessions draft --file <path>`, and keep working.\n" + strings.Join(lines, "\n")
+	return "roborev reviews on this branch are running or unhandled. Keep the turn going and send the maintainer nothing until every review is closed. Ask a question about a finding, a denied prompt or a refused call with a question that keeps the turn going, as the shared rules define it. Send an incidental finding to `bot-sessions draft \"<finding>\"`, or to `bot-sessions draft --file <path>`, and keep working.\n" + strings.Join(lines, "\n")
 }
 
 // stuckAfter is how long a job stays queued or running before the gate
@@ -324,6 +324,11 @@ func (e *env) prGateLines(dir string, issue int, head string) ([]string, error) 
 		return nil, fmt.Errorf("git rev-parse --abbrev-ref HEAD: %v", err)
 	}
 	remote := e.upstreamRemote(root)
+	// A gate that can't see GitHub's changes blocks, because an old copy
+	// could show CI that has since failed.
+	if err := e.checkCopy(e, root, remote); err != nil {
+		return []string{fmt.Sprintf("bot-sessions can't check GitHub for changes to this branch's pull request: %v. Wait a minute, then end the turn again.", err)}, nil
+	}
 	prs, err := e.listBranchPRs(e, root, remote, branch)
 	if err != nil {
 		return nil, fmt.Errorf("gh pr list: %v", err)

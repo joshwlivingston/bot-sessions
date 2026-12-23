@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
@@ -31,7 +32,7 @@ func newReviewCmd(e *env) *cobra.Command {
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "review every issue whose recorded build session is ready")
 	addKindFlags(cmd.Flags(), &kinds)
 	addAgentFlags(cmd, e)
-	addAutoFlag(cmd, e)
+	addAutoFlag(cmd, e, issueAutoHelp)
 	return cmd
 }
 
@@ -45,13 +46,11 @@ const reviewHelp = selectionHelp + " An issue number names the issue and its ope
 // reviewInsideHelp explains review inside the session that it replaces.
 const reviewInsideHelp = "Run inside a build session that it replaces, review opens the other issues' reviews first. It then waits for the session's turn to end, ends the session, and reviews the session's issue in its tab."
 
-// defaultFetchPRHead asks GitHub for pull request pr's head.
+// defaultFetchPRHead reads pull request pr's head from the local copy.
 func defaultFetchPRHead(e *env, root, remote string, pr int) (gh.Head, error) {
-	_, repo, err := e.ghRepo(e, root, remote)
-	if err != nil {
-		return gh.Head{}, err
-	}
-	return e.gh.PRHead(root, repo, pr)
+	return withNumbers(e, root, remote, []int{pr}, func(db *ghcopy.DB, r ghcopy.Repo) (gh.Head, error) {
+		return db.PRHead(r, pr)
+	})
 }
 
 // defaultPushRepository is the push remote and its repository as

@@ -156,6 +156,12 @@ func (e *env) submit(root string, n int, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// The check runs before the push, so a failed check leaves the remote as
+	// it is.
+	remote := e.upstreamRemote(root)
+	if err := e.checkCopy(e, root, remote); err != nil {
+		return fmt.Errorf("#%d: %v", n, err)
+	}
 	pushed, err := e.pushBranch(dir, pushRemote, branch, stderr)
 	if err != nil {
 		return fmt.Errorf("#%d: %v", n, err)
@@ -163,7 +169,6 @@ func (e *env) submit(root string, n int, stdout, stderr io.Writer) error {
 	if pushed {
 		fmt.Fprintf(stdout, "pushed %s to %s for #%d\n", branch, pushRemote, n)
 	}
-	remote := e.upstreamRemote(root)
 	prs, err := e.listBranchPRs(e, root, remote, branch)
 	if err != nil {
 		return fmt.Errorf("#%d: %v", n, err)
@@ -173,11 +178,24 @@ func (e *env) submit(root string, n int, stdout, stderr io.Writer) error {
 		owner, _, _ := strings.Cut(pushRepo, "/")
 		pr, err := e.createPR(e, root, remote, e.defaultBranch(root), owner+":"+branch, title, body)
 		if err != nil {
+			// GitHub can create the pull request and still report an error,
+			// so the copy reads the branch's pull requests from GitHub.
+			touched := []int{n}
+			head, herr := e.fetchHeadPRs(e, root, remote, branch, owner)
+			for _, p := range head {
+				touched = append(touched, p.Number)
+			}
+			e.afterWrite(stderr, "submit", root, []copyTarget{{numbers: touched}})
+			if herr != nil {
+				fmt.Fprintf(stderr, "bot-sessions submit: warning: reading %s's pull requests from GitHub: %v\n", branch, herr)
+			}
 			return fmt.Errorf("#%d: %v", n, err)
 		}
+		e.afterWrite(stderr, "submit", root, []copyTarget{{numbers: []int{n, pr}}})
 		fmt.Fprintf(stdout, "opened PR #%d for #%d from %s\n", pr, n, branch)
 	case 1:
 		pr := prs[0]
+		defer e.afterWrite(stderr, "submit", root, []copyTarget{{numbers: append([]int{n, pr.Number}, pr.Issues...)}})
 		switch {
 		case prdraft.Normalize(pr.Title) != title || prdraft.Normalize(pr.Body) != body:
 			if err := e.editPR(e, root, remote, pr.Number, title, body); err != nil {
@@ -262,6 +280,16 @@ func defaultEditPR(e *env, root, remote string, pr int, title, body string) erro
 		return ghError("gh pr edit", err)
 	}
 	return nil
+}
+
+// defaultFetchHeadPRs asks GitHub for the pull requests in the remote's
+// repository whose head is branch in a repository that headOwner owns.
+func defaultFetchHeadPRs(e *env, root, remote, branch, headOwner string) ([]gh.HeadPR, error) {
+	_, repo, err := e.ghRepo(e, root, remote)
+	if err != nil {
+		return nil, err
+	}
+	return e.gh.HeadPRs(root, repo, branch, headOwner)
 }
 
 // ghError names the gh command that failed, except when gh is missing,

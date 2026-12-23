@@ -243,6 +243,29 @@ func TestIssueDraftRunsAsDraft(t *testing.T) {
 	}
 }
 
+func TestIssueDraftRecordsAutoList(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runDraftCode(e, "--auto", "plan", "x"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 || !slices.Equal(records[0].Auto, []string{"plan"}) {
+		t.Errorf("records = %+v, %v, want one draft record with auto [plan]", records, err)
+	}
+	bad := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, bad, "windows")
+	code, _, stderr := runDraftCode(bad, "--auto", "bogus", "x")
+	if want := checkAutoName("bogus").Error(); code == 0 || !strings.Contains(stderr, want) || len(*argvs) != 0 {
+		t.Errorf("draft --auto bogus = %d %q with tabs %q, want a failure naming %q and no tab", code, stderr, *argvs, want)
+	}
+	if _, err := os.Stat(session.DraftDir(bad.dir, 1)); !os.IsNotExist(err) {
+		t.Errorf("draft-1 exists after draft --auto bogus: %v", err)
+	}
+}
+
 func TestIssueDraftInsideFiledDraftSessionOpensAtOnce(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
@@ -455,6 +478,68 @@ func TestIssueInDraftSessionRecordsFiled(t *testing.T) {
 	}
 	if len(records) == 2 && (!slices.Equal(filedOf(records[0]), []int{7}) || filedOf(records[1]) != nil) {
 		t.Errorf("filed issues = %v and %v, want [7] for draft-1 and none for draft-2", filedOf(records[0]), filedOf(records[1]))
+	}
+}
+
+func TestIssueRecordsFiledOnLiveSessionWorktree(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	e := testEnv(t, root)
+	setSessionsDir(t, e)
+	here, other := filepath.Join(root, "draft-1"), filepath.Join(root, "draft-2")
+	addRecord(t, e, session.Session{Mode: "draft", Worktree: here})
+	addRecord(t, e, session.Session{Mode: "draft", Worktree: other})
+	e.moveTo(root)
+	var stderr bytes.Buffer
+	e.markFiled(&stderr, "7", true)
+	if !strings.HasPrefix(stderr.String(), "bot-sessions issue: warning: recording the filed issue for bot-sessions wait: no draft session's worktree holds ") {
+		t.Errorf("stderr without a live worktree = %q, want the warning", stderr.String())
+	}
+	e.liveSession, e.liveMode, e.liveWorktree = true, "draft", here
+	stderr.Reset()
+	e.markFiled(&stderr, "7", true)
+	records, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 2 || !slices.Equal(filedOf(records[0]), []int{7}) || isFiled(records[1]) || stderr.String() != "" {
+		t.Errorf("records = %+v, stderr = %q, want only draft-1 filed with #7", records, stderr.String())
+	}
+}
+
+func TestIssueInDraftSessionWritesAutoFile(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		auto []string
+		here bool
+		want string
+	}{
+		{"auto list", []string{"plan", "build"}, true, "plan\nbuild\n"},
+		{"without auto list", nil, true, ""},
+		{"elsewhere", []string{"plan", "build"}, false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := newRepo(t)
+			e := testEnv(t, root)
+			setSessionsDir(t, e)
+			wt := filepath.Join(root, "draft-1")
+			addRecord(t, e, session.Session{Mode: "draft", Worktree: wt, Auto: c.auto})
+			e.liveSession, e.liveMode, e.liveWorktree = true, "draft", wt
+			var stderr bytes.Buffer
+			e.markFiled(&stderr, "7", c.here)
+			data, err := os.ReadFile(filepath.Join(root, "plans", "7.auto"))
+			if c.want == "" {
+				if !os.IsNotExist(err) {
+					t.Errorf("plans/7.auto = %q, %v, want it missing", data, err)
+				}
+			} else if err != nil || string(data) != c.want {
+				t.Errorf("plans/7.auto = %q, %v, want %q", data, err, c.want)
+			}
+			if stderr.String() != "" {
+				t.Errorf("stderr = %q, want none", stderr.String())
+			}
+		})
 	}
 }
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
@@ -145,11 +145,9 @@ func (e *env) issueStates(root string, records []session.Session) (map[int]strin
 	return e.fetchIssueStates(e, root, e.upstreamRemote(root), numbers)
 }
 
-// defaultFetchIssueStates asks GitHub for the issues' states.
+// defaultFetchIssueStates reads the issues' states from the local copy.
 func defaultFetchIssueStates(e *env, root, remote string, numbers []int) (map[int]string, error) {
-	host, repo, err := e.ghRepo(e, root, remote)
-	if err != nil {
-		return nil, err
-	}
-	return e.gh.IssueStates(context.Background(), host, repo, numbers)
+	return withNumbers(e, root, remote, numbers, func(db *ghcopy.DB, r ghcopy.Repo) (map[int]string, error) {
+		return db.IssueStates(r, numbers)
+	})
 }

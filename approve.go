@@ -227,6 +227,19 @@ func checkRendered(root string, n int, rel string, data []byte) error {
 // missing and the plan file exists. stale is true when the plan is approved
 // or saved before changed.
 func planReady(root string, n int, changed time.Time) (ready, stale bool, err error) {
+	saved, ok, err := planSavedTime(root, n)
+	if err != nil || !ok {
+		return false, false, err
+	}
+	current := !saved.Before(changed)
+	return current, !current, nil
+}
+
+// planSavedTime returns when issue n's plan was saved in root: the approval
+// file's time when a draft exists and is approved, and else the plan file's
+// time. ok is false when the issue lacks a saved plan, or its draft lacks
+// an approval.
+func planSavedTime(root string, n int) (saved time.Time, ok bool, err error) {
 	path := func(rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
 	file := path(planFile(n))
 	draft, err := blobHash(path(draftFile(n)))
@@ -235,24 +248,23 @@ func planReady(root string, n int, changed time.Time) (ready, stale bool, err er
 		file = path(approvalFile(n))
 		data, err := os.ReadFile(file)
 		if errors.Is(err, fs.ErrNotExist) {
-			return false, false, nil
+			return time.Time{}, false, nil
 		}
 		if err != nil {
-			return false, false, err
+			return time.Time{}, false, err
 		}
 		if strings.TrimSpace(string(data)) != draft {
-			return false, false, nil
+			return time.Time{}, false, nil
 		}
 	case !errors.Is(err, fs.ErrNotExist):
-		return false, false, err
+		return time.Time{}, false, err
 	}
 	info, err := os.Stat(file)
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, false, nil
+		return time.Time{}, false, nil
 	}
 	if err != nil {
-		return false, false, err
+		return time.Time{}, false, err
 	}
-	current := !info.ModTime().Before(changed)
-	return current, !current, nil
+	return info.ModTime(), true, nil
 }

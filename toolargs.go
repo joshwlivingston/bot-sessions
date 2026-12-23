@@ -25,27 +25,34 @@ type agentOptions struct {
 }
 
 func addAgentFlags(cmd *cobra.Command, e *env) {
+	addPrefixedAgentFlags(cmd, e, "")
+}
+
+// addPrefixedAgentFlags adds the agent flags with prefix before each name,
+// such as --draft-agent for prefix "draft-".
+func addPrefixedAgentFlags(cmd *cobra.Command, e *env, prefix string) {
 	f := cmd.Flags()
-	choice := f.String("agent", "", "choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. Every Codex session except setup runs in Codex's background server with remote control on, and \"codex remote-control pair\" pairs a phone once. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/")
+	agentFlag, argsFlag := prefix+"agent", prefix+"agent-args"
+	choice := f.String(agentFlag, "", "choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. Every Codex session except setup runs in Codex's background server with remote control on, and \"codex remote-control pair\" pairs a phone once. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/")
 	help := `pass flags to each session this command opens as one quoted argument, such as "--model opus"`
 	if cmd.Name() == "queue" {
 		help = "with --refresh, " + help
 	}
-	f.String("agent-args", "", help)
+	f.String(argsFlag, "", help)
 	cmd.PreRunE = func(*cobra.Command, []string) error {
 		e.agentOptions = agentOptions{agent: *choice}
-		if f.Changed("agent") {
+		if f.Changed(agentFlag) {
 			if err := validateAgent(*choice); err != nil {
 				return err
 			}
 		}
-		e.argsSet = f.Changed("agent-args")
+		e.argsSet = f.Changed(argsFlag)
 		if !e.argsSet {
 			return nil
 		}
-		e.text, _ = f.GetString("agent-args")
+		e.text, _ = f.GetString(argsFlag)
 		var err error
-		e.extra, err = words.Split("--agent-args", e.text)
+		e.extra, err = words.Split("--"+argsFlag, e.text)
 		return err
 	}
 }

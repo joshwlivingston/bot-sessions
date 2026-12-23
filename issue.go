@@ -27,7 +27,7 @@ func newDraftCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         `draft ("MESSAGE" | --file PATH)`,
 		Short:       "open a session that drafts an issue, or a set of linked issues, from a message and files them",
-		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions plan does. bot-sessions approval lets only a session that bot-sessions draft opened file an issue.",
+		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions plan does. bot-sessions approval lets only a session that bot-sessions draft opened file an issue.\n\n" + autoHelp,
 		Annotations: withoutApproval(toolsAnnotation("git", "wt", "tmux")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runDraft(file, args, stdout, stderr)
@@ -35,6 +35,7 @@ func newDraftCmd(e *env) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&file, "file", "", "read the message from this file")
 	addAgentFlags(cmd, e)
+	addAutoFlag(cmd, e, "write plans/N.auto for each issue that the session files")
 	return cmd
 }
 
@@ -120,6 +121,9 @@ func (e *env) draft(message string, stdout io.Writer) error {
 		return err
 	}
 	s := opening{Session: session.New(root, n, "draft"), promptFile: filepath.Join(prompts, "draft-"+strconv.Itoa(n)+".md")}
+	if e.autoSet {
+		s.Auto = append([]string{}, e.autoList...)
+	}
 	return e.launch(root, self, base, []opening{s}, stdout)
 }
 
@@ -225,6 +229,23 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
+	// The copy reads every touched issue after the writes, whether they
+	// succeeded or failed.
+	var touched []copyTarget
+	for _, b := range req.Blockers {
+		repo := b.Repo
+		if repo == "" {
+			repo = req.Repo
+		}
+		touched = append(touched, copyTarget{repo, []int{atoi(b.Number)}})
+	}
+	if req.Parent != "" {
+		touched = append(touched, copyTarget{req.Repo, []int{atoi(req.Parent)}})
+	}
+	defer func() {
+		root, _ := e.startRoot()
+		e.afterWrite(stderr, "issue", root, touched)
+	}()
 	create := []string{"issue", "create"}
 	if req.Repo != "" {
 		create = append(create, "--repo", req.Repo)
@@ -263,6 +284,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 		return 1
 	}
 	created := issueflags.Target{Number: number}
+	touched = append(touched, copyTarget{req.Repo, []int{atoi(number)}})
 	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, url)
 	mode := os.Getenv(modeEnv)
 	if e.liveSession {
@@ -297,22 +319,45 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	return code
 }
 
-// markFiled records that the draft session in the folder that bot-sessions
-// started in filed an issue, which bot-sessions wait reads. When here is
-// set, it records the issue's number too, which bot-sessions N reads.
-// That folder comes before any -C option. A failure only warns, because the
-// issue already exists.
+// atoi is s as a number, or 0 when s isn't one.
+func atoi(s string) int {
+	n, _ := strconv.Atoi(s)
+	return n
+}
+
+// markFiled records that the draft session filed an issue, which
+// bot-sessions wait reads. When here is set, it records the issue's number
+// too, which bot-sessions N reads. The session is the one whose worktree
+// the broker reports, whichever folder the run tool's dir or -C names.
+// Without a live session, it is the session in the folder that bot-sessions
+// started in, before any -C option. A failure only warns, because the issue
+// already exists.
 func (e *env) markFiled(stderr io.Writer, number string, here bool) {
 	dir := e.callerDir
+	if e.liveWorktree != "" {
+		dir = e.liveWorktree
+	}
+	n, _ := strconv.Atoi(number)
+	var auto []string
 	found, err := e.updateRecord(dir, func(r *session.Session) {
-		n, _ := strconv.Atoi(number)
 		session.Draft{Session: r}.MarkFiled(n, here)
+		auto = r.Auto
 	})
 	if err == nil && !found {
 		err = fmt.Errorf("no draft session's worktree holds %s", dir)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions issue: warning: recording the filed issue for bot-sessions wait: %v\n", err)
+	}
+	if !here || auto == nil {
+		return
+	}
+	root, err := e.startRoot()
+	if err == nil {
+		err = writeAutoList(root, auto, []int{n})
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions issue: warning: writing plans/%d.auto: %v\n", n, err)
 	}
 }
 

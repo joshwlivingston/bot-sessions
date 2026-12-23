@@ -59,23 +59,23 @@ var ErrBroken = errors.New("the session's approval broker closed, because a seco
 // sessions share, and each request carries token.
 type Broker struct {
 	net.Listener
-	owner, wrapper, agentProc runner.Process
-	agent                     agent.Agent
-	mode, self, token         string
-	shared                    bool
-	commands                  approval.Commands
-	mu                        sync.Mutex
-	helper                    net.Conn
-	issued                    bool
-	tickets                   map[string]*ticket
-	broken                    chan struct{}
-	breakOnce                 sync.Once
+	owner, wrapper, agentProc   runner.Process
+	agent                       agent.Agent
+	mode, self, worktree, token string
+	shared                      bool
+	commands                    approval.Commands
+	mu                          sync.Mutex
+	helper                      net.Conn
+	issued                      bool
+	tickets                     map[string]*ticket
+	broken                      chan struct{}
+	breakOnce                   sync.Once
 }
 
-// NewBroker starts listening for a's session in mode. self is the
-// bot-sessions program that runs an approved command, and commands are its
-// approval declarations.
-func NewBroker(a agent.Agent, mode, self string, commands approval.Commands) (*Broker, error) {
+// NewBroker starts listening for a's session in mode, whose worktree is
+// worktree. self is the bot-sessions program that runs an approved command,
+// and commands are its approval declarations.
+func NewBroker(a agent.Agent, mode, worktree, self string, commands approval.Commands) (*Broker, error) {
 	p, err := runner.Self()
 	if err != nil {
 		return nil, err
@@ -84,7 +84,7 @@ func NewBroker(a agent.Agent, mode, self string, commands approval.Commands) (*B
 	if err != nil {
 		return nil, err
 	}
-	return &Broker{Listener: l, owner: p, wrapper: p, agent: a, mode: mode, self: self, token: rand.Text(), commands: commands, tickets: map[string]*ticket{}, broken: make(chan struct{})}, nil
+	return &Broker{Listener: l, owner: p, wrapper: p, agent: a, mode: mode, worktree: worktree, self: self, token: rand.Text(), commands: commands, tickets: map[string]*ticket{}, broken: make(chan struct{})}, nil
 }
 
 // Token is the token that a shared broker requires in each request.
@@ -183,11 +183,12 @@ type Request struct {
 
 // Response is the broker's answer to a request. Self is the installed
 // bot-sessions that the wrapper runs, and Ref names a grant that the broker
-// registered.
+// registered. Worktree is the session's worktree, which a direct broker
+// leaves empty because its session lacks a record.
 type Response struct {
-	OK              bool
-	Mode, Ref, Self string
-	Action          *approval.Action
+	OK                        bool
+	Mode, Ref, Self, Worktree string
+	Action                    *approval.Action
 }
 
 func (b *Broker) handle(c net.Conn) {
@@ -313,7 +314,7 @@ func (b *Broker) consume(r Request, chain []runner.Process, same bool) Response 
 	}
 	name := approval.CommandName(r.Args)
 	if len(b.agent.HelperPrograms()) == 0 || !b.commands[name].Protected(name, r.Args, mode, r.Skip) {
-		return Response{OK: true, Mode: b.mode, Self: b.self}
+		return Response{OK: true, Mode: b.mode, Self: b.self, Worktree: b.worktree}
 	}
 	for _, t := range b.tickets {
 		if time.Now().After(t.expires) || !slices.Contains(chain[1:], t.helper) {
@@ -323,7 +324,7 @@ func (b *Broker) consume(r Request, chain []runner.Process, same bool) Response 
 			// The run tool runs the installed bot-sessions.
 			if same && slices.Equal(a.Args, r.Args) && sameDir(a.Dir, r.Dir) {
 				t.Actions = slices.Delete(t.Actions, i, i+1)
-				return Response{OK: true, Mode: b.mode, Self: b.self, Action: &a}
+				return Response{OK: true, Mode: b.mode, Self: b.self, Worktree: b.worktree, Action: &a}
 			}
 		}
 	}

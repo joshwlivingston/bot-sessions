@@ -146,138 +146,17 @@ func (g GH) readJSON(dir, repo string, v any, args ...string) error {
 	return nil
 }
 
-// MergedPR reports whether a merged pull request has branch as its head, in
-// the repository that gh picks for dir.
-func (g GH) MergedPR(dir, branch string) (bool, error) {
-	out, err := g.Output(dir, nil, "pr", "list", "--head", branch, "--state", "merged", "--json", "number", "--jq", "length")
-	if err != nil {
-		return false, err
-	}
-	n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-	return n > 0, nil
-}
-
-// BranchPRs lists the open pull requests in repo whose head is branch. It
-// keeps the pull requests whose head belongs to headOwner, because gh
-// matches a head branch by name in every fork. It keeps the closing issues
-// in the repository nwo, as OWNER/NAME.
-func (g GH) BranchPRs(dir, repo, branch, nwo, headOwner string) ([]BranchPR, error) {
-	var out json.RawMessage
-	if err := g.readJSON(dir, repo, &out, "pr", "list", "--head", branch, "--state", "open", "--json", "number,title,body,headRepositoryOwner,closingIssuesReferences"); err != nil {
-		return nil, err
-	}
-	return parseBranchPRs(out, nwo, headOwner)
-}
-
-func parseBranchPRs(out []byte, nwo, headOwner string) ([]BranchPR, error) {
-	var list []struct {
-		Number    int    `json:"number"`
-		Title     string `json:"title"`
-		Body      string `json:"body"`
-		HeadOwner struct {
-			Login string `json:"login"`
-		} `json:"headRepositoryOwner"`
-		Closing []struct {
-			Number     int `json:"number"`
-			Repository struct {
-				Name  string `json:"name"`
-				Owner struct {
-					Login string `json:"login"`
-				} `json:"owner"`
-			} `json:"repository"`
-		} `json:"closingIssuesReferences"`
-	}
-	if err := json.Unmarshal(out, &list); err != nil {
-		return nil, fmt.Errorf("reading the gh pr list output: %v", err)
-	}
-	var prs []BranchPR
-	for _, p := range list {
-		if !strings.EqualFold(p.HeadOwner.Login, headOwner) {
-			continue
-		}
-		pr := BranchPR{Number: p.Number, Title: p.Title, Body: p.Body}
-		for _, c := range p.Closing {
-			if strings.EqualFold(c.Repository.Owner.Login+"/"+c.Repository.Name, nwo) {
-				pr.Issues = append(pr.Issues, c.Number)
-			}
-		}
-		prs = append(prs, pr)
-	}
-	return prs, nil
-}
-
-// IssueThreads reads each issue's title, body and comments from repo.
-func (g GH) IssueThreads(dir, repo string, issues []int) ([]IssueThread, error) {
-	var threads []IssueThread
-	for _, n := range issues {
-		var t IssueThread
-		if err := g.readJSON(dir, repo, &t, "issue", "view", fmt.Sprint(n), "--json", "number,title,body,comments"); err != nil {
-			return nil, err
-		}
-		threads = append(threads, t)
-	}
-	return threads, nil
-}
-
-// PRHead reads pull request pr's head branch, commit and repository from
-// repo, with its CI checks and whether it merges without conflicts.
-func (g GH) PRHead(dir, repo string, pr int) (Head, error) {
-	var out json.RawMessage
-	if err := g.readJSON(dir, repo, &out, "pr", "view", fmt.Sprint(pr), "--json", "headRefName,headRefOid,headRepositoryOwner,headRepository,baseRefName,mergeable,statusCheckRollup"); err != nil {
-		return Head{}, err
-	}
-	return parsePRHead(out)
-}
-
-func parsePRHead(out []byte) (Head, error) {
-	var v struct {
-		HeadRefName string `json:"headRefName"`
-		HeadRefOid  string `json:"headRefOid"`
-		Owner       struct {
-			Login string `json:"login"`
-		} `json:"headRepositoryOwner"`
-		Repo struct {
-			Name string `json:"name"`
-		} `json:"headRepository"`
-		BaseRefName string `json:"baseRefName"`
-		Mergeable   string `json:"mergeable"`
-		Checks      []struct {
-			Typename   string `json:"__typename"`
-			Name       string `json:"name"`
-			Workflow   string `json:"workflowName"`
-			StartedAt  string `json:"startedAt"`
-			Context    string `json:"context"`
-			Status     string `json:"status"`
-			Conclusion string `json:"conclusion"`
-			State      string `json:"state"`
-			DetailsURL string `json:"detailsUrl"`
-			TargetURL  string `json:"targetUrl"`
-		} `json:"statusCheckRollup"`
-	}
-	if err := json.Unmarshal(out, &v); err != nil {
-		return Head{}, fmt.Errorf("reading the gh pr view output: %v", err)
-	}
-	h := Head{Branch: v.HeadRefName, SHA: v.HeadRefOid, Repo: v.Owner.Login + "/" + v.Repo.Name, Base: v.BaseRefName, Mergeable: v.Mergeable}
-	for _, c := range v.Checks {
-		if c.Typename == "StatusContext" {
-			h.Checks = append(h.Checks, Check{Name: c.Context, State: c.State, URL: c.TargetURL})
-			continue
-		}
-		h.Checks = append(h.Checks, Check{Name: c.Name, Workflow: c.Workflow, StartedAt: c.StartedAt, Status: c.Status, Conclusion: c.Conclusion, URL: c.DetailsURL})
-	}
-	return h, nil
-}
-
 // IssueID reads the id that gh api repos/OWNER/NAME/issues/N --jq .id
 // prints. Blocker and sub-issue links take this id instead of the number.
 func IssueID(out []byte) string {
 	return strings.TrimSpace(string(out))
 }
 
-var createdURL = regexp.MustCompile(`https?://\S+/issues/(\d+)\s*$`)
+var createdURL = regexp.MustCompile(`https?://\S+/(?:issues|pull)/(\d+)\s*$`)
 
 // CreatedIssue reads the number and URL of the issue that gh issue create
-// printed. ok is false when the output ends without an issue URL.
+// printed, or of the pull request that gh pr create printed. ok is false
+// when the output ends without an issue or pull request URL.
 func CreatedIssue(out []byte) (number, url string, ok bool) {
 	m := createdURL.FindStringSubmatch(strings.TrimSpace(string(out)))
 	if m == nil {

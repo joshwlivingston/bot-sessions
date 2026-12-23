@@ -2,12 +2,21 @@ open a session that drafts an issue, or a set of linked issues, from a message a
 
 The session opens in a new tab and worktree, as bot-sessions plan does. bot-sessions approval lets only a session that bot-sessions draft opened file an issue.
 
+Auto mode: an auto file lists the bot-sessions commands that run without the approval prompt, one command name per line, such as merge. A file at one of three levels sets them. The first level that holds a file wins whole, and the levels never merge:
+
+  issue  plans/N.auto in the main worktree, which --auto writes for issue N
+  repo   .bot-sessions/auto in the repository
+  user   bot-sessions/auto in the account's config folder, such as %AppData% on Windows and ~/.config on Linux
+
+An empty file makes every command ask. Without any file, every command asks. A name that approval never asks about makes every command ask until the file is fixed. bot-sessions restart also runs without a prompt when the file lists the mode of each session that it opens, such as plan for restart N --mode plan. bot-sessions replan runs without a prompt only when the file lists replan. A command line with --auto always asks.
+
 Usage:
   bot-sessions draft ("MESSAGE" | --file PATH)
 
 Flags:
       --agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. Every Codex session except setup runs in Codex's background server with remote control on, and "codex remote-control pair" pairs a phone once. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
       --agent-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
+      --auto string         write plans/N.auto for each issue that the session files: the comma-separated commands that run without a prompt for the issue, such as "submit,review,merge,end"; "" makes every command ask
       --file string         read the message from this file
   -h, --help                help for draft
 

@@ -376,11 +376,16 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 	// A session never opens inside another one, whatever its declaration says.
 	unprotected := name != "session" && !approvalCommands()[name].Protected(name, e.runArgs, "", skip)
 	r, live, err := broker.Invoke(agentList(e.claude), e.dir, e.runArgs, skip, unprotected)
+	if name == "gh" && errors.Is(err, broker.ErrApproval) {
+		// The shim on a session's PATH runs a plain gh write as bot-sessions
+		// gh, so the agent learns which command to call.
+		return fmt.Errorf("%w; run bot-sessions %s with the run tool of the bot-sessions MCP server", err, quoteWords(e.runArgs))
+	}
 	if err != nil {
 		return err
 	}
 	a, mode := r.Action, r.Mode
-	e.liveSession, e.liveMode, e.approved = live, mode, a
+	e.liveSession, e.liveMode, e.liveWorktree, e.approved = live, mode, r.Worktree, a
 	if a == nil {
 		return nil
 	}

@@ -1603,6 +1603,102 @@ func TestSessionKeepsItsOwnGhToken(t *testing.T) {
 	}
 }
 
+func TestSessionPutsGhShimFirst(t *testing.T) {
+	t.Setenv(gh.GHPathEnv, "")
+	bin := filepath.Join(t.TempDir(), "bin")
+	real := filepath.Join(t.TempDir(), "gh")
+	_, file := runWrappedSessionFile(t, []string{"--issue", "14", "--mode", "build"}, func(e *env, _ string) {
+		e.lookPath = func(name string) (string, error) {
+			if name == "gh" {
+				return real, nil
+			}
+			return exec.LookPath(name)
+		}
+		e.ghShim = func(*env, string) (string, error) { return ensureGhShim(bin, os.Args[0]) }
+	})
+	ghPath, path, _ := strings.Cut(readFile(t, file+".gh"), "\n")
+	if ghPath != real || !strings.HasPrefix(path, bin+string(os.PathListSeparator)) {
+		t.Errorf("%s = %q and PATH = %q, want %q and PATH that starts with %q", gh.GHPathEnv, ghPath, path, real, bin)
+	}
+	assertShim(t, bin, os.Args[0])
+}
+
+func TestSessionGhPathSkipsShim(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	name := "gh"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	real := filepath.Join(other, name)
+	writeFile(t, real, "#!/bin/sh\n")
+	if err := os.Chmod(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+other+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv(gh.GHPathEnv, filepath.Join(bin, name))
+	_, file := runWrappedSessionFile(t, []string{"--issue", "14", "--mode", "build"}, func(e *env, _ string) {
+		e.ghShim = func(*env, string) (string, error) { return ensureGhShim(bin, os.Args[0]) }
+	})
+	if ghPath, _, _ := strings.Cut(readFile(t, file+".gh"), "\n"); ghPath != real {
+		t.Errorf("%s = %q, want the gh outside the shim folder, %q", gh.GHPathEnv, ghPath, real)
+	}
+}
+
+// assertShim fails unless the gh shim in bin is self, or holds its bytes.
+func assertShim(t *testing.T, bin, self string) {
+	t.Helper()
+	name := "gh"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	shim, err := os.Stat(filepath.Join(bin, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	selfInfo, err := os.Stat(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(shim, selfInfo) && !sameBytes(filepath.Join(bin, name), self) {
+		t.Errorf("the shim in %s differs from %s", bin, self)
+	}
+}
+
+func TestEnsureGhShimReplacesOtherProgram(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "bin")
+	self := filepath.Join(t.TempDir(), "bot-sessions")
+	writeFile(t, self, "first")
+	if got, err := ensureGhShim(bin, self); err != nil || got != bin {
+		t.Fatalf("ensureGhShim = %q, %v, want %q", got, err, bin)
+	}
+	assertShim(t, bin, self)
+	name := "gh"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	before, err := os.Stat(filepath.Join(bin, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensureGhShim(bin, self); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.Stat(filepath.Join(bin, name)); err != nil || !os.SameFile(before, after) {
+		t.Errorf("a second call with the same program replaced the shim: %v", err)
+	}
+	other := filepath.Join(t.TempDir(), "bot-sessions")
+	writeFile(t, other, "second")
+	if _, err := ensureGhShim(bin, other); err != nil {
+		t.Fatal(err)
+	}
+	assertShim(t, bin, other)
+}
+
 func TestSessionReplacesInheritedApprovalProgram(t *testing.T) {
 	t.Setenv(runner.ProgramEnv, "outer")
 	_, file := runWrappedSessionFile(t, []string{"--issue", "14", "--mode", "build"}, func(*env, string) {})
@@ -2512,5 +2608,20 @@ func TestHandOff(t *testing.T) {
 				t.Errorf("record = %+v, want next %q without a hand-off", records[0], tc.next)
 			}
 		})
+	}
+}
+
+func TestClaimKeepsDraftAutoList(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setSessionsDir(t, e)
+	wt := filepath.Join(t.TempDir(), "draft-1")
+	addRecord(t, e, session.Session{Mode: "draft", Worktree: wt, Auto: []string{"plan"}})
+	if err := e.claim(session.Session{Mode: "draft", Worktree: wt, WrapperPID: os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 || !slices.Equal(records[0].Auto, []string{"plan"}) || records[0].WrapperPID != os.Getpid() {
+		t.Errorf("records = %+v, %v, want the claimed draft record with auto [plan]", records, err)
 	}
 }

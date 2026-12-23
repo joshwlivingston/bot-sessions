@@ -21,6 +21,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
@@ -52,7 +53,40 @@ func main() {
 		fmt.Fprintf(os.Stderr, "bot-sessions: %v\n", err)
 		os.Exit(1)
 	}
-	os.Exit(e.run(os.Args[1:], os.Stdout, os.Stderr))
+	exe, _ := os.Executable()
+	args, err := mainArgs(os.Args, exe)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bot-sessions gh: %v\n", err)
+		os.Exit(1)
+	}
+	os.Exit(e.run(args, os.Stdout, os.Stderr))
+}
+
+// mainArgs returns the arguments that bot-sessions runs for the command
+// line argv. Run as gh, the shim on a session's PATH, it runs bot-sessions gh
+// with argv's arguments. exe is the running program's file. argv[0] can be
+// a bare gh, which names no folder.
+func mainArgs(argv []string, exe string) ([]string, error) {
+	if strings.TrimSuffix(strings.ToLower(filepath.Base(argv[0])), ".exe") != "gh" {
+		return argv[1:], nil
+	}
+	// bot-sessions gh runs the gh in gh.GHPathEnv, so the shim there, or
+	// first on PATH, would run itself without end.
+	if path := os.Getenv(gh.GHPathEnv); path == "" || sameFile(path, exe) {
+		real, err := gh.LookPathOutside(filepath.Dir(exe))
+		if err != nil {
+			return nil, err
+		}
+		os.Setenv(gh.GHPathEnv, real)
+	}
+	return append([]string{"gh"}, argv[1:]...), nil
+}
+
+// sameFile reports whether a and b name the same file.
+func sameFile(a, b string) bool {
+	ai, aErr := os.Stat(a)
+	bi, bErr := os.Stat(b)
+	return aErr == nil && bErr == nil && os.SameFile(ai, bi)
 }
 
 // env is what one run reads from its process: the folder it runs in, its
@@ -62,6 +96,9 @@ type env struct {
 	approved    *approval.Action
 	liveSession bool
 	liveMode    string
+	// liveWorktree is the worktree of the live session that bot-sessions
+	// runs in, as its broker reports it.
+	liveWorktree string
 	// dir is the folder that the commands run in, after the -C options. It
 	// is absolute.
 	dir string
@@ -81,6 +118,9 @@ type env struct {
 	// A nested bot-sessions N sees hand-offs its parent will already have taken.
 	resolvedHandOffs []string
 	handOffArgsOnly  bool
+	// batch is shared by every command that one bot-sessions N runs, and
+	// is nil outside bot-sessions N.
+	batch *launchBatch
 	// reviewerArgs holds the words of this run's --reviewer-args, which the
 	// roborev review that the run queues gets.
 	reviewerArgs []string
@@ -104,6 +144,9 @@ type env struct {
 	goos string
 	// lookPath finds a program on PATH.
 	lookPath func(file string) (string, error)
+	// ghShim makes the gh shim that runs self as bot-sessions gh, and
+	// returns its folder.
+	ghShim func(e *env, self string) (string, error)
 	// selfPath is the bot-sessions program that each tab runs.
 	selfPath func() (string, error)
 	// pathBinaries lists each executable named name on PATH.
@@ -134,6 +177,9 @@ type env struct {
 	fetchNumbers func(e *env, root, remote string, numbers []int) (map[int][]int, error)
 	// fetchChanged asks GitHub when each issue last changed.
 	fetchChanged func(e *env, root, remote string, issues []int) (map[int]time.Time, error)
+	// fetchChanges asks GitHub for the changes made to issue n at or after
+	// since, oldest first.
+	fetchChanges func(e *env, root, remote string, n int, since time.Time) ([]gh.Change, error)
 	// fetchUnlabeled asks GitHub which of the issues are open and lack
 	// gh.ReadyLabel, and returns them with the repository as gh's --repo
 	// takes it: OWNER/NAME on github.com, and HOST/OWNER/NAME elsewhere.
@@ -152,6 +198,9 @@ type env struct {
 	// loadRepo reads the open issues and pull requests of a remote's
 	// repository.
 	loadRepo func(e *env, ctx context.Context, root, remote string) (gh.Repo, error)
+	// fetchClosedIssues returns each of the numbers that names a closed
+	// issue, with its title and labels, in the order of numbers.
+	fetchClosedIssues func(e *env, root, remote string, numbers []int) ([]gh.Issue, error)
 	// rangeIssues lists, sorted, the issues numbered from first to last.
 	rangeIssues func(e *env, first, last int) ([]int, error)
 	// rangePRs lists, sorted, the pull requests numbered from first to
@@ -263,6 +312,36 @@ type env struct {
 	startPoller func(e *env, root string) (pid int, started time.Time, err error)
 	// queueInterval is how long the poller waits between checks.
 	queueInterval time.Duration
+	// copyDir is the folder that holds the local copy of GitHub, its log
+	// and its lock.
+	copyDir func() (string, error)
+	// localCopy opens the local copy for a remote's repository, as
+	// localCopy does. The caller closes it.
+	localCopy func(e *env, root, remote string) (*ghcopy.DB, ghcopy.Repo, error)
+	// startRefresher starts the background refresh, and returns its process
+	// id and a time after it started.
+	startRefresher func(e *env) (pid int, started time.Time, err error)
+	// killProcess ends a process.
+	killProcess func(pid int) error
+	// refreshInterval is how long the background refresh waits between
+	// passes.
+	refreshInterval time.Duration
+	// checkCopy refreshes the local copy of a remote's repository in the
+	// foreground, before a command decides from it.
+	checkCopy func(e *env, root, remote string) error
+	// fetchHeadPRs asks GitHub for the pull requests in a remote's
+	// repository whose head is branch in a repository that headOwner owns.
+	fetchHeadPRs func(e *env, root, remote, branch, headOwner string) ([]gh.HeadPR, error)
+	// updateCopy reads the numbers that a write touched into the local
+	// copy.
+	updateCopy func(e *env, root string, targets []copyTarget) error
+	// copyTick is how often status --watch reads the local copy's
+	// generation, or 0 to redraw on the interval only.
+	copyTick time.Duration
+	// processAlive reports whether process pid, started at started, runs.
+	processAlive func(pid int, started time.Time) bool
+	// notices receives the lines that a read prints about the local copy.
+	notices io.Writer
 	// version is the version that the build set, or "dev".
 	version string
 }
@@ -285,6 +364,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		stdin:              stdin,
 		goos:               runtime.GOOS,
 		lookPath:           exec.LookPath,
+		ghShim:             defaultGhShim,
 		selfPath:           os.Executable,
 		pathBinaries:       binariesOnPath,
 		toolVersion:        defaultToolVersion,
@@ -297,6 +377,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		killWait:           runner.DefaultKillWait,
 		fetchNumbers:       defaultFetchNumbers,
 		fetchChanged:       defaultFetchChanged,
+		fetchChanges:       defaultFetchChanges,
 		fetchUnlabeled:     defaultFetchUnlabeled,
 		askOptIn:           (*env).offerOptIn,
 		runCommand:         (*env).runStepCommand,
@@ -304,6 +385,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		sleep:              sleepContext,
 		ghRepo:             defaultGhRepo,
 		loadRepo:           defaultLoadRepo,
+		fetchClosedIssues:  defaultFetchClosedIssues,
 		rangeIssues:        defaultRangeIssues,
 		rangePRs:           defaultRangePRs,
 		stdinIsTerminal:    stdinTerminal,
@@ -350,6 +432,17 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		startDraft:         defaultStartDraft,
 		startPoller:        defaultStartPoller,
 		queueInterval:      queueInterval,
+		copyDir:            ghcopy.Dir,
+		localCopy:          localCopy,
+		startRefresher:     defaultStartRefresher,
+		killProcess:        defaultKillProcess,
+		refreshInterval:    refreshInterval,
+		processAlive:       runner.Alive,
+		copyTick:           time.Second,
+		updateCopy:         defaultUpdateCopy,
+		fetchHeadPRs:       defaultFetchHeadPRs,
+		checkCopy:          defaultCheckCopy,
+		notices:            os.Stderr,
 		version:            version,
 	}
 }
@@ -429,6 +522,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newDoctorCmd(e),
 		newDraftCmd(e),
 		newEndCmd(e),
+		newGhCmd(e),
 		newApprovalCmd(e),
 		newInterruptCmd(e),
 		newIssueCmd(e),
@@ -437,6 +531,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newPlanCmd(e),
 		newPruneCmd(e),
 		newQueueCmd(e),
+		newRefreshCmd(e),
 		newReleaseCmd(e),
 		newRenderPlanCmd(e),
 		newReplanCmd(e),
