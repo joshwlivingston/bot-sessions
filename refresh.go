@@ -554,9 +554,12 @@ func (e *env) afterWrite(stderr io.Writer, command, root string, targets []copyT
 	}
 }
 
-// copyChecks are doctor's checks of the local copy: one failure for each
-// repository whose last refresh failed, and one when the background refresh
-// is not running. A missing copy passes, because the first read fills it.
+// copyChecks are doctor's checks of the local copy: one for each repository
+// whose last refresh failed, and one when the background refresh is not
+// running. A tracked repository's failure fails. A referenced repository's
+// failure only warns, because no decision reads that repository. A stopped
+// refresh warns, because the next read starts it. A missing copy passes,
+// because the first read fills it.
 func (e *env) copyChecks() []doctorCheck {
 	const name = "local copy"
 	fix := []string{"bot-sessions refresh"}
@@ -578,16 +581,21 @@ func (e *env) copyChecks() []doctorCheck {
 	}
 	var checks []doctorCheck
 	for _, r := range repos {
-		if r.Error != "" {
-			checks = append(checks, doctorCheck{mark: markFail, name: name, text: "the last refresh of " + r.String() + " failed: " + r.Error, fixes: fix})
+		if r.Error == "" {
+			continue
 		}
+		mark := markFail
+		if !r.Tracked {
+			mark = markWarn
+		}
+		checks = append(checks, doctorCheck{mark: mark, name: name, text: "the last refresh of " + r.String() + " failed: " + r.Error, fixes: fix})
 	}
 	running, err := e.refresherRunning()
 	switch {
 	case err != nil:
 		checks = append(checks, doctorCheck{mark: markFail, name: name, text: err.Error()})
 	case !running:
-		checks = append(checks, doctorCheck{mark: markFail, name: name, text: "the background refresh is not running, so the copy stays as it is", fixes: fix})
+		checks = append(checks, doctorCheck{mark: markWarn, name: name, text: "the background refresh is not running, and the next read starts it", fixes: fix})
 	}
 	if len(checks) > 0 {
 		return checks

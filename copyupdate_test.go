@@ -237,8 +237,10 @@ func TestMergeDecidesFromRefreshedCopy(t *testing.T) {
 		stubGhRepo(t, e)
 		e.fetchMergeTargets = defaultFetchMergeTargets
 		e.checkCopy = defaultCheckCopy
+		// #12's blocker sits in o/x, which the check leaves to the
+		// background refresh.
 		fillCopyWithFeeds(t, e,
-			ghcopy.Item{Number: 12, State: "OPEN"},
+			ghcopy.Item{Number: 12, State: "OPEN", BlockedBy: []gh.IssueRef{refIn("o/x", 1, "OPEN")}},
 			ghcopy.Item{Number: 20, IsPR: true, State: "OPEN", Closes: []gh.IssueRef{ref(12, "OPEN")}, Head: gh.Head{Branch: "feat/20"}},
 		)
 		changed := map[string]string{}
@@ -246,6 +248,13 @@ func TestMergeDecidesFromRefreshedCopy(t *testing.T) {
 			changed[eventsFeed] = `[{"id":9,"event":"closed","issue":{"number":20}}]`
 		}
 		stubFeeds(e, changed, map[int]string{20: `{"__typename":"PullRequest","number":20,"state":"CLOSED"}`})
+		inner := e.gh.Command
+		e.gh.Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+			if strings.Contains(args[len(args)-1], "repos/o/x/") {
+				t.Errorf("asked o/x's feed %s", args[len(args)-1])
+			}
+			return inner(ctx, dir, args...)
+		}
 		code, _, stderr := runMergeCode(e, "20")
 		switch {
 		case closed && (code != 1 || !strings.Contains(stderr, "PR #20 is closed")):
@@ -290,6 +299,29 @@ func TestSubmitFailsWhenCheckFails(t *testing.T) {
 	}
 	if len(f.calls) != 0 {
 		t.Errorf("gh calls = %q, want none", f.calls)
+	}
+	if head := remoteHead(t, root, "feat/x"); head != "" {
+		t.Errorf("origin's feat/x = %q, want the branch unpushed", head)
+	}
+}
+
+func TestCheckCopyFillsNewRepositoryOnce(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	stubGhRepo(t, e)
+	stubGitHub(e)
+	inner := e.gh.Command
+	var requests []string
+	e.gh.Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		requests = append(requests, args[len(args)-1])
+		return inner(ctx, dir, args...)
+	}
+	if err := defaultCheckCopy(e, e.dir, "origin"); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(requests)
+	if want := []string{runsFeed, eventsFeed, issuesFeed}; !slices.Equal(requests, want) {
+		t.Errorf("requests = %q, want each feed once: %q", requests, want)
 	}
 }
 

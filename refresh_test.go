@@ -488,12 +488,19 @@ func TestCopyChecks(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	fillCopy(t, e, app)
 	fillCopy(t, e, lib)
-	if err := openTestCopy(t, e).SetError(lib, "refreshing github.com/o/lib: HTTP 502"); err != nil {
+	other := ghcopy.Repo{Host: "github.com", Name: "o/other"}
+	db := openTestCopy(t, e)
+	if err := db.SetError(lib, "refreshing github.com/o/lib: HTTP 502"); err != nil {
+		t.Fatal(err)
+	}
+	// o/other is only referenced.
+	if err := db.SetError(other, "refreshing github.com/o/other: HTTP 404"); err != nil {
 		t.Fatal(err)
 	}
 	want := []doctorCheck{
 		{mark: markFail, name: "local copy", text: "the last refresh of github.com/o/lib failed: refreshing github.com/o/lib: HTTP 502", fixes: fix},
-		{mark: markFail, name: "local copy", text: "the background refresh is not running, so the copy stays as it is", fixes: fix},
+		{mark: markWarn, name: "local copy", text: "the last refresh of github.com/o/other failed: refreshing github.com/o/other: HTTP 404", fixes: fix},
+		{mark: markWarn, name: "local copy", text: "the background refresh is not running, and the next read starts it", fixes: fix},
 	}
 	if got := e.copyChecks(); !reflect.DeepEqual(got, want) {
 		t.Errorf("failed and stopped: checks = %+v, want %+v", got, want)
