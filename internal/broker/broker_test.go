@@ -141,6 +141,7 @@ func copyTest(t *testing.T, name string) string {
 // bot-sessions under a Claude Code session's broker, which lets each
 // command pass. A copy with another name is refused.
 func TestBranchBuild(t *testing.T) {
+	t.Parallel()
 	switch os.Getenv("BOT_SESSIONS_BRANCH_CHILD") {
 	case "agent":
 		for _, program := range []string{os.Getenv("BOT_SESSIONS_TEST_BRANCH"), os.Getenv("BOT_SESSIONS_TEST_FOO")} {

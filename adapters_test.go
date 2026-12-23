@@ -31,12 +31,13 @@ var adapters = map[string]string{
 // a program whose name a variable holds, as FILE:FUNCTION, with the reason
 // each one is safe.
 var adapterAllowlist = map[string]string{
-	"session.go:sessionCommand":          "starts its program through the agent's Command",
-	"internal/broker/broker.go:Run":      "runs the session's shell with a command that the maintainer approved",
-	"interrupt_windows.go:sendInterrupt": "runs bot-sessions itself",
-	"queue.go:defaultStartPoller":        "runs bot-sessions itself",
-	"session.go:runNext":                 "runs bot-sessions itself",
-	"testrun.go:defaultStartDraft":       "runs bot-sessions itself",
+	"session.go:sessionCommand":                 "starts its program through the agent's Command",
+	"internal/broker/broker.go:Run":             "runs the session's shell with a command that the maintainer approved",
+	"internal/approvalserver/server.go:Program": "runs bot-sessions itself",
+	"interrupt_windows.go:sendInterrupt":        "runs bot-sessions itself",
+	"queue.go:defaultStartPoller":               "runs bot-sessions itself",
+	"session.go:runNext":                        "runs bot-sessions itself",
+	"testrun.go:defaultStartDraft":              "runs bot-sessions itself",
 }
 
 // TestAdapters fails when code outside an adapter starts git, gh, claude,

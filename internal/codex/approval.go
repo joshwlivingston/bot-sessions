@@ -11,6 +11,12 @@ func RuleHash(text string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
 }
 
+// SessionStartOutput is the output of a SessionStart hook that adds text to
+// the session's context.
+func SessionStartOutput(text string) map[string]any {
+	return map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "SessionStart", "additionalContext": text}}
+}
+
 // field is one key of a hook handler, in the order that Codex's docs list
 // it. The value is a string, an int or a []field.
 type field struct {

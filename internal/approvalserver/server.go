@@ -229,5 +229,5 @@ func (s *Server) rules(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallTo
 	if codex.RuleHash(text) != in.Hash {
 		return failed("session rules changed during startup, restart the session"), nil
 	}
-	return result(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "SessionStart", "additionalContext": text}}), nil
+	return result(codex.SessionStartOutput(text)), nil
 }

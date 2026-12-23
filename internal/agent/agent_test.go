@@ -31,6 +31,7 @@ func TestAccessError(t *testing.T) {
 }
 
 func TestAccessErrorDetails(t *testing.T) {
+	t.Parallel()
 	e := &AccessError{Cause: "c", File: "/home/a/.codex/config.toml", Fix: "Add these lines:\n  [windows]", Output: "denied"}
 	want := []string{
 		"File:   /home/a/.codex/config.toml",

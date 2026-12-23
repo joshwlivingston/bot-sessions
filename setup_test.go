@@ -101,6 +101,7 @@ func TestSetupStopsWithoutClaude(t *testing.T) {
 }
 
 func TestSetupCodexAdvice(t *testing.T) {
+	t.Parallel()
 	const unix = "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
 	for system, fix := range map[string]string{
 		"windows": `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"`,
