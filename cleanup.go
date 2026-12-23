@@ -117,7 +117,9 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 		}
 		if rec.WrapperPID > 0 {
 			if err := e.endSession(rec); err != nil {
-				_ = e.release(rec.Worktree)
+				if e.closingCodexPlan {
+					_ = e.release(rec.Worktree)
+				}
 				return false, err
 			}
 		}
