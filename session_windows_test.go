@@ -54,18 +54,18 @@ func TestCodexCommandLinesFitCmd(t *testing.T) {
 		command := shim + strings.Join(quoted, " ")
 		run := strings.Join(argv[:min(len(argv), 1)], " ")
 		switch {
-		case slices.Contains(argv, "--remote-control"):
-			run = "session server"
-			launched = true
 		case slices.Contains(argv, "app-server"):
 			run = "app-server"
 			stateChecked = stateChecked || strings.Contains(command, "hooks.state=")
+		case slices.Contains(argv, "--no-daemon"):
+			run = "session launch"
+			launched = true
 		}
 		if len(command) >= cmdLineLimit {
 			t.Errorf("the %s command line has %d characters after cmd.exe expands the npm shim, want fewer than %d", run, len(command), cmdLineLimit)
 		}
 	}
 	if !stateChecked || !launched {
-		t.Fatalf("log lacks an app-server run with hooks.state (%v) or the session server (%v)", stateChecked, launched)
+		t.Fatalf("log lacks an app-server run with hooks.state (%v) or the session launch (%v)", stateChecked, launched)
 	}
 }

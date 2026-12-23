@@ -768,36 +768,3 @@ func TestCheckHooks(t *testing.T) {
 		})
 	}
 }
-
-func TestStart(t *testing.T) {
-	t.Parallel()
-	argv := []string{"codex", "--approve-for-me", "-c", "model=x", "--no-daemon", "plan 1"}
-	own := slices.Concat(approveForMe, []string{"-c", "model=x"})
-	added := []string{"-c", "hooks.Stop=[]"}
-	trust := []string{"-c", `projects={"/wt"={trust_level="trusted"}}`}
-	for _, tc := range []struct {
-		name   string
-		remote bool
-		want   agent.Start
-	}{
-		{"remote", true, agent.Start{
-			Argv:   slices.Concat([]string{"codex", "--remote", "unix:///tmp/s/server.sock", "-C", "/wt"}, trust, []string{"--approve-for-me", "-c", "model=x", "plan 1"}),
-			Server: slices.Concat([]string{"codex"}, own, added, trust, []string{"app-server", "--remote-control", "--listen", "unix:///tmp/s/server.sock"}),
-			Socket: "/tmp/s/server.sock",
-		}},
-		{"embedded", false, agent.Start{
-			Argv: []string{"codex", "-c", "hooks.Stop=[]", "--approve-for-me", "-c", "model=x", "--no-daemon", "plan 1"},
-		}},
-	} {
-		got := start(argv, own, added, trust, tc.remote, "/wt", "/tmp/s/server.sock")
-		if !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("%s: start = %q, want %q", tc.name, got, tc.want)
-		}
-	}
-	if got := start([]string{"codex", "plan 1"}, nil, added, nil, false, "/wt", "/tmp/s/server.sock").Argv; !slices.Equal(got, []string{"codex", "-c", "hooks.Stop=[]", "--no-daemon", "plan 1"}) {
-		t.Errorf("embedded start without --no-daemon = %q, want it added", got)
-	}
-	if !slices.Equal(argv, []string{"codex", "--approve-for-me", "-c", "model=x", "--no-daemon", "plan 1"}) {
-		t.Errorf("start changed argv to %q", argv)
-	}
-}

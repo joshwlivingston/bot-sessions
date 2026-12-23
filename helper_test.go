@@ -4,10 +4,8 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -33,9 +31,6 @@ import (
 func TestMain(m *testing.M) {
 	if strings.HasPrefix(filepath.Base(os.Args[0]), "codex") {
 		logCodexArgs(os.Args[1:])
-	}
-	if slices.Contains(os.Args[1:], "app-server") && slices.Contains(os.Args[1:], "--remote-control") {
-		os.Exit(fakeCodexServer(os.Args[1:]))
 	}
 	if slices.Contains(os.Args[1:], "app-server") && slices.Contains(os.Args[1:], "stdio://") {
 		fakeCodexConfig(os.Args[1:])
@@ -417,42 +412,6 @@ func fakeCodexSandbox(args []string) int {
 		return 1
 	}
 	return 0
-}
-
-// fakeCodexServer writes args to the file that BOT_SESSIONS_ARGS names plus
-// .server, and its PID to that name plus .server-pid, and accepts connections on the socket that --listen names until
-// it is killed. With BOT_SESSIONS_HOOK_FAILURE set to server, it prints an
-// error and exits instead.
-func fakeCodexServer(args []string) int {
-	if file := os.Getenv("BOT_SESSIONS_ARGS"); file != "" {
-		data, _ := json.Marshal(args)
-		if err := errors.Join(os.WriteFile(file+".server", data, 0o644), os.WriteFile(file+".server-pid", []byte(fmt.Sprint(os.Getpid())), 0o644)); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-	}
-	if os.Getenv("BOT_SESSIONS_HOOK_FAILURE") == "server" {
-		fmt.Fprintln(os.Stderr, "starting\nError: the remote control host is busy")
-		return 1
-	}
-	socket := strings.TrimPrefix(args[len(args)-1], "unix://")
-	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	l, err := net.Listen("unix", socket)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	for {
-		c, err := l.Accept()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		c.Close()
-	}
 }
 
 // The stand-in exposes the effective definitions through the same two

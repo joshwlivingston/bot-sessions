@@ -468,12 +468,9 @@ func rulesHooks(server string, calls []string, missing map[string]string) ([]Req
 
 // Settings adds the session's hooks, rules and approval server to l.Argv,
 // and the permissions profile that lets the session write to
-// l.DraftFolders. A session with a step runs its own app server with remote
-// control, which sends the run tool's form to each paired device, and the
-// TUI connects to it. Codex's TUI forwards only some -c keys to a server
-// that it joins, so the server starts with the session's flags, and a
-// profile option, which the server refuses, fails the start. A session
-// without a step runs Codex embedded.
+// l.DraftFolders. A profile option fails a session with a step, because
+// Codex's app server, which runs a session with remote control, refuses
+// one.
 func (Codex) Settings(l agent.Launch) (agent.Start, error) {
 	if l.Step != nil {
 		if o, err := configFlags(l.Argv[1:]); err == nil && len(o.profile) > 0 {
@@ -485,17 +482,6 @@ func (Codex) Settings(l agent.Launch) (agent.Start, error) {
 	if l.Step != nil && !l.InPlace {
 		turn = HookProgram(l.Self) + " session-hook --codex"
 	}
-	var socket string
-	if l.Step != nil {
-		// The account's own cache folder keeps other users away from the
-		// socket, which a shared folder such as /tmp would let them
-		// replace.
-		cache, err := os.UserCacheDir()
-		if err != nil {
-			return agent.Start{}, fmt.Errorf("finding a folder for the Codex server's socket: %w", err)
-		}
-		socket = filepath.Join(cache, "bot-sessions-codex", strings.ToLower(rand.Text()[:10]), "server.sock")
-	}
 	// The wrapper process runs one session, and the probe and Codex inherit
 	// its environment, so both see the changed TEMP and TMP. The user and
 	// machine variables stay as they are.
@@ -505,37 +491,26 @@ func (Codex) Settings(l agent.Launch) (agent.Start, error) {
 			return agent.Start{}, err
 		}
 	}
-	own, added, trust, err := sessionFlags(l.Worktree, l.Root, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify, folders)
+	_, added, _, err := sessionFlags(l.Worktree, l.Root, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify, folders)
 	if errors.Is(err, agent.ErrAccess) {
 		return agent.Start{}, err
 	}
 	if err != nil {
 		return agent.Start{}, fmt.Errorf("loading Codex session hooks: %w", err)
 	}
-	return start(l.Argv, own, added, trust, l.Step != nil, l.Worktree, socket), nil
+	return embedded(l.Argv, added), nil
 }
 
-// start returns the command lines of a session whose command line is argv.
-// own lists the -c flags in argv, added the session's flags, and trust the
-// flag that trusts worktree. A remote session runs a server on socket in
-// worktree, and an embedded one runs Codex alone.
-func start(argv, own, added, trust []string, remote bool, worktree, socket string) agent.Start {
-	if !remote {
-		// --no-daemon asks for embedded mode, which Codex runs under -c
-		// overrides anyway, so Codex skips the warning about the shared
-		// background server.
-		if !slices.Contains(argv[1:], "--no-daemon") {
-			added = append(slices.Clip(added), "--no-daemon")
-		}
-		return agent.Start{Argv: slices.Insert(slices.Clone(argv), 1, added...)}
+// embedded returns the command line that runs Codex alone, with added, the
+// session's flags, inserted into argv.
+func embedded(argv, added []string) agent.Start {
+	// --no-daemon asks for embedded mode, which Codex runs under -c
+	// overrides anyway, so Codex skips the warning about the shared
+	// background server.
+	if !slices.Contains(argv[1:], "--no-daemon") {
+		added = append(slices.Clip(added), "--no-daemon")
 	}
-	address := "unix://" + socket
-	server := slices.Concat([]string{Program}, own, added, trust, []string{"app-server", "--remote-control", "--listen", address})
-	// Codex refuses --no-daemon with --remote, and a remote server starts
-	// the thread in the folder that -C names.
-	tui := slices.DeleteFunc(slices.Clone(argv[1:]), func(a string) bool { return a == "--no-daemon" })
-	tui = slices.Concat([]string{argv[0], "--remote", address, "-C", worktree}, trust, tui)
-	return agent.Start{Argv: tui, Server: server, Socket: socket}
+	return agent.Start{Argv: slices.Insert(slices.Clone(argv), 1, added...)}
 }
 
 // tempFolders returns folders with each folder that TEMP or TMP names

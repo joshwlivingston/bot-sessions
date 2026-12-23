@@ -183,17 +183,10 @@ type Launch struct {
 	DraftFolders []string
 }
 
-// Start holds the command lines that run a session.
+// Start holds how the wrapper runs a session.
 type Start struct {
 	// Argv is the command line that the wrapper runs in the session's tab.
 	Argv []string
-	// Server is the command line of a server that the wrapper starts before
-	// Argv, and that Argv connects to, or nil.
-	Server []string
-	// Socket is the Unix socket that Server listens on. The wrapper waits
-	// for it before Argv starts, and keeps Server's output in server.log
-	// beside it.
-	Socket string
 }
 
 // Requirement holds an agent's version command, the oldest version that

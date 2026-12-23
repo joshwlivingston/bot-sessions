@@ -90,9 +90,6 @@ func TestSettings(t *testing.T) {
 	}
 	start, err := Claude{}.Settings(launch)
 	got := start.Argv
-	if start.Server != nil {
-		t.Errorf("Settings = %+v, want no server", start)
-	}
 	mcp := `{"mcpServers":{"bot-sessions":{"args":["approval","serve","wrapper-1"],"command":"/opt/bot-sessions","type":"stdio"}}}`
 	if err != nil || len(got) != 10 || !slices.Equal(got[:8], []string{"claude", "--disallowedTools", "Edit", "Write", "NotebookEdit", "--mcp-config", mcp, "--settings"}) || got[9] != "go" {
 		t.Fatalf("Settings in a setup session = %q, %v, want the denied tools and the MCP server before --settings", got, err)
