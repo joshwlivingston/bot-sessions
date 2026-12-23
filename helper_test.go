@@ -314,7 +314,7 @@ func copyTestBinary(t *testing.T, name string) string {
 }
 
 // listableTemp points TEMP and TMP at the account's own temporary folder
-// when the user can't list the folder that TEMP names, such as C:\WINDOWS\TEMP
+// when the user can't list the folder that os.TempDir names, such as C:\WINDOWS\TEMP
 // in a Claude Code session. filepath.EvalSymlinks, git and Codex's sandbox
 // each read such a folder's parents, and tests that run there fail.
 func listableTemp() error {
