@@ -162,6 +162,101 @@ func TestQueueWritesNothingWithoutIssues(t *testing.T) {
 	}
 }
 
+func TestQueueHandsOffInsideFiledDraftSession(t *testing.T) {
+	e := newQueueEnv(t)
+	starts := fakePoller(e)
+	wt := t.TempDir()
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}))
+	t.Setenv(worktreeEnv, wt)
+	code, stdout, stderr := runQueueCode(e, "61")
+	if want := "the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions queue 61 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
+	}
+	if got := queuedIssues(t, e); len(got) != 0 || *starts != 0 {
+		t.Errorf("queue = %v, poller starts = %d, want an empty queue and no start", got, *starts)
+	}
+
+	os.Unsetenv(worktreeEnv)
+	if _, err := e.updateRecord(wt, func(r *session.Session) { handOffTurn(r) }); err != nil {
+		t.Fatal(err)
+	}
+	next, err := e.takeNext(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(next, []string{"queue", "61"}) {
+		t.Fatalf("next = %q, want queue 61", next)
+	}
+	if code, _, stderr := runQueueCode(e, next[1:]...); code != 0 {
+		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, stderr)
+	}
+	if got := queuedIssues(t, e); !slices.Equal(got, []int{61}) || *starts != 1 {
+		t.Errorf("queue = %v, poller starts = %d, want [61] and 1", got, *starts)
+	}
+}
+
+func TestQueueAllAsksAtOnceInsideFiledDraftSession(t *testing.T) {
+	e := newQueueEnv(t)
+	wt := t.TempDir()
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}))
+	t.Setenv(worktreeEnv, wt)
+	setStdin(e, "y\n")
+	if code, stdout, stderr := runQueueCode(e, "--all"); code != 0 || !strings.Contains(stdout, "Queue 2 issues? [y/N] ") || stderr != "" {
+		t.Fatalf("--all: exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	if got := queuedIssues(t, e); !slices.Equal(got, []int{40, 41}) {
+		t.Errorf("queue = %v, want [40 41]", got)
+	}
+	code, stdout, stderr := runQueueCode(e, "--all", "--yes")
+	if want := "the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions queue --all --yes runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("--all --yes: exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
+	}
+}
+
+func TestQueueAfterPlanRunsAtOnceInsideDraftSession(t *testing.T) {
+	e := newQueueEnv(t)
+	wt := t.TempDir()
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}))
+	t.Setenv(worktreeEnv, wt)
+	if code, _, stderr := runPlanCode(e, "50"); code != 0 {
+		t.Fatalf("plan 50: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if code, _, stderr := runQueueCode(e, "61"); code != 0 || stderr != "" {
+		t.Fatalf("queue 61: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got := queuedIssues(t, e); !slices.Equal(got, []int{61}) {
+		t.Errorf("queue = %v, want [61]", got)
+	}
+
+	os.Unsetenv(worktreeEnv)
+	if _, err := e.updateRecord(wt, func(r *session.Session) { handOffTurn(r) }); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := e.takeNext(wt); err != nil || !slices.Equal(next, []string{"plan", "50"}) {
+		t.Errorf("e.takeNext(wt) = %q, %v, want plan 50", next, err)
+	}
+}
+
+func TestQueueRunsAtOnceInsideUnfinishedDraftSession(t *testing.T) {
+	e := newQueueEnv(t)
+	wt := t.TempDir()
+	addRecord(t, e, session.Session{Mode: "draft", Worktree: wt})
+	t.Setenv(worktreeEnv, wt)
+	if code, _, stderr := runQueueCode(e, "61"); code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got := queuedIssues(t, e); !slices.Equal(got, []int{61}) {
+		t.Errorf("queue = %v, want [61]", got)
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next := records[0].Next(); len(next) != 0 {
+		t.Errorf("next = %q, want none", next)
+	}
+}
+
 func TestQueueList(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)

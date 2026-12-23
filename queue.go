@@ -26,7 +26,7 @@ func newQueueCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(queueSynopsis, "bot-sessions "),
 		Short:       queueSummary,
 		Long:        queueSummary + "\n\n" + queueHelp,
-		Annotations: toolsAnnotation("git", "gh", "roborev", "wt", "tmux"),
+		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "wt", "tmux")),
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
 		opts.intervalSet = cmd.Flags().Changed("interval")
@@ -67,7 +67,9 @@ With --refresh, queue checks the queue at once, in the terminal, as the poller d
 
 With --stop, queue stops the poller, and the queue stays as it is. Only queue N... and queue --all start the poller. After the computer restarts, run queue N... to start the poller again.
 
-With --log, queue prints the poller's log.`
+With --log, queue prints the poller's log.
+
+Inside a session whose step is done and that waits for no other command, queue N... and queue --all --yes wait for the session's turn to end, close the session, and then run in the session's tab. Otherwise they run at once.`
 
 const queueSynopsis = "bot-sessions queue [[N... | --all [--yes]] [--interval DURATION] | --remove (N... | --all) | --refresh | --stop | --log]"
 
@@ -196,6 +198,17 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 	sel, code, ok := e.selectIssues(actionSelector("queue", kindFlags{}), opts.all, args, stdout, stderr)
 	if !ok {
 		return code
+	}
+	// Inside a ready session, the session's tab runs the command after the
+	// session's turn ends. --all without --yes asks, and nobody may be at
+	// the tab to answer.
+	if !opts.all || opts.yes {
+		if ok, err := e.handOff(stdout); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+			return 1
+		} else if ok {
+			return 0
+		}
 	}
 	// The interval is saved before the poller starts, so that its first wait
 	// uses it.

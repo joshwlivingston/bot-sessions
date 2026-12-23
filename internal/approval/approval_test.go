@@ -96,7 +96,7 @@ var testCommands = Commands{
 	"issue":         {},
 	"merge":         {},
 	"prune":         {},
-	"queue":         {},
+	"queue":         {HandOff: true},
 	"submit":        {},
 }
 
