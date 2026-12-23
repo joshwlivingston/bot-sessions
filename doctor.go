@@ -615,8 +615,8 @@ func (e *env) autoChecks() []doctorCheck {
 	return []doctorCheck{{mark: markOK, name: name, text: joinList(found, "and") + " list only commands that approval asks about"}}
 }
 
-// binariesCheck warns when PATH holds several bot-sessions binaries. A
-// binary after the first never runs, so each fix removes one of those.
+// binariesCheck warns when PATH holds several bot-sessions binaries and names
+// the one that runs.
 func (e *env) binariesCheck() (doctorCheck, bool) {
 	paths := e.pathBinaries("bot-sessions")
 	if len(paths) < 2 {
@@ -627,20 +627,7 @@ func (e *env) binariesCheck() (doctorCheck, bool) {
 		name: "bot-sessions",
 		text: fmt.Sprintf("%d binaries on PATH, and %s runs", len(paths), paths[0]),
 	}
-	for _, p := range paths[1:] {
-		c.fixes = append(c.fixes, e.removeCommand(p))
-	}
 	return c, true
-}
-
-// removeCommand returns the shell command that deletes path: PowerShell on
-// Windows and sh elsewhere. The path is single-quoted, so neither shell
-// expands anything in it.
-func (e *env) removeCommand(path string) string {
-	if e.goos == "windows" {
-		return "Remove-Item '" + strings.ReplaceAll(path, "'", "''") + "'"
-	}
-	return "rm '" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }
 
 // binariesOnPath returns each distinct executable named name on PATH, in PATH

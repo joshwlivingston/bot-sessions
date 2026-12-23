@@ -8,4 +8,3 @@ warn opt-in: bot-sessions hooks not found in .claude/settings.json in <repo>
      -> bot-sessions opt-in
 ok   auto: no auto file exists
 warn bot-sessions: 2 binaries on PATH, and /home/me/go/bin/bot-sessions runs
-     -> rm '/home/me/.local/bin/bot-sessions'
