@@ -9,8 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -33,7 +31,7 @@ func newStatusCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(statusUsage, "bot-sessions "),
 		Short:       summary,
 		Long:        summary + "\n\n" + statusHelp,
-		Annotations: withoutApproval(toolsAnnotation("git", "gh")),
+		Annotations: withoutApproval(nil),
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
 		opts.intervalSet = cmd.Flags().Changed("interval")
@@ -58,7 +56,7 @@ func newStatusCmd(e *env) *cobra.Command {
 const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [--all | N...]"
 
 // statusHelp explains the numbers that status accepts.
-const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready to plan and Ready to build list only issues with the " + gh.ReadyLabel + " label. Not ready lists the open issues without it that lack a running session, an open pull request and blockers. A running session whose issue has closed shows under its step, with a note that names bot-sessions end N."
+const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready to plan and Ready to build list only issues with the " + gh.ReadyLabel + " label. Not ready lists the open issues without it that lack a running session, an open pull request and blockers. A running session whose issue has closed shows under its step, with a note that names bot-sessions end N.\n\nstatus reads only the local copy of GitHub and the files in the clone, and starts no other program. It lists only the sessions that bot-sessions recorded. When the background refresh is stopped, status says so and names bot-sessions refresh, which starts it."
 
 type statusOptions struct {
 	md, watch bool
@@ -73,6 +71,7 @@ type statusOptions struct {
 }
 
 func (e *env) runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int {
+	e.localOnly = true
 	if opts.blockedBy != "" {
 		n, err := strconv.Atoi(opts.blockedBy)
 		if err != nil || n < 1 {
@@ -521,11 +520,11 @@ type stamp struct {
 // repository, or the copy fails to open, each stamp is unread.
 func (e *env) watchedCopy() (read func() stamp, closeCopy func()) {
 	none := func() stamp { return stamp{} }
-	worktrees, err := e.git.WorktreePaths(e.dir)
+	root, err := e.mainWorktree(e.dir)
 	if err != nil {
 		return none, func() {}
 	}
-	r, err := e.cloneRepo(worktrees[0], e.upstreamRemote(worktrees[0]))
+	r, err := e.cloneRepo(root, e.upstreamRemote(root))
 	if err != nil {
 		return none, func() {}
 	}
@@ -587,63 +586,55 @@ func (e *env) refresh(ctx context.Context, spin func(string)) ([]*item, error) {
 // status reads the repository's open issues and pull requests from the local copy
 // and its plan files from disk.
 func (e *env) status(ctx context.Context) ([]*item, error) {
-	worktrees, err := e.git.WorktreePaths(e.dir)
+	// Plan files are gitignored, so they live in the main worktree only.
+	root, err := e.mainWorktree(e.dir)
 	if err != nil {
 		return nil, err
 	}
-	// Plan files are gitignored, so they live in the main worktree only.
-	root := worktrees[0]
 	repo, err := e.loadRepo(e, ctx, root, e.upstreamRemote(root))
 	if err != nil {
 		return nil, err
 	}
+	// One read of the plans folder replaces a check for each issue.
+	saved := map[string]time.Time{}
+	entries, _ := os.ReadDir(filepath.Join(root, planDir))
+	for _, entry := range entries {
+		info, err := entry.Info()
+		// A link reads as its target, as os.Stat reads it.
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			info, err = os.Stat(filepath.Join(root, planDir, entry.Name()))
+		}
+		if err == nil && !info.IsDir() {
+			saved[planDir+"/"+entry.Name()] = info.ModTime()
+		}
+	}
 	planSaved := func(n int) (time.Time, bool) {
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
-		if err != nil {
-			return time.Time{}, false
-		}
-		return info.ModTime(), true
+		at, ok := saved[planFile(n)]
+		return at, ok
 	}
-	sessions, err := e.buildSessions(worktrees)
+	records, q, err := e.loadSessionsAndQueue()
 	if err != nil {
 		return nil, err
-	}
-	records, err := e.loadSessions()
-	if err != nil {
-		return nil, err
-	}
-	// A transcript stays after its session ends, so a record, running or
-	// not, decides for its issue.
-	for _, r := range records {
-		if r.Issue > 0 {
-			delete(sessions, r.Issue)
-		}
 	}
 	failed := map[int]bool{}
-	// running holds the recorded sessions only, because a build-prompt
-	// transcript stays after its session ends.
+	// running maps each issue to the step of its running session.
 	running := map[int]string{}
 	for _, r := range records {
 		if r.Known() && r.HasIssue() && r.Error != "" {
 			failed[r.Issue] = true
 		}
 		if modeRank[r.Mode] > 0 && r.Issue > 0 &&
-			r.WrapperPID > 0 && r.AgentPID > 0 && inWorktree(r.Worktree, worktrees) &&
-			!r.Closing() && e.sessionRunning(r) && e.newRunner(e).Running(r.AgentPID, r.Started) {
-			addSession(sessions, r.Issue, r.Mode)
+			r.WrapperPID > 0 && r.AgentPID > 0 && !r.Closing() &&
+			e.sessionRunning(r) && e.newRunner(e).Running(r.AgentPID, r.Started) && e.inRepo(r.Worktree) {
 			addSession(running, r.Issue, r.Mode)
 		}
 	}
-	items := classify(repo, planSaved, sessions)
+	items := classify(repo, planSaved, running)
 	closed, err := e.closedSessions(ctx, root, repo, running)
 	if err != nil {
 		return nil, err
 	}
 	items = append(items, closed...)
-	q, err := e.loadQueue()
-	if err != nil {
-		return nil, err
-	}
 	for _, it := range items {
 		it.failed = failed[it.Number]
 		it.queued = slices.Contains(q.Issues, it.Number)
@@ -703,45 +694,6 @@ func addSession(sessions map[int]string, n int, mode string) {
 	if modeRank[mode] > modeRank[sessions[n]] {
 		sessions[n] = mode
 	}
-}
-
-// buildSessions finds the issues for which an agent's session started in
-// one of the worktrees with the build prompt, and maps each to the build
-// mode. It counts a session started outside bot-sessions, which leaves no
-// record. A transcript that fails to read is skipped, because sessions only
-// add to what GitHub shows.
-func (e *env) buildSessions(worktrees []string) (map[int]string, error) {
-	promptRE := regexp.MustCompile(`^build (\d+)$`)
-	sessions := map[int]string{}
-	for _, a := range agentList(e.claude) {
-		prompts, _, err := a.FirstPrompts(worktrees)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range prompts {
-			m := promptRE.FindStringSubmatch(p.Text)
-			if m == nil || !inWorktree(p.Cwd, worktrees) {
-				continue
-			}
-			n, _ := strconv.Atoi(m[1])
-			addSession(sessions, n, "build")
-		}
-	}
-	return sessions, nil
-}
-
-func inWorktree(cwd string, worktrees []string) bool {
-	if cwd == "" {
-		return false
-	}
-	cwd = filepath.Clean(cwd)
-	for _, w := range worktrees {
-		w = filepath.Clean(w)
-		if cwd == w || runtime.GOOS == "windows" && strings.EqualFold(cwd, w) {
-			return true
-		}
-	}
-	return false
 }
 
 const (

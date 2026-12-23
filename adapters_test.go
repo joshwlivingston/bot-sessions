@@ -30,9 +30,11 @@ var adapters = map[string]string{
 }
 
 // adapterAllowlist names the functions outside the adapters that may start
-// a program whose name a variable holds, as FILE:FUNCTION, with the reason
-// each one is safe.
+// a program, as FILE:FUNCTION, with the reason each one is safe. The program
+// may be one that a variable names, or one in adapters.
 var adapterAllowlist = map[string]string{
+	"internal/gittest/gittest.go:isolate":       "asks git which variables name a repository before any test runs; the git adapter's own tests load internal/gittest, so calling internal/git would form an import cycle",
+	"refresh.go:defaultStartRefresher":          "runs bot-sessions itself",
 	"session.go:sessionCommand":                 "starts its program through the agent's Command",
 	"internal/broker/broker.go:Run":             "runs the session's shell with a command that the maintainer approved",
 	"internal/approvalserver/server.go:Program": "runs bot-sessions itself",
@@ -76,10 +78,10 @@ func TestAdapters(t *testing.T) {
 }
 
 // adapterViolations lists each exec.Command or exec.CommandContext call in
-// file, at path, that starts a program in adapters outside its adapter. A
-// program whose name a variable holds counts too, outside the adapters and
-// the functions in adapterAllowlist, because the variable may hold one of
-// those programs.
+// file, at path, that starts a program in adapters outside its adapter and
+// outside the functions in adapterAllowlist. A program whose name a variable
+// holds counts too, outside the adapters and those functions, because the
+// variable may hold one of those programs.
 func adapterViolations(fset *token.FileSet, path string, file *ast.File) []string {
 	dir := filepath.ToSlash(filepath.Dir(path))
 	inAdapter := slices.Contains(slices.Collect(maps.Values(adapters)), dir)
@@ -106,10 +108,11 @@ func adapterViolations(fset *token.FileSet, path string, file *ast.File) []strin
 			}
 			pos := fset.Position(call.Pos())
 			name, constant := programName(arg)
+			allowed := adapterAllowlist[path+":"+fn] != ""
 			switch {
-			case !constant && !inAdapter && adapterAllowlist[path+":"+fn] == "":
+			case !constant && !inAdapter && !allowed:
 				violations = append(violations, fmt.Sprintf("%s: exec.%s in %s starts a program that a variable names; start it through its adapter, or add %s:%s to adapterAllowlist with the reason it is safe", pos, sel.Sel.Name, fnName(fn), path, fnName(fn)))
-			case constant && adapters[name] != "" && adapters[name] != dir:
+			case constant && adapters[name] != "" && adapters[name] != dir && !allowed:
 				violations = append(violations, fmt.Sprintf("%s: exec.%s starts %s; call %s instead", pos, sel.Sel.Name, name, adapters[name]))
 			}
 			return true
@@ -169,6 +172,8 @@ func TestAdapterViolations(t *testing.T) {
 		{"allowlisted name in another file", "internal/foo/foo.go", `func sessionCommand(name string) { exec.Command(name) }`, 1},
 		{"call inside internal/gh", "internal/gh/gh.go", `func f(name string) { exec.Command("gh"); exec.Command(name) }`, 0},
 		{"literal program without an adapter", "remotes.go", `func f() { exec.Command("ssh", "-G", "x") }`, 0},
+		{"literal git in an allowlisted function", "internal/gittest/gittest.go", `func isolate() { exec.Command("git", "rev-parse") }`, 0},
+		{"literal git in another function of an allowlisted file", "internal/gittest/gittest.go", `func f() { exec.Command("git", "rev-parse") }`, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fset := token.NewFileSet()

@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -208,7 +209,8 @@ func (e *env) reviewDir(root string, issue, pr int, head gh.Head) (dir string, e
 	case e.samePath(path, root):
 		return "", false, fmt.Errorf("the main checkout %s has %s checked out; switch it to another branch first", root, head.Branch)
 	}
-	return path, true, nil
+	// git worktree list prints forward slashes on Windows too.
+	return filepath.FromSlash(path), true, nil
 }
 
 // review opens a review session for t.issue in t.dir. With handOff,

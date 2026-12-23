@@ -67,9 +67,3 @@ var ErrNoWorktree = errors.New("missing " + runner.WorktreeEnv)
 func BlockStop(w io.Writer, reason string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"decision": "block", "reason": reason})
 }
-
-// Prompt is a session's first prompt and the folder the session worked in.
-type Prompt struct {
-	Text string
-	Cwd  string
-}

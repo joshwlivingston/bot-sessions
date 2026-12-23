@@ -584,14 +584,14 @@ func TestDashCErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv("PATH", bin)
-		code, _, stderr := runFrom(t, e, other, "-C", dir, "status")
+		code, _, stderr := runFrom(t, e, other, "-C", dir, "plan", "1")
 		if want := "bot-sessions: -C " + dir + ": git rev-parse: fatal: unsafe repository\n"; code != 2 || stderr != want {
 			t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr, want)
 		}
 	})
 	t.Run("git missing", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
-		code, _, stderr := runFrom(t, e, other, "-C", dir, "status")
+		code, _, stderr := runFrom(t, e, other, "-C", dir, "plan", "1")
 		if want := "bot-sessions: -C " + dir + ": exec: "; code != 2 || !strings.HasPrefix(stderr, want) || !strings.Contains(stderr, "git") {
 			t.Errorf("exit code = %d, stderr = %q, want 2 and %q naming git", code, stderr, want)
 		}

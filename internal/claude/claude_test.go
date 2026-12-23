@@ -3,9 +3,7 @@ package claude
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -30,34 +28,6 @@ func TestArgs(t *testing.T) {
 	}
 	if got, want := (Claude{}).Args("", "set up", []string{"--model", "opus"}), []string{"claude", "--model", "opus", "set up"}; !slices.Equal(got, want) {
 		t.Errorf("Args without a name = %q, want %q", got, want)
-	}
-}
-
-func TestProjectsDir(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.FromSlash("/cfg"))
-	if got, want := ProjectsDir(), filepath.FromSlash("/cfg/projects"); got != want {
-		t.Errorf("ProjectsDir with CLAUDE_CONFIG_DIR = %q, want %q", got, want)
-	}
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Skip(err)
-	}
-	if got, want := ProjectsDir(), filepath.Join(home, ".claude", "projects"); got != want {
-		t.Errorf("ProjectsDir = %q, want %q", got, want)
-	}
-}
-
-func TestProjectSlug(t *testing.T) {
-	t.Parallel()
-	for dir, want := range map[string]string{
-		`C:\projects\bot-sessions`: "C--projects-bot-sessions",
-		"/home/me/app.v2":          "-home-me-app-v2",
-		"/home/me/café":            "-home-me-caf-",
-	} {
-		if got := ProjectSlug(dir); got != want {
-			t.Errorf("ProjectSlug(%q) = %q, want %q", dir, got, want)
-		}
 	}
 }
 
@@ -91,7 +61,8 @@ func TestSettings(t *testing.T) {
 		RuleCalls: []string{"rules writing", "rules tests"},
 		RepoRules: func() map[string]bool { return map[string]bool{"rules writing": true} },
 	}
-	got, err := Claude{}.Settings(launch)
+	start, err := Claude{}.Settings(launch)
+	got := start.Argv
 	mcp := `{"mcpServers":{"bot-sessions":{"args":["approval","serve","wrapper-1"],"command":"/opt/bot-sessions","type":"stdio"}}}`
 	if err != nil || len(got) != 10 || !slices.Equal(got[:8], []string{"claude", "--disallowedTools", "Edit", "Write", "NotebookEdit", "--mcp-config", mcp, "--settings"}) || got[9] != "go" {
 		t.Fatalf("Settings in a setup session = %q, %v, want the denied tools and the MCP server before --settings", got, err)
@@ -110,8 +81,8 @@ func TestSettings(t *testing.T) {
 		}
 	}
 	launch.Step = nil
-	if got, err := (Claude{}).Settings(launch); err != nil || len(got) != 6 || got[1] != "--mcp-config" || got[3] != "--settings" {
-		t.Errorf("Settings without a step = %q, %v, want only --mcp-config and --settings added", got, err)
+	if start, err := (Claude{}).Settings(launch); err != nil || len(start.Argv) != 6 || start.Argv[1] != "--mcp-config" || start.Argv[3] != "--settings" {
+		t.Errorf("Settings without a step = %q, %v, want only --mcp-config and --settings added", start.Argv, err)
 	}
 }
 
@@ -139,35 +110,6 @@ func TestWriteDecision(t *testing.T) {
 	(Claude{}).WriteDecision(&b, agent.ToolUse{}, agent.Decision{Kind: agent.Deny, Text: "no"})
 	if want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no"}}` + "\n"; b.String() != want {
 		t.Errorf("WriteDecision for deny wrote %q, want %q", b.String(), want)
-	}
-}
-
-func TestFirstPrompts(t *testing.T) {
-	t.Parallel()
-	projects := t.TempDir()
-	dir := filepath.FromSlash("/repo/app")
-	folder := filepath.Join(projects, ProjectSlug(dir))
-	if err := os.MkdirAll(folder, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	transcript := `{"type":"user","isMeta":true,"message":{"content":"<command-name>/clear</command-name>"}}
-{"type":"user","cwd":"/repo/app","message":{"content":[{"type":"image"},{"type":"text","text":" build 9 "}]}}
-{"type":"user","cwd":"/repo/app","message":{"content":"later"}}
-`
-	if err := os.WriteFile(filepath.Join(folder, "s.jsonl"), []byte(transcript), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(folder, "notes.txt"), []byte(transcript), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	c := Claude{ProjectsDir: func() string { return projects }}
-	got, ok, err := c.FirstPrompts([]string{dir})
-	if want := []agent.Prompt{{Text: "build 9", Cwd: "/repo/app"}}; err != nil || !ok || !slices.Equal(got, want) {
-		t.Errorf("FirstPrompts = %+v, %v, %v, want %+v", got, ok, err, want)
-	}
-	c.ProjectsDir = func() string { return filepath.Join(projects, "missing") }
-	if got, ok, err := c.FirstPrompts([]string{dir}); got != nil || !ok || err != nil {
-		t.Errorf("FirstPrompts with a missing folder = %+v, %v, %v, want none", got, ok, err)
 	}
 }
 

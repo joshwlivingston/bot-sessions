@@ -4,7 +4,41 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
+
+// files reads git's files for the repository that holds e.dir, once for e.
+func (e *env) files() (*git.Files, error) {
+	if e.localFiles == nil {
+		f, err := git.OpenFiles(e.dir)
+		if err != nil {
+			return nil, err
+		}
+		e.localFiles = f
+	}
+	return e.localFiles, nil
+}
+
+// commonDir is the Git common directory of the repository that holds e.dir.
+// Under localOnly it reads git's files instead of running git.
+func (e *env) commonDir() (string, error) {
+	if !e.localOnly {
+		return e.git.CommonDir(e.dir)
+	}
+	f, err := e.files()
+	if err != nil {
+		return "", err
+	}
+	return f.Common, nil
+}
+
+// inRepo reports whether dir is the top folder of a worktree of the
+// repository that holds e.dir. It reads git's files only.
+func (e *env) inRepo(dir string) bool {
+	f, err := e.files()
+	return dir != "" && err == nil && f.Holds(dir)
+}
 
 // remoteGitHubRepo reads remote's URL in dir and returns the host that
 // serves its API and its owner/name path. It accepts scp-style
@@ -54,6 +88,14 @@ func defaultGhRepo(e *env, root, remote string) (host, repo string, err error) {
 // issues and pull requests: upstream when the clone in root has that remote,
 // and origin otherwise.
 func (e *env) upstreamRemote(root string) string {
+	// Under localOnly, root is the main worktree of e.dir's repository.
+	if e.localOnly {
+		f, err := e.files()
+		if err != nil {
+			return "origin"
+		}
+		return f.UpstreamRemote()
+	}
 	return e.git.UpstreamRemote(root)
 }
 

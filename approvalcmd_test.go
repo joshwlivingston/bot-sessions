@@ -240,7 +240,9 @@ func TestAutoListNeedsRunTool(t *testing.T) {
 		{[]string{"test", "--draft", "--draft-auto", "merge"}, broker.ErrApproval},
 		{[]string{"test", "--draft"}, nil},
 		{[]string{"draft", "--auto=merge", "x"}, broker.ErrApproval},
-		{[]string{"draft", "x"}, nil},
+		// draft is protected in a setup session, and only a reachable broker
+		// reports the session's mode.
+		{[]string{"draft", "x"}, broker.ErrApproval},
 	} {
 		cmd, rest, err := newRootCmd(e, io.Discard, io.Discard).Find(tc.args)
 		if err != nil {

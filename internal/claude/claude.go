@@ -1,13 +1,9 @@
-// Package claude runs Claude Code, builds its command line and finds its
-// transcripts.
+// Package claude runs Claude Code and builds its command line.
 package claude
 
 import (
 	"context"
-	"os"
 	"os/exec"
-	"path/filepath"
-	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/version"
@@ -22,10 +18,6 @@ type Claude struct {
 	// folder. A test sets it to stub Claude Code. When it is nil, the
 	// command runs the claude on PATH.
 	NewCmd func(ctx context.Context, args ...string) *exec.Cmd
-	// ProjectsDir returns the folder that holds Claude Code's transcripts.
-	// A test sets it. When it is nil, the folder is the package's
-	// ProjectsDir.
-	ProjectsDir func() string
 }
 
 // Cmd builds the Claude Code command that runs args. The tool checks and
@@ -117,30 +109,4 @@ func (c Claude) Command(argv []string) *exec.Cmd {
 		return c.Cmd(context.Background(), argv[1:]...)
 	}
 	return exec.Command(argv[0], argv[1:]...)
-}
-
-// ProjectsDir returns the folder where Claude Code keeps one folder of
-// session transcripts per working directory, or "" when the home folder is
-// unknown.
-func ProjectsDir() string {
-	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-		return filepath.Join(dir, "projects")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".claude", "projects")
-}
-
-// ProjectSlug is the name that Claude Code uses for a working directory's
-// transcript folder. Every character except an ASCII letter or digit
-// becomes a dash.
-func ProjectSlug(dir string) string {
-	return strings.Map(func(r rune) rune {
-		if 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' {
-			return r
-		}
-		return '-'
-	}, dir)
 }

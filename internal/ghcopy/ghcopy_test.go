@@ -27,6 +27,15 @@ func openTest(t *testing.T) *DB {
 	return d
 }
 
+func TestOpenMapsTheDatabase(t *testing.T) {
+	t.Parallel()
+	d := openTest(t)
+	var size int
+	if err := d.db.QueryRow("PRAGMA mmap_size").Scan(&size); err != nil || size != mmapSize {
+		t.Errorf("mmap_size = %d, %v, want %d", size, err, mmapSize)
+	}
+}
+
 func save(t *testing.T, d *DB, r Repo, items ...Item) {
 	t.Helper()
 	if err := d.Save(r, items, nil, &Refresh{At: t0}); err != nil {
@@ -65,6 +74,7 @@ func filled(t *testing.T) *DB {
 }
 
 func TestReads(t *testing.T) {
+	t.Parallel()
 	d := filled(t)
 	// The blocker closes after #1 was saved.
 	save(t, d, app, Item{Number: 3, State: "CLOSED", Title: "blocker"})
@@ -205,7 +215,36 @@ func TestReads(t *testing.T) {
 	}
 }
 
+func TestOpenWorkMatchesItems(t *testing.T) {
+	t.Parallel()
+	d := filled(t)
+	save(t, d, app, Item{Number: 7, State: "OPEN", Title: "two comments", Comments: []gh.ItemComment{
+		{Author: "ann", Body: "a", URL: "c2", CreatedAt: *at(4)},
+		{Author: "bob", Body: "b", URL: "c3", CreatedAt: *at(6), LastEditedAt: at(8)},
+	}})
+	work, err := d.OpenWork(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := gh.Repo{Name: app.Name}
+	for _, n := range []int{1, 2, 3, 5, 7} {
+		it, ok, err := d.Item(app, n)
+		if err != nil || !ok {
+			t.Fatalf("Item(%d) = %v, %v", n, ok, err)
+		}
+		if it.IsPR {
+			want.PRs = append(want.PRs, gh.PR{Number: n, ClosingIssuesReferences: gh.RefList{Nodes: it.Closes}})
+		} else {
+			want.Issues = append(want.Issues, workIssue(it))
+		}
+	}
+	if !reflect.DeepEqual(work, want) {
+		t.Errorf("OpenWork =\n%+v\nwant the items as Item reads them:\n%+v", work, want)
+	}
+}
+
 func TestBlockerInAnotherRepository(t *testing.T) {
+	t.Parallel()
 	d := filled(t)
 	save(t, d, lib, Item{Number: 9, State: "CLOSED", Title: "lib blocker"})
 	work, err := d.OpenWork(app)
@@ -218,6 +257,7 @@ func TestBlockerInAnotherRepository(t *testing.T) {
 }
 
 func TestRepositoriesKeepTheirOwnRows(t *testing.T) {
+	t.Parallel()
 	d := openTest(t)
 	save(t, d, app, Item{Number: 1, State: "OPEN", Title: "app one"})
 	save(t, d, other, Item{Number: 1, State: "CLOSED", Title: "other one"}, Item{Number: 2, State: "OPEN", Title: "other two"})
@@ -238,6 +278,7 @@ func TestRepositoriesKeepTheirOwnRows(t *testing.T) {
 }
 
 func TestSaveAddsReferencedRepository(t *testing.T) {
+	t.Parallel()
 	d := openTest(t)
 	if err := d.Track(app); err != nil {
 		t.Fatal(err)
@@ -264,6 +305,7 @@ func TestSaveAddsReferencedRepository(t *testing.T) {
 }
 
 func TestSaveRaisesGenerationAndRemovesGone(t *testing.T) {
+	t.Parallel()
 	d := filled(t)
 	before, err := d.Generation()
 	if err != nil {
@@ -285,6 +327,7 @@ func TestSaveRaisesGenerationAndRemovesGone(t *testing.T) {
 }
 
 func TestOldVersionEmptiesTables(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), FileName)
 	d, err := Open(path)
 	if err != nil {
@@ -320,6 +363,7 @@ func TestOldVersionEmptiesTables(t *testing.T) {
 }
 
 func TestMissingRepository(t *testing.T) {
+	t.Parallel()
 	d := filled(t)
 	if err := d.Track(other); err != nil {
 		t.Fatal(err)
@@ -337,7 +381,24 @@ func TestMissingRepository(t *testing.T) {
 	}
 }
 
+func TestPullRequestClosingsInUnfilledRepository(t *testing.T) {
+	t.Parallel()
+	d := openTest(t)
+	items := []Item{{Number: 9, State: "OPEN"}, pr(7, "OPEN", "feat/x", "o/lib", gh.Ref("o/lib", 9, "OPEN"))}
+	if err := d.Save(lib, items, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.PullRequestClosings(lib, []int{7, 9, 10})
+	if want := map[int][]int{7: {9}}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("PullRequestClosings = %v, %v, want %v", got, err, want)
+	}
+	if _, err := d.IssueStates(lib, []int{9}); !errors.Is(err, ErrMissing) {
+		t.Errorf("IssueStates error = %v, want ErrMissing", err)
+	}
+}
+
 func TestMeta(t *testing.T) {
+	t.Parallel()
 	d := openTest(t)
 	if err := d.SetRefresher(42, t0); err != nil {
 		t.Fatal(err)
@@ -364,6 +425,7 @@ func TestMeta(t *testing.T) {
 }
 
 func TestRefreshClearsErrorAndSavesFeeds(t *testing.T) {
+	t.Parallel()
 	d := filled(t)
 	if err := d.SetError(app, "HTTP 502"); err != nil {
 		t.Fatal(err)

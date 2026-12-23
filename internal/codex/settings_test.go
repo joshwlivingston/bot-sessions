@@ -768,3 +768,66 @@ func TestCheckHooks(t *testing.T) {
 		})
 	}
 }
+
+func TestThreadConfig(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		flags []string
+		want  map[string]any
+	}{
+		{"nested", []string{"-c", `mcp_servers.x={command="bot-sessions",env={A="1"}}`}, map[string]any{"mcp_servers": map[string]any{"x": map[string]any{"command": "bot-sessions", "env": map[string]any{"A": "1"}}}}},
+		{"string fallback", []string{"-c", "model=o3"}, map[string]any{"model": "o3"}},
+		{"later wins", []string{"-c", `model="a"`, "--config=model=\"b\"", "-c", "features.x=true", "--disable", "x"}, map[string]any{"model": "b", "features": map[string]any{"x": false}}},
+		{"tables merge", []string{"-c", `shell_environment_policy.set.A="1"`, "-c", `shell_environment_policy.set.B="2"`}, map[string]any{"shell_environment_policy": map[string]any{"set": map[string]any{"A": "1", "B": "2"}}}},
+		{"dotted project", []string{"-c", `projects={"/w/a.b.c"={trust_level="trusted"}}`}, map[string]any{"projects": map[string]any{"/w/a.b.c": map[string]any{"trust_level": "trusted"}}}},
+	} {
+		got, err := threadConfig(tc.flags)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: threadConfig = %v, %v, want %v", tc.name, got, err, tc.want)
+		}
+	}
+	if _, err := threadConfig([]string{"-c"}); err == nil {
+		t.Error("threadConfig accepted -c without a value")
+	}
+}
+
+func TestTUIArgs(t *testing.T) {
+	t.Parallel()
+	argv := []string{"codex", "--approve-for-me", "-c", "tui.terminal_title=[]", "--no-daemon", "--model", "test", "-c", "x=1", "--enable=y", "plan 1"}
+	want := []string{"codex", "resume", "--remote", "unix://", "--search", "-c", "tui.terminal_title=[]"}
+	if got := tuiArgs(slices.Insert(slices.Clone(argv), 1, "--search")); !slices.Equal(got, want) {
+		t.Errorf("tuiArgs = %q, want %q", got, want)
+	}
+	if got := modelOption(argv[1 : len(argv)-1]); got != "test" {
+		t.Errorf("modelOption = %q, want test", got)
+	}
+	if got := modelOption([]string{"-c", "model=x", "-m=o3"}); got != "o3" {
+		t.Errorf("modelOption of -m=o3 = %q, want o3", got)
+	}
+	if got := tuiArgs([]string{"codex", "--approve-for-me", "plan 1"}); !slices.Equal(got, want[:4]) {
+		t.Errorf("tuiArgs of an unnamed session = %q, want %q", got, want[:4])
+	}
+	control := embedded([]string{"codex", "--approve-for-me", "plan 1"}, []string{"-c", "x=1"})
+	if !slices.Equal(control.Argv, []string{"codex", "-c", "x=1", "--no-daemon", "--approve-for-me", "plan 1"}) || control.Open != nil {
+		t.Errorf("embedded = %+v, want --no-daemon and --approve-for-me", control)
+	}
+}
+
+func TestFirstPrompt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		argv []string
+		want string
+		ok   bool
+	}{
+		{[]string{"codex", "--model", "test", "plan 1"}, "plan 1", true},
+		{[]string{"codex", "--model", "test"}, "", false},
+		{[]string{"codex", "--approve-for-me"}, "", false},
+		{[]string{"codex"}, "", false},
+	} {
+		if got, ok := firstPrompt(tc.argv); got != tc.want || ok != tc.ok {
+			t.Errorf("firstPrompt(%q) = %q, %v, want %q, %v", tc.argv, got, ok, tc.want, tc.ok)
+		}
+	}
+}

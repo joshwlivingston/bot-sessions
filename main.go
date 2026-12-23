@@ -47,6 +47,13 @@ func versionFrom(set string, info *debug.BuildInfo, ok bool) string {
 	return "dev"
 }
 
+// On Windows, Cobra lists every process before each command, to tell
+// whether Explorer started the program. The list takes about 30 ms, and
+// bot-sessions always runs from a terminal or an agent.
+func init() {
+	cobra.MousetrapHelpText = ""
+}
+
 func main() {
 	e, err := newEnv()
 	if err != nil {
@@ -93,6 +100,15 @@ func sameFile(a, b string) bool {
 // standard input and its arguments. Tests build their own env, so that tests
 // in one process run in parallel without changing the process's folder.
 type env struct {
+	// localOnly makes each read use local files only, and start no other
+	// program. bot-sessions status sets it.
+	localOnly bool
+	// stoppedNoticed is whether a read under localOnly has checked for
+	// the background refresh.
+	stoppedNoticed bool
+	// localFiles holds git's files for e.dir's repository, which files read
+	// under localOnly, or nil before the first read.
+	localFiles  *git.Files
 	approved    *approval.Action
 	liveSession bool
 	liveMode    string
@@ -674,8 +690,9 @@ func cutDirs(args []string) (dirs, rest []string) {
 
 // enterDir resolves each folder that dirs name in turn against the one
 // before, starting at from, as git -C does. The last folder must be inside a
-// Git repository.
-func (e *env) enterDir(from string, dirs []string) (string, error) {
+// Git repository. For status, git's files decide, because status starts no
+// other program.
+func (e *env) enterDir(from string, dirs []string, status bool) (string, error) {
 	dir := from
 	for _, d := range dirs {
 		dir = resolvePath(dir, d)
@@ -690,6 +707,15 @@ func (e *env) enterDir(from string, dirs []string) (string, error) {
 		if !info.IsDir() {
 			return "", fmt.Errorf("-C %s: the path is a file, not a folder", d)
 		}
+	}
+	if status {
+		f, err := git.OpenFiles(dir)
+		if err != nil {
+			return "", fmt.Errorf("-C %s: %v", dirs[len(dirs)-1], git.ErrNotRepository)
+		}
+		// Status reads the same files again for dir.
+		e.localFiles = f
+		return dir, nil
 	}
 	if err := e.git.CheckRepo(dir); err != nil {
 		return "", fmt.Errorf("-C %s: %v", dirs[len(dirs)-1], err)
@@ -707,7 +733,7 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 	e.callerDirs = dirs
 	e.runArgs = args
 	if len(dirs) > 0 {
-		dir, err := e.enterDir(e.dir, dirs)
+		dir, err := e.enterDir(e.dir, dirs, len(args) > 0 && args[0] == "status")
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
 			return 2
