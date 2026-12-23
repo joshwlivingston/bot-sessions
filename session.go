@@ -398,8 +398,8 @@ func (e *env) startServer(a agent.Agent, s agent.Start, worktree string, env []s
 	}
 }
 
-// stopServer ends s and the processes it started, then removes its socket's
-// folder and its log. A second call does nothing.
+// stopServer ends s with a.End, then removes its socket's folder and its
+// log. A second call does nothing.
 func (e *env) stopServer(a agent.Agent, s *sessionServer) (err error) {
 	s.once.Do(func() {
 		p := agent.Process{PID: s.cmd.Process.Pid, Started: s.started, KillWait: e.killWait, End: runner.Terminal{KillWait: e.killWait}.End}
