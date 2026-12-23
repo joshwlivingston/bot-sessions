@@ -745,7 +745,6 @@ func TestPlanAll(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeStart(t, e, "windows")
-	setProjects(t, e, t.TempDir())
 	// #12 is unplanned, #14 has a running plan session, #16 is planned, #18 is blocked,
 	// #20 is a parent, and #22 lacks gh.ReadyLabel.
 	e.loadRepo = func(*env, context.Context, string, string) (gh.Repo, error) {

@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -604,24 +603,12 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 		}
 		return info.ModTime(), true
 	}
-	sessions, err := e.buildSessions(worktrees)
-	if err != nil {
-		return nil, err
-	}
 	records, err := e.loadSessions()
 	if err != nil {
 		return nil, err
 	}
-	// A transcript stays after its session ends, so a record, running or
-	// not, decides for its issue.
-	for _, r := range records {
-		if r.Issue > 0 {
-			delete(sessions, r.Issue)
-		}
-	}
 	failed := map[int]bool{}
-	// running holds the recorded sessions only, because a build-prompt
-	// transcript stays after its session ends.
+	// running maps each issue to the step of its running session.
 	running := map[int]string{}
 	for _, r := range records {
 		if r.Known() && r.HasIssue() && r.Error != "" {
@@ -630,11 +617,10 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 		if modeRank[r.Mode] > 0 && r.Issue > 0 &&
 			r.WrapperPID > 0 && r.AgentPID > 0 && inWorktree(r.Worktree, worktrees) &&
 			!r.Closing() && e.sessionRunning(r) && e.newRunner(e).Running(r.AgentPID, r.Started) {
-			addSession(sessions, r.Issue, r.Mode)
 			addSession(running, r.Issue, r.Mode)
 		}
 	}
-	items := classify(repo, planSaved, sessions)
+	items := classify(repo, planSaved, running)
 	closed, err := e.closedSessions(ctx, root, repo, running)
 	if err != nil {
 		return nil, err
@@ -703,31 +689,6 @@ func addSession(sessions map[int]string, n int, mode string) {
 	if modeRank[mode] > modeRank[sessions[n]] {
 		sessions[n] = mode
 	}
-}
-
-// buildSessions finds the issues for which an agent's session started in
-// one of the worktrees with the build prompt, and maps each to the build
-// mode. It counts a session started outside bot-sessions, which leaves no
-// record. A transcript that fails to read is skipped, because sessions only
-// add to what GitHub shows.
-func (e *env) buildSessions(worktrees []string) (map[int]string, error) {
-	promptRE := regexp.MustCompile(`^build (\d+)$`)
-	sessions := map[int]string{}
-	for _, a := range agentList(e.claude) {
-		prompts, _, err := a.FirstPrompts(worktrees)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range prompts {
-			m := promptRE.FindStringSubmatch(p.Text)
-			if m == nil || !inWorktree(p.Cwd, worktrees) {
-				continue
-			}
-			n, _ := strconv.Atoi(m[1])
-			addSession(sessions, n, "build")
-		}
-	}
-	return sessions, nil
 }
 
 func inWorktree(cwd string, worktrees []string) bool {

@@ -61,12 +61,6 @@ func (Codex) WriteDecision(w io.Writer, _ agent.ToolUse, d agent.Decision) int {
 	return 0
 }
 
-// FirstPrompts reports false, because bot-sessions doesn't look up a
-// worktree's Codex rollouts.
-func (Codex) FirstPrompts([]string) ([]agent.Prompt, bool, error) {
-	return nil, false, nil
-}
-
 // installers are the standalone installers that
 // https://developers.openai.com/codex/cli/ names. Each one installs Codex
 // CLI and updates an installed copy.

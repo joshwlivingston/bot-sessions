@@ -9,13 +9,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
@@ -48,7 +48,6 @@ func setPages(t *testing.T, e *env, pages ...[]byte) {
 		r := resp.Data.Repository
 		return gh.Repo{Name: r.NameWithOwner, Issues: r.Issues.Nodes, PRs: r.PullRequests.Nodes}, nil
 	}
-	setProjects(t, e, t.TempDir())
 }
 
 // stubGhRepo makes every remote name github.com/o/r, because a test remote
@@ -78,33 +77,6 @@ type repoResponse struct {
 	} `json:"data"`
 }
 
-func setProjects(t *testing.T, e *env, dir string) {
-	t.Helper()
-	e.claude.ProjectsDir = func() string { return dir }
-}
-
-// writeTranscript writes a Claude Code transcript with one line per message.
-func writeTranscript(t *testing.T, projects, folder string, messages ...map[string]any) {
-	t.Helper()
-	var lines []string
-	for _, m := range messages {
-		b, err := json.Marshal(m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lines = append(lines, string(b))
-	}
-	writeNested(t, filepath.Join(projects, folder, "session.jsonl"), strings.Join(lines, "\n")+"\n")
-}
-
-func userMessage(cwd string, content any) map[string]any {
-	return map[string]any{
-		"type":    "user",
-		"cwd":     filepath.FromSlash(cwd),
-		"message": map[string]any{"role": "user", "content": content},
-	}
-}
-
 func TestStatusRecordedSessions(t *testing.T) {
 	t.Parallel()
 	for _, agent := range []string{"", "codex"} {
@@ -127,7 +99,6 @@ func TestStatusRecordedSessions(t *testing.T) {
 		} {
 			t.Run(recordedAgent(agent)+" "+tc.name, func(t *testing.T) {
 				e := testEnv(t, newRepo(t))
-				setProjects(t, e, t.TempDir())
 				var prs []gh.PR
 				if tc.name == "pull request" {
 					prs = []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(9, "OPEN")}}}}
@@ -156,25 +127,18 @@ func TestStatusClosedIssueSession(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name   string
-		record func(e *env, projects, root string)
+		record func(e *env)
 		listed bool
 	}{
-		{"running build", func(e *env, _, _ string) {
+		{"running build", func(e *env) {
 			addRecord(t, e, session.Session{Issue: 6, Mode: "build", Worktree: e.dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()})
 		}, true},
-		{"stopped build", func(e *env, _, _ string) {
+		{"stopped build", func(e *env) {
 			addRecord(t, e, session.Session{Issue: 6, Mode: "build", Worktree: e.dir, WrapperPID: 1 << 30, AgentPID: 1 << 30, Started: time.Now()})
-		}, false},
-		{"build transcript", func(e *env, projects, root string) {
-			writeTranscript(t, projects, claude.ProjectSlug(root), userMessage(root, "build 6"))
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := testEnv(t, newRepo(t))
-			worktrees, err := e.git.WorktreePaths(e.dir)
-			if err != nil {
-				t.Fatal(err)
-			}
 			setRepo(t, e, []gh.Issue{issue(9)}, nil)
 			closedCalls := 0
 			e.fetchClosedIssues = func(_ *env, _, _ string, numbers []int) ([]gh.Issue, error) {
@@ -184,9 +148,7 @@ func TestStatusClosedIssueSession(t *testing.T) {
 				}
 				return []gh.Issue{{Number: 6, Title: "Issue 6"}}, nil
 			}
-			projects := t.TempDir()
-			setProjects(t, e, projects)
-			tc.record(e, projects, worktrees[0])
+			tc.record(e)
 			md := runStatusOK(t, e, "--md")
 			text := runStatusOK(t, e)
 			wantMD := "## Building\n\n- #6 Issue 6 (issue closed, run bot-sessions end 6)\n"
@@ -210,103 +172,31 @@ func TestStatusClosedIssueSession(t *testing.T) {
 	}
 }
 
-func TestStatusBuildSessions(t *testing.T) {
-	t.Parallel()
-	meta := userMessage("", "<command-name>/clear</command-name>")
-	meta["isMeta"] = true
-	tests := []struct {
-		name string
-		// write adds transcripts for the repository at root with the
-		// worktree at wt.
-		write func(t *testing.T, e *env, projects, root, wt string)
-		want  string
-	}{
-		{"build prompt", func(t *testing.T, e *env, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "build 9"))
-		}, "session"},
-		{"execute prompt", func(t *testing.T, e *env, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "execute 9"))
-		}, "unplanned"},
-		{"plan prompt", func(t *testing.T, e *env, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "plan 9"))
-		}, "unplanned"},
-		{"meta message first", func(t *testing.T, e *env, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(root), meta, userMessage(root, []any{map[string]any{"type": "text", "text": "build 9"}}))
-		}, "session"},
-		{"other repository", func(t *testing.T, e *env, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(root)+"-other", userMessage(root+"-other", "build 9"))
-		}, "unplanned"},
-		{"worktree", func(t *testing.T, e *env, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(wt), userMessage(wt, "build 9"))
-		}, "session"},
-		{"worktree outside the main folder", func(t *testing.T, e *env, p, root, wt string) {
-			mustGit(t, root, "worktree", "add", "-q", filepath.Join(t.TempDir(), "outside"))
-			worktrees, err := e.git.WorktreePaths(e.dir)
-			if err != nil || len(worktrees) != 3 {
-				t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
-			}
-			for _, w := range worktrees {
-				if strings.HasSuffix(w, "/outside") {
-					writeTranscript(t, p, claude.ProjectSlug(w), userMessage(w, "build 9"))
-				}
-			}
-		}, "session"},
-		{"other prompt", func(t *testing.T, e *env, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "go 9"))
-		}, "unplanned"},
+func TestStatusIgnoresTranscripts(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "x")
+	mustGit(t, dir, "worktree", "add", "-q", filepath.Join(dir, "wt"))
+	worktrees, err := e.git.WorktreePaths(e.dir)
+	if err != nil || len(worktrees) != 2 {
+		t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := newRepo(t)
-			e := testEnv(t, dir)
-			mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "x")
-			mustGit(t, dir, "worktree", "add", "-q", filepath.Join(dir, "wt"))
-			worktrees, err := e.git.WorktreePaths(e.dir)
-			if err != nil || len(worktrees) != 2 {
-				t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
-			}
-			setRepo(t, e, []gh.Issue{issue(9)}, nil)
-			projects := t.TempDir()
-			setProjects(t, e, projects)
-			tt.write(t, e, projects, worktrees[0], worktrees[1])
-			if got, want := statusLine(t, runStatusOK(t, e), 9), "#9 "+tt.want+" Issue 9"; got != want {
-				t.Errorf("row = %q, want %q", got, want)
-			}
-		})
+	// Claude Code names a transcript folder after the worktree, with a dash
+	// for each character other than an ASCII letter or digit.
+	slug := regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(worktrees[1], "-")
+	cwd, err := json.Marshal(worktrees[1])
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestStatusRecordOverridesBuildTranscript(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, want string
-		record     func(e *env) *session.Session
-	}{
-		{"no record", "## Building\n\n- #9 Issue 9 (PR #30)\n", func(*env) *session.Session { return nil }},
-		{"ended build", "## Ready to review\n\n- #9 Issue 9 (PR #30)\n", func(e *env) *session.Session {
-			return &session.Session{Issue: 9, Mode: "build", Worktree: e.dir, WrapperPID: 1 << 30, AgentPID: 1 << 30, Started: time.Now()}
-		}},
-		{"running plan", "## Planning\n\n- #9 Issue 9 (PR #30)\n", func(e *env) *session.Session {
-			return &session.Session{Issue: 9, Mode: "plan", Worktree: e.dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			e := testEnv(t, newRepo(t))
-			worktrees, err := e.git.WorktreePaths(e.dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			setRepo(t, e, []gh.Issue{issue(9)}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(9, "OPEN")}}}})
-			projects := t.TempDir()
-			setProjects(t, e, projects)
-			writeTranscript(t, projects, claude.ProjectSlug(worktrees[0]), userMessage(worktrees[0], "build 9"))
-			if r := tc.record(e); r != nil {
-				addRecord(t, e, *r)
-			}
-			if md := runStatusOK(t, e, "--md"); md != tc.want {
-				t.Errorf("markdown = %q, want %q", md, tc.want)
-			}
-		})
+	writeNested(t, filepath.Join(config, "projects", slug, "s.jsonl"), `{"type":"user","cwd":`+string(cwd)+`,"message":{"role":"user","content":"build 9"}}`+"\n")
+	writeNested(t, filepath.Join(dir, "plans", "9.md"), "plan\n")
+	setRepo(t, e, []gh.Issue{issue(9), issue(10)}, nil)
+	addRecord(t, e, session.Session{Issue: 10, Mode: "build", Worktree: e.dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()})
+	want := "## Ready to build\n\n- #9 Issue 9 (planned)\n\n## Building\n\n- #10 Issue 10 (session)\n"
+	if md := runStatusOK(t, e, "--md"); md != want {
+		t.Errorf("markdown = %q, want %q", md, want)
 	}
 }
 
@@ -1814,7 +1704,6 @@ func TestStatusWatchStopsWithoutWaitingForAHungRefresh(t *testing.T) {
 func TestStatusWatchStopsQuietlyWhenInterruptedDuringFirstFetch(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
-	setProjects(t, e, t.TempDir())
 	stubGhRepo(t, e)
 	ctx, cancel := context.WithCancel(context.Background())
 	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
@@ -1857,7 +1746,6 @@ func TestStatusWatchFirstFetchFails(t *testing.T) {
 	e.loadRepo = func(*env, context.Context, string, string) (gh.Repo, error) {
 		return gh.Repo{}, gh.ErrNotInstalled
 	}
-	setProjects(t, e, t.TempDir())
 	setWatchClock(t, e, 0)
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"status", "--watch"}, &stdout, &stderr); code != 1 {
