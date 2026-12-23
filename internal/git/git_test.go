@@ -501,6 +501,7 @@ func TestFilesMatchGit(t *testing.T) {
 			filepath.Join(dir, "inside"): true,
 			commitRepo(t):                false,
 			filepath.Join(dir, "gone"):   false,
+			f.Common:                     false,
 		} {
 			if got := f.Holds(path); got != want {
 				t.Errorf("Holds(%s) = %v, want %v", path, got, want)
