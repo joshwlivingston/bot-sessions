@@ -686,7 +686,7 @@ func TestCodexSessionPutsGhShimFirstInThread(t *testing.T) {
 	_, config := codexThread(t, file)
 	policy, _ := config["shell_environment_policy"].(map[string]any)
 	shell, _ := policy["set"].(map[string]any)
-	if path := fmt.Sprint(shell["PATH"]); shell[gh.GHPathEnv] != real || !strings.HasPrefix(path, bin+string(os.PathListSeparator)) {
+	if path := fmt.Sprint(shell[pathName(os.Environ(), runtime.GOOS)]); shell[gh.GHPathEnv] != real || !strings.HasPrefix(path, bin+string(os.PathListSeparator)) {
 		t.Errorf("thread %s = %v and PATH = %q, want %q and PATH that starts with %q", gh.GHPathEnv, shell[gh.GHPathEnv], path, real, bin)
 	}
 }
@@ -1652,6 +1652,23 @@ func TestSessionPutsGhShimFirst(t *testing.T) {
 		t.Errorf("%s = %q and PATH = %q, want %q and PATH that starts with %q", gh.GHPathEnv, ghPath, path, real, bin)
 	}
 	assertShim(t, bin, os.Args[0])
+}
+
+func TestPathName(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		environ []string
+		goos    string
+		want    string
+	}{
+		{[]string{"A=1", "Path=C:\\bin"}, "windows", "Path"},
+		{[]string{"A=1"}, "windows", "PATH"},
+		{[]string{"Path=/bin", "PATH=/usr/bin"}, "linux", "PATH"},
+	} {
+		if got := pathName(tc.environ, tc.goos); got != tc.want {
+			t.Errorf("pathName(%q, %s) = %q, want %q", tc.environ, tc.goos, got, tc.want)
+		}
+	}
 }
 
 func TestSessionGhPathSkipsShim(t *testing.T) {

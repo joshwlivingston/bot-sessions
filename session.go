@@ -620,7 +620,21 @@ func (e *env) ghShimEnv(self string, stderr io.Writer) []string {
 			return nil
 		}
 	}
-	return []string{gh.GHPathEnv + "=" + real, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+	return []string{gh.GHPathEnv + "=" + real, pathName(os.Environ(), runtime.GOOS) + "=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+}
+
+// pathName returns the name that environ gives the PATH variable. Windows
+// matches variable names in any case, and a shared Codex server that holds
+// both Path and PATH can pass either one to a shell command.
+func pathName(environ []string, goos string) string {
+	if goos == "windows" {
+		for _, entry := range environ {
+			if name, _, _ := strings.Cut(entry, "="); strings.EqualFold(name, "PATH") {
+				return name
+			}
+		}
+	}
+	return "PATH"
 }
 
 // defaultGhShim makes the gh shim in the bin folder of the folder that
