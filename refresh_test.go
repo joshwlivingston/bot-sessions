@@ -46,6 +46,13 @@ func stubGitHub(e *env, issues ...string) {
 // running background refresh does, and returns its process id.
 func holdRefreshLock(t *testing.T, e *env) int {
 	t.Helper()
+	return startRefreshLock(t, e).Process.Pid
+}
+
+// startRefreshLock starts a process that holds e's refresh lock, and
+// returns it once it holds the lock.
+func startRefreshLock(t *testing.T, e *env) *exec.Cmd {
+	t.Helper()
 	path, err := e.copyPath(refreshLock)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +69,7 @@ func holdRefreshLock(t *testing.T, e *env) int {
 	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || strings.TrimSpace(line) != "locked" {
 		t.Fatalf("lock helper printed %q, %v", line, err)
 	}
-	return cmd.Process.Pid
+	return cmd
 }
 
 func openTestCopy(t *testing.T, e *env) *ghcopy.DB {
@@ -246,30 +253,27 @@ func TestRefreshLoopExitsWhenAnotherRuns(t *testing.T) {
 
 func TestRefreshLoopRetriesLockThatFrees(t *testing.T) {
 	e := testEnv(t, t.TempDir())
+	cmd := startRefreshLock(t, e)
 	path, err := e.copyPath(refreshLock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := helperCommand("lock", path)
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || strings.TrimSpace(line) != "locked" {
-		t.Fatalf("lock helper printed %q, %v", line, err)
-	}
-	// A read's probe frees the lock during the first retry's wait.
+	// A read's probe frees the lock during the first retry's wait. The
+	// system can free a dead process's lock late, so the wait lasts until
+	// the lock is free.
 	e.sleep = func(_ context.Context, d time.Duration) bool {
-		if d == lockRetry {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			return true
+		if d != lockRetry {
+			return false
 		}
-		return false
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if unlock, busy, err := tryLock(path); err == nil && !busy {
+				unlock()
+				break
+			}
+		}
+		return true
 	}
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"refresh", "--poll"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "the background refresh started as process") {
