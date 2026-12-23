@@ -226,6 +226,37 @@ func TestQueuePollerSkipsBroker(t *testing.T) {
 	}
 }
 
+func TestAutoListNeedsRunTool(t *testing.T) {
+	// A session's endpoint without a reachable broker refuses each command
+	// that asks.
+	t.Setenv(runner.AgentEnv, "missing")
+	e := testEnv(t, t.TempDir())
+	for _, tc := range []struct {
+		args []string
+		want error
+	}{
+		{[]string{"test", "--draft", "--draft-auto", "merge"}, broker.ErrApproval},
+		{[]string{"test", "--draft"}, nil},
+		{[]string{"draft", "--auto=merge", "x"}, broker.ErrApproval},
+		{[]string{"draft", "x"}, nil},
+	} {
+		cmd, rest, err := newRootCmd(e, io.Discard, io.Discard).Find(tc.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.ParseFlags(rest); err != nil {
+			t.Fatal(err)
+		}
+		e.runArgs = tc.args
+		if err := e.checkApproval(cmd); !errors.Is(err, tc.want) {
+			t.Errorf("%v: error %v, want %v", tc.args, err, tc.want)
+		}
+	}
+	if !strings.Contains(broker.ErrApproval.Error(), "run tool") {
+		t.Errorf("ErrApproval = %q, want it to name the run tool", broker.ErrApproval)
+	}
+}
+
 // TestDraftWithoutMCPServer runs copies of the test binary as Claude Code
 // and as bot-sessions in a session that bot-sessions didn't start, and so
 // lacks the bot-sessions MCP server.
