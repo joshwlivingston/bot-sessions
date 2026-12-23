@@ -5,22 +5,44 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 )
 
-// The Files functions read git's own files instead of starting git, which
-// takes 45 to 110 ms on Windows. Each returns paths with forward slashes, as
-// git prints them.
+// Files reads git's own files for one repository, instead of starting git,
+// which takes 45 to 110 ms on Windows. OpenFiles reads the common directory
+// and the config once, and the methods reuse them. Paths have forward
+// slashes, as git prints them.
+type Files struct {
+	// Common is the absolute path to the Git common directory, as CommonDir
+	// prints it.
+	Common string
+	config configFile
+}
 
-// errNotRepository is the error that the Files functions return for a folder
-// outside a Git repository, as CommonDir and WorktreePaths do.
+// errNotRepository is the error that OpenFiles returns for a folder outside
+// a Git repository, as CommonDir and WorktreePaths do.
 var errNotRepository = errors.New("not inside a Git repository")
 
-// FilesCommonDir is the absolute path to the Git common directory for the
-// repository that holds dir, as CommonDir prints it.
-func FilesCommonDir(dir string) (string, error) {
+// OpenFiles reads the common directory and the config of the repository
+// that holds dir. The config is the repository's own file only, without the
+// global config and included files.
+func OpenFiles(dir string) (*Files, error) {
+	common, err := commonDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	config, err := readConfig(common)
+	if err != nil {
+		return nil, err
+	}
+	return &Files{Common: common, config: config}, nil
+}
+
+// commonDir finds the common directory of the repository that holds dir.
+func commonDir(dir string) (string, error) {
 	d, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
@@ -95,49 +117,46 @@ func isBare(d string) bool {
 	return true
 }
 
-// FilesWorktreePaths lists the worktrees in the repository that holds dir,
-// the main one first, as WorktreePaths does.
-func FilesWorktreePaths(dir string) ([]string, error) {
-	common, err := FilesCommonDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	config, err := readConfig(common)
-	if err != nil {
-		return nil, err
-	}
+// WorktreePaths lists the repository's worktrees, the main one first, as
+// Git.WorktreePaths does.
+func (f *Files) WorktreePaths() ([]string, error) {
 	// git worktree list sorts the linked worktrees by path, ignoring case
 	// when core.ignorecase is set.
 	type linked struct{ path, head string }
 	var worktrees []linked
-	entries, err := os.ReadDir(filepath.Join(common, "worktrees"))
+	entries, err := os.ReadDir(filepath.Join(f.Common, "worktrees"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	bare := f.config.flag("core", "bare")
 	for _, entry := range entries {
-		admin := filepath.Join(common, "worktrees", entry.Name())
+		admin := filepath.Join(f.Common, "worktrees", entry.Name())
 		gitFile, err := readPointer(filepath.Join(admin, "gitdir"), "")
 		if err != nil {
 			continue
 		}
-		head, _ := os.ReadFile(filepath.Join(admin, "HEAD"))
+		var head []byte
+		// Only a bare repository picks its main worktree by HEAD.
+		if bare {
+			head, _ = os.ReadFile(filepath.Join(admin, "HEAD"))
+		}
 		worktrees = append(worktrees, linked{filepath.ToSlash(filepath.Dir(gitFile)), strings.TrimSpace(string(head))})
 	}
-	ignoreCase := config.flag("core", "ignorecase")
+	ignoreCase := f.config.flag("core", "ignorecase")
 	slices.SortFunc(worktrees, func(a, b linked) int {
 		if ignoreCase {
 			return strings.Compare(strings.ToLower(a.path), strings.ToLower(b.path))
 		}
 		return strings.Compare(a.path, b.path)
 	})
-	if !config.flag("core", "bare") {
-		paths := []string{mainOf(common)}
+	if !bare {
+		paths := []string{f.mainOf()}
 		for _, w := range worktrees {
 			paths = append(paths, w.path)
 		}
 		return paths, nil
 	}
-	head, err := os.ReadFile(filepath.Join(common, "HEAD"))
+	head, err := os.ReadFile(filepath.Join(f.Common, "HEAD"))
 	branch, symbolic := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: ")
 	if err != nil || !symbolic {
 		return nil, errors.New("bare repository: HEAD names no branch")
@@ -157,22 +176,13 @@ func FilesWorktreePaths(dir string) ([]string, error) {
 	return append([]string{main}, others...), nil
 }
 
-// FilesMainWorktree is the main worktree of the repository that holds dir,
-// as the first path that WorktreePaths lists. Outside a bare repository, it
-// reads no worktree's files.
-func FilesMainWorktree(dir string) (string, error) {
-	common, err := FilesCommonDir(dir)
-	if err != nil {
-		return "", err
+// MainWorktree is the first path that WorktreePaths lists. Outside a bare
+// repository, it reads no worktree's files.
+func (f *Files) MainWorktree() (string, error) {
+	if !f.config.flag("core", "bare") {
+		return f.mainOf(), nil
 	}
-	config, err := readConfig(common)
-	if err != nil {
-		return "", err
-	}
-	if !config.flag("core", "bare") {
-		return mainOf(common), nil
-	}
-	paths, err := FilesWorktreePaths(dir)
+	paths, err := f.WorktreePaths()
 	if err != nil {
 		return "", err
 	}
@@ -182,21 +192,36 @@ func FilesMainWorktree(dir string) (string, error) {
 // mainOf is the main worktree of a repository that isn't bare. git cuts
 // /.git from the common directory, and keeps any other name, such as the
 // folder that --separate-git-dir names.
-func mainOf(common string) string {
-	main, _ := strings.CutSuffix(filepath.ToSlash(common), "/.git")
+func (f *Files) mainOf() string {
+	main, _ := strings.CutSuffix(f.Common, "/.git")
 	return main
 }
 
-// FilesRemotes lists the remotes in the repository that holds dir, sorted,
-// as Remotes does. It reads the repository's own config file only, and
-// skips the global config and included files.
-func FilesRemotes(dir string) ([]string, error) {
-	config, err := repoConfig(dir)
+// Holds reports whether dir is the top folder of one of the repository's
+// worktrees. It reads dir's .git only.
+func (f *Files) Holds(dir string) bool {
+	dotGit := filepath.Join(dir, ".git")
+	info, err := os.Stat(dotGit)
 	if err != nil {
-		return nil, err
+		return false
 	}
+	common := dotGit
+	if !info.IsDir() {
+		// A linked worktree's gitdir is <common>/worktrees/<id>.
+		gitDir, err := readPointer(dotGit, "gitdir: ")
+		if err != nil || filepath.Base(filepath.Dir(gitDir)) != "worktrees" {
+			return false
+		}
+		common = filepath.Dir(filepath.Dir(gitDir))
+	}
+	a, b := filepath.Clean(common), filepath.Clean(filepath.FromSlash(f.Common))
+	return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b)
+}
+
+// Remotes lists the repository's remotes, sorted, as Git.Remotes does.
+func (f *Files) Remotes() []string {
 	var remotes []string
-	for _, e := range config {
+	for _, e := range f.config {
 		// A [remote] section without a name, such as remote.pushDefault,
 		// names no remote.
 		if e.section == "remote" && e.subsection != "" && !slices.Contains(remotes, e.subsection) {
@@ -204,18 +229,13 @@ func FilesRemotes(dir string) ([]string, error) {
 		}
 	}
 	slices.Sort(remotes)
-	return remotes, nil
+	return remotes
 }
 
-// FilesRemoteURL is remote's first URL in the repository that holds dir. It
-// reads the repository's own config file only, and leaves out the
-// url.<base>.insteadOf rewrites that git remote get-url applies.
-func FilesRemoteURL(dir, remote string) (string, error) {
-	config, err := repoConfig(dir)
-	if err != nil {
-		return "", err
-	}
-	for _, e := range config {
+// RemoteURL is remote's first URL. It leaves out the url.<base>.insteadOf
+// rewrites that git remote get-url applies.
+func (f *Files) RemoteURL(remote string) (string, error) {
+	for _, e := range f.config {
 		if e.section == "remote" && e.subsection == remote && e.key == "url" {
 			return e.value, nil
 		}
@@ -223,21 +243,13 @@ func FilesRemoteURL(dir, remote string) (string, error) {
 	return "", fmt.Errorf("the clone lacks a URL for the %s remote; add the remote or fix its name", remote)
 }
 
-// FilesUpstreamRemote is upstream when the repository that holds dir has
-// that remote, and origin otherwise, as UpstreamRemote does.
-func FilesUpstreamRemote(dir string) string {
-	if remotes, err := FilesRemotes(dir); err == nil && slices.Contains(remotes, "upstream") {
+// UpstreamRemote is upstream when the repository has that remote, and
+// origin otherwise, as Git.UpstreamRemote does.
+func (f *Files) UpstreamRemote() string {
+	if slices.Contains(f.Remotes(), "upstream") {
 		return "upstream"
 	}
 	return "origin"
-}
-
-func repoConfig(dir string) (configFile, error) {
-	common, err := FilesCommonDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	return readConfig(common)
 }
 
 // configEntry is one key in a config file. section and key are lower case,

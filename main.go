@@ -73,9 +73,9 @@ type env struct {
 	// stoppedNoticed is whether a read under localOnly has checked for
 	// the background refresh.
 	stoppedNoticed bool
-	// localCommon is the Git common directory that commonDir read under
-	// localOnly, or "" before the first read.
-	localCommon string
+	// localFiles holds git's files for e.dir's repository, which files read
+	// under localOnly, or nil before the first read.
+	localFiles  *git.Files
 	approved    *approval.Action
 	liveSession bool
 	liveMode    string
@@ -664,7 +664,7 @@ func (e *env) enterDir(from string, dirs []string, status bool) (string, error) 
 		}
 	}
 	if status {
-		if _, err := git.FilesCommonDir(dir); err != nil {
+		if _, err := git.OpenFiles(dir); err != nil {
 			return "", fmt.Errorf("-C %s: %v", dirs[len(dirs)-1], git.ErrNotRepository)
 		}
 		return dir, nil

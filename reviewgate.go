@@ -297,7 +297,14 @@ func (e *env) branchGate(dir string, jobs []roborev.Job, skipped map[int]bool, n
 // Under localOnly it reads git's files instead of running git.
 func (e *env) mainWorktree(dir string) (string, error) {
 	if e.localOnly {
-		root, err := git.FilesMainWorktree(dir)
+		f, err := e.files()
+		if dir != e.dir {
+			f, err = git.OpenFiles(dir)
+		}
+		if err != nil {
+			return "", err
+		}
+		root, err := f.MainWorktree()
 		return filepath.FromSlash(root), err
 	}
 	worktrees, err := e.git.WorktreePaths(dir)

@@ -173,19 +173,23 @@ func (e *env) cloneRepo(root, remote string) (ghcopy.Repo, error) {
 			return ghcopy.Repo{}, err
 		}
 		defer db.Close()
-		return copiedRepo(db, root, remote)
+		f, err := e.files()
+		if err != nil {
+			return ghcopy.Repo{}, err
+		}
+		return copiedRepo(db, f, remote)
 	}
 	host, repo, err := e.ghRepo(e, root, remote)
 	return ghcopy.Repo{Host: host, Name: strings.TrimPrefix(repo, host+"/")}, err
 }
 
-// copiedRepo names the clone's remote's repository from the local copy's
-// rows in db, without git or ssh. A row on the URL's own host comes first.
+// copiedRepo names the repository of remote in f from the local copy's rows
+// in db, without git or ssh. A row on the URL's own host comes first.
 // An SSH host can be an alias from the SSH config, so a single row with the
 // same owner/name on another host counts too. Rows on several other hosts
 // leave the repository unknown.
-func copiedRepo(db *ghcopy.DB, root, remote string) (ghcopy.Repo, error) {
-	raw, err := git.FilesRemoteURL(root, remote)
+func copiedRepo(db *ghcopy.DB, f *git.Files, remote string) (ghcopy.Repo, error) {
+	raw, err := f.RemoteURL(remote)
 	if err != nil {
 		return ghcopy.Repo{}, err
 	}
@@ -473,7 +477,13 @@ func readOnlyCopy(e *env, root, remote string) (*ghcopy.DB, ghcopy.Repo, error) 
 	if err != nil {
 		return nil, ghcopy.Repo{}, err
 	}
-	r, err := copiedRepo(db, root, remote)
+	// Under localOnly, root is the main worktree of e.dir's repository.
+	f, err := e.files()
+	if err != nil {
+		db.Close()
+		return nil, ghcopy.Repo{}, err
+	}
+	r, err := copiedRepo(db, f, remote)
 	if err != nil {
 		db.Close()
 		return nil, r, err
