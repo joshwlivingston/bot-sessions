@@ -481,7 +481,9 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 		if ctx.Err() != nil {
 			return 0
 		}
-		stamp = pending
+		if pending.read {
+			stamp = pending
+		}
 		if err != nil {
 			note := fmt.Sprintf("Refresh at %s failed: %v", start.Format("15:04:05"), err)
 			if terminal {
