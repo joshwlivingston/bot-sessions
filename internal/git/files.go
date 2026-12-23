@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -22,6 +23,10 @@ var errNotRepository = errors.New("not inside a Git repository")
 func FilesCommonDir(dir string) (string, error) {
 	d, err := filepath.Abs(dir)
 	if err != nil {
+		return "", err
+	}
+	// git prints the real path, without symbolic links.
+	if d, err = filepath.EvalSymlinks(d); err != nil {
 		return "", err
 	}
 	for {
@@ -118,15 +123,18 @@ func FilesWorktreePaths(dir string) ([]string, error) {
 		head, _ := os.ReadFile(filepath.Join(admin, "HEAD"))
 		worktrees = append(worktrees, linked{filepath.ToSlash(filepath.Dir(gitFile)), strings.TrimSpace(string(head))})
 	}
-	ignoreCase := strings.EqualFold(config.get("core", "", "ignorecase"), "true")
+	ignoreCase := config.flag("core", "ignorecase")
 	slices.SortFunc(worktrees, func(a, b linked) int {
 		if ignoreCase {
 			return strings.Compare(strings.ToLower(a.path), strings.ToLower(b.path))
 		}
 		return strings.Compare(a.path, b.path)
 	})
-	if !strings.EqualFold(config.get("core", "", "bare"), "true") {
-		paths := []string{filepath.ToSlash(filepath.Dir(common))}
+	if !config.flag("core", "bare") {
+		// git cuts /.git from the common directory, and keeps any other name,
+		// such as the folder that --separate-git-dir names.
+		main, _ := strings.CutSuffix(filepath.ToSlash(common), "/.git")
+		paths := []string{main}
 		for _, w := range worktrees {
 			paths = append(paths, w.path)
 		}
@@ -153,7 +161,8 @@ func FilesWorktreePaths(dir string) ([]string, error) {
 }
 
 // FilesRemotes lists the remotes in the repository that holds dir, sorted,
-// as Remotes does.
+// as Remotes does. It reads the repository's own config file only, and
+// skips the global config and included files.
 func FilesRemotes(dir string) ([]string, error) {
 	config, err := repoConfig(dir)
 	if err != nil {
@@ -161,7 +170,9 @@ func FilesRemotes(dir string) ([]string, error) {
 	}
 	var remotes []string
 	for _, e := range config {
-		if e.section == "remote" && !slices.Contains(remotes, e.subsection) {
+		// A [remote] section without a name, such as remote.pushDefault,
+		// names no remote.
+		if e.section == "remote" && e.subsection != "" && !slices.Contains(remotes, e.subsection) {
 			remotes = append(remotes, e.subsection)
 		}
 	}
@@ -169,7 +180,9 @@ func FilesRemotes(dir string) ([]string, error) {
 	return remotes, nil
 }
 
-// FilesRemoteURL is remote's first URL in the repository that holds dir.
+// FilesRemoteURL is remote's first URL in the repository that holds dir. It
+// reads the repository's own config file only, and leaves out the
+// url.<base>.insteadOf rewrites that git remote get-url applies.
 func FilesRemoteURL(dir, remote string) (string, error) {
 	config, err := repoConfig(dir)
 	if err != nil {
@@ -217,6 +230,20 @@ func (c configFile) get(section, subsection, key string) string {
 		}
 	}
 	return value
+}
+
+// flag reads a boolean key in a section without a subsection, as git does:
+// true, yes, on and a nonzero number are true.
+func (c configFile) flag(section, key string) bool {
+	switch v := strings.ToLower(c.get(section, "", key)); v {
+	case "true", "yes", "on":
+		return true
+	case "", "false", "no", "off":
+		return false
+	default:
+		n, err := strconv.Atoi(v)
+		return err == nil && n != 0
+	}
 }
 
 // readConfig reads the config file in the common directory. Its include
@@ -305,19 +332,15 @@ func parseValue(raw string) string {
 			case 't':
 				b.WriteByte('\t')
 			case 'b':
-				// git drops the previous character.
-				s := b.String()
-				b.Reset()
-				if s != "" {
-					b.WriteString(s[:len(s)-1])
-				}
+				b.WriteByte('\b')
 			default:
 				b.WriteByte(raw[i])
 			}
 		case !quoted && (c == '#' || c == ';'):
 			return b.String()
 		case !quoted && (c == ' ' || c == '\t'):
-			pending += string(c)
+			// git writes each space or tab between words as a space.
+			pending += " "
 		default:
 			b.WriteString(pending)
 			pending = ""

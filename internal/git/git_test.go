@@ -508,12 +508,29 @@ func TestFilesMatchGit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = f.WriteString("# a comment\n[Remote \"fork\"] ; a comment\n\tURL = \"git@github.com:me/fork.git\" # a comment\n\tfetch = +refs/heads/*:refs/remotes/fork/*\n[remote.old]\n\turl = git@github.com:me/old.git\n")
+		_, err = f.WriteString("# a comment\n[remote]\n\tpushDefault = origin\n[Remote \"fork\"] ; a comment\n\tURL = \"git@github.com:me/fork.git\" # a comment\n\tfetch = +refs/heads/*:refs/remotes/fork/*\n[remote.old]\n\turl = git@github.com:me/old.git\n")
 		f.Close()
 		if err != nil {
 			t.Fatal(err)
 		}
 		checkFiles(t, dir)
+	})
+	t.Run("separate git dir", func(t *testing.T) {
+		t.Parallel()
+		root := resolvedTempDir(t)
+		dir := filepath.Join(root, "work")
+		mustGit(t, root, "init", "-q", "--separate-git-dir", filepath.Join(root, "store.git"), dir)
+		checkFiles(t, dir)
+	})
+	t.Run("bare flag as a number", func(t *testing.T) {
+		t.Parallel()
+		src := commitRepo(t)
+		root := resolvedTempDir(t)
+		bare := filepath.Join(root, "bare.git")
+		mustGit(t, root, "clone", "-q", "--bare", src, bare)
+		mustGit(t, bare, "config", "core.bare", "1")
+		mustGit(t, bare, "worktree", "add", "-q", filepath.Join(root, "main"), "main")
+		checkFiles(t, bare)
 	})
 	t.Run("outside", func(t *testing.T) {
 		t.Parallel()
@@ -525,11 +542,11 @@ func TestFilesMatchGit(t *testing.T) {
 
 func TestParseConfig(t *testing.T) {
 	t.Parallel()
-	got := parseConfig("[core]\n\tbare\n[remote \"a\\\"b\"]\n\turl = \"x ; y\" z  # c\n\tpush = one \\\n two\n")
+	got := parseConfig("[core]\n\tbare\n[remote \"a\\\"b\"]\n\turl = \"x ; y\" z \t# c\n\tpush = one\t\\\n two\\b\n")
 	want := configFile{
 		{"core", "", "bare", "true"},
 		{"remote", `a"b`, "url", "x ; y z"},
-		{"remote", `a"b`, "push", "one  two"},
+		{"remote", `a"b`, "push", "one  two\b"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("parseConfig = %q, want %q", got, want)
