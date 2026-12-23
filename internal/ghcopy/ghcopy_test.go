@@ -344,6 +344,22 @@ func TestMissingRepository(t *testing.T) {
 	}
 }
 
+func TestPullRequestClosingsInUnfilledRepository(t *testing.T) {
+	t.Parallel()
+	d := openTest(t)
+	items := []Item{{Number: 9, State: "OPEN"}, pr(7, "OPEN", "feat/x", "o/lib", gh.Ref("o/lib", 9, "OPEN"))}
+	if err := d.Save(lib, items, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.PullRequestClosings(lib, []int{7, 9, 10})
+	if want := map[int][]int{7: {9}}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("PullRequestClosings = %v, %v, want %v", got, err, want)
+	}
+	if _, err := d.IssueStates(lib, []int{9}); !errors.Is(err, ErrMissing) {
+		t.Errorf("IssueStates error = %v, want ErrMissing", err)
+	}
+}
+
 func TestMeta(t *testing.T) {
 	t.Parallel()
 	d := openTest(t)

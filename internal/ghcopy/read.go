@@ -326,9 +326,6 @@ func (s snap) openClosers(r Repo, n int) ([]int, error) {
 }
 
 func (s snap) pullRequestClosings(r Repo, numbers []int) (map[int][]int, error) {
-	if err := s.need(r); err != nil {
-		return nil, err
-	}
 	items, err := s.items(r, numbers)
 	if err != nil {
 		return nil, err
@@ -580,7 +577,8 @@ func (d *DB) MergeTargets(r Repo, numbers []int) (map[int]gh.MergeTarget, error)
 
 // PullRequestClosings finds which of the numbers name pull requests in r,
 // and returns each pull request's closing issues in r. A number that names
-// an issue, or nothing, is left out.
+// an issue, or nothing, is left out. It reads only the numbers it names, so
+// it answers for a repository that no refresh has filled.
 func (d *DB) PullRequestClosings(r Repo, numbers []int) (map[int][]int, error) {
 	return view(d, func(s snap) (map[int][]int, error) { return s.pullRequestClosings(r, numbers) })
 }
