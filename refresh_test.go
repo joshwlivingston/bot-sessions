@@ -499,7 +499,7 @@ func TestCopyChecks(t *testing.T) {
 	}
 	want := []doctorCheck{
 		{mark: markFail, name: "local copy", text: "the last refresh of github.com/o/lib failed: HTTP 502", fixes: fix},
-		{mark: markWarn, name: "local copy", text: "the last refresh of github.com/o/other failed: HTTP 404", fixes: fix},
+		{mark: markWarn, name: "local copy", text: "the last refresh of github.com/o/other, which only another repository's issues name, failed: HTTP 404; its issues' states stay as they were"},
 		{mark: markWarn, name: "local copy", text: "the background refresh is not running, and the next read starts it", fixes: fix},
 	}
 	if got := e.copyChecks(); !reflect.DeepEqual(got, want) {

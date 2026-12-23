@@ -599,11 +599,11 @@ func (e *env) copyChecks() []doctorCheck {
 		if r.Error == "" {
 			continue
 		}
-		mark := markFail
+		c := doctorCheck{mark: markFail, name: name, text: "the last refresh of " + r.String() + " failed: " + r.Error, fixes: fix}
 		if !r.Tracked {
-			mark = markWarn
+			c = doctorCheck{mark: markWarn, name: name, text: "the last refresh of " + r.String() + ", which only another repository's issues name, failed: " + r.Error + "; its issues' states stay as they were"}
 		}
-		checks = append(checks, doctorCheck{mark: mark, name: name, text: "the last refresh of " + r.String() + " failed: " + r.Error, fixes: fix})
+		checks = append(checks, c)
 	}
 	running, err := e.refresherRunning()
 	switch {
