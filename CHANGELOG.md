@@ -6,7 +6,7 @@
 
 - `bot-sessions N` runs issue N's next workflow step, and `bot-sessions continue` is gone ([#502](https://github.com/joshwlivingston/bot-sessions/issues/502)).
 - `bot-sessions issue` files an issue, and `bot-sessions draft` opens the draft session. `bot-sessions issue create` and `bot-sessions issue draft` are gone ([#565](https://github.com/joshwlivingston/bot-sessions/issues/565)).
-- A workflow runs in Claude Code or Codex CLI, and each session keeps the workflow's agent. `--claude-args` and `--roborev-args` are gone ([#577](https://github.com/joshwlivingston/bot-sessions/issues/577)).
+- A workflow runs in Claude Code or Codex CLI, and each next step keeps the issue's last agent unless `--agent` chooses another. `--claude-args` and `--roborev-args` are gone ([#577](https://github.com/joshwlivingston/bot-sessions/issues/577)).
 - A build starts only from the plan that `bot-sessions render-plan N` rendered from `plans/N.json`, and refuses a hand-written or edited `plans/N.draft.md` ([#613](https://github.com/joshwlivingston/bot-sessions/issues/613)).
 - bot-sessions calls Claude Code and Codex CLI agents. `--agent` chooses the agent, `--agent-args` passes its flags, and `review-branch --reviewer-agent` chooses roborev's reviewer ([#629](https://github.com/joshwlivingston/bot-sessions/issues/629)).
 - A session runs each protected bot-sessions command through the bot-sessions MCP server's run tool, and the approval prompt asks only before those calls. A protected command run from a session's shell refuses and names the run tool ([#681](https://github.com/joshwlivingston/bot-sessions/issues/681)).
