@@ -244,6 +244,39 @@ func TestRefreshLoopExitsWhenAnotherRuns(t *testing.T) {
 	}
 }
 
+func TestRefreshLoopRetriesLockThatFrees(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	path, err := e.copyPath(refreshLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := helperCommand("lock", path)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || strings.TrimSpace(line) != "locked" {
+		t.Fatalf("lock helper printed %q, %v", line, err)
+	}
+	// A read's probe frees the lock during the first retry's wait.
+	e.sleep = func(_ context.Context, d time.Duration) bool {
+		if d == lockRetry {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			return true
+		}
+		return false
+	}
+	var stdout, stderr bytes.Buffer
+	if code := e.run([]string{"refresh", "--poll"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "the background refresh started as process") {
+		t.Errorf("refresh --poll = %d, %q, %q, want it to start", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestRefreshSavesInterval(t *testing.T) {
 	e := testEnv(t, newRepo(t))
 	stubGhRepo(t, e)

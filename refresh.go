@@ -271,8 +271,8 @@ func (e *env) refreshLoop(stdout, stderr io.Writer) int {
 	var unlock func()
 	busy := true
 	for try := 0; busy && try < lockTries; try++ {
-		if try > 0 {
-			time.Sleep(lockRetry)
+		if try > 0 && !e.sleep(context.Background(), lockRetry) {
+			return 0
 		}
 		if unlock, busy, err = tryLock(path); err != nil {
 			return fail(err)
