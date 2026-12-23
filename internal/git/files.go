@@ -209,8 +209,8 @@ func (f *Files) Holds(dir string) bool {
 	dotGit := filepath.Join(filepath.Clean(dir), ".git")
 	var common string
 	gitDir, err := readPointer(dotGit, "gitdir: ")
-	switch {
-	case err == nil:
+	switch err {
+	case nil:
 		// A linked worktree's gitdir is <common>/worktrees/<id>.
 		if filepath.Base(filepath.Dir(gitDir)) == "worktrees" && f.same(filepath.Dir(filepath.Dir(gitDir))) {
 			return true
