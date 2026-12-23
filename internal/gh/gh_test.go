@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gittest"
 )
 
 // TestMain runs the test binary as gh when GH_TEST_HELPER is set. The fake
@@ -44,7 +46,7 @@ func TestMain(m *testing.M) {
 		fmt.Printf("%s GH_REPO=%s", strings.Join(args, " "), os.Getenv("GH_REPO"))
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	os.Exit(gittest.Run(m.Run))
 }
 
 // stubGh runs the test binary as gh, with env added to its environment.

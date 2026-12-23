@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/gittest"
 )
 
 func mustGit(t *testing.T, dir string, args ...string) {
@@ -23,11 +24,11 @@ func mustGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// TestMain unsets a developer's own gh.TokenEnv, so it can't change the
-// tests.
+// TestMain unsets a developer's own gh.TokenEnv, and runs git without the
+// developer's Git configuration, so neither can change the tests.
 func TestMain(m *testing.M) {
 	os.Unsetenv(gh.TokenEnv)
-	os.Exit(m.Run())
+	os.Exit(gittest.Run(m.Run))
 }
 
 func TestCommandUsesBotSessionsToken(t *testing.T) {
