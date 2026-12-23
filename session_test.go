@@ -232,8 +232,8 @@ func TestCodexSessionDraftPermissions(t *testing.T) {
 		if folder, err := filepath.EvalSymlinks(folders[0]); err != nil || !e.samePath(folder, plans) {
 			t.Errorf("%q: folder %q, %v, want the plan folder in %s", own, folders[0], err, root)
 		}
-		if own != nil && !slices.Equal(argv[len(argv)-2:], []string{"--model", "test"}) {
-			t.Errorf("args %q, want the maintainer's flags", argv)
+		if _, config := codexThread(t, file); own != nil && (config["model"] != "test" || slices.Contains(argv, "--model")) {
+			t.Errorf("args %q and model %v, want the maintainer's model in the thread", argv, config["model"])
 		}
 	}
 }
@@ -608,13 +608,18 @@ func TestCodexSession(t *testing.T) {
 				prompt = session.Draft{}.MessagePrompt(prompt)
 			}
 			var got []string
-			if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || len(got) < 6 || !slices.Equal(got[:4], []string{"resume", "thread-1", "--remote", "unix://"}) || !slices.Equal(got[4:6], []string{"--model", "test"}) {
-				t.Fatalf("args %q, %v, want resume thread-1 --remote unix:// --model test first", got, err)
+			if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || len(got) < 4 || !slices.Equal(got[:4], []string{"resume", "thread-1", "--remote", "unix://"}) {
+				t.Fatalf("args %q, %v, want resume thread-1 --remote unix:// first", got, err)
 			}
-			if slices.Contains(got, prompt) || slices.Contains(got, "--no-daemon") || slices.Contains(got, "--approve-for-me") {
-				t.Errorf("args %q, want neither the prompt, --no-daemon nor --approve-for-me", got)
+			for _, left := range []string{prompt, "--no-daemon", "--approve-for-me", "--model"} {
+				if slices.Contains(got, left) {
+					t.Errorf("args %q, want them without %q", got, left)
+				}
 			}
 			cwd, config := codexThread(t, file)
+			if config["model"] != "test" {
+				t.Errorf("thread model %v, want test", config["model"])
+			}
 			if !e.samePath(cwd, wt) {
 				t.Errorf("thread cwd %q, want %q", cwd, wt)
 			}

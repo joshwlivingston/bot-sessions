@@ -44,6 +44,10 @@ func sharedStart(l agent.Launch, set flagSet) (agent.Start, error) {
 	if slices.Contains(l.Argv[1:len(l.Argv)-1], "--approve-for-me") {
 		own = slices.Concat(own, approvalsReviewer)
 	}
+	// The first turn starts before the TUI, so the thread carries the model.
+	if model := modelOption(l.Argv[1 : len(l.Argv)-1]); model != "" {
+		own = slices.Concat(own, []string{"-c", "model=" + quote(model)})
+	}
 	config, err := threadConfig(slices.Concat(own, set.added, set.trust))
 	if err != nil {
 		return agent.Start{}, err
@@ -184,11 +188,30 @@ func setPath(table map[string]any, path []string, v any) {
 	}
 }
 
+// modelOption returns the value of the last -m or --model option in
+// options, or "".
+func modelOption(options []string) string {
+	model := ""
+	for i := 0; i < len(options); i++ {
+		option, value, inline := strings.Cut(options[i], "=")
+		if !inline && slices.Contains(valueOptions, option) {
+			i++
+			if i < len(options) {
+				value = options[i]
+			}
+		}
+		if option == "-m" || option == "--model" {
+			model = value
+		}
+	}
+	return model
+}
+
 // tuiArgs is the command line of the TUI that joins the session's thread
 // in Codex's default control socket, before the thread's ID is inserted
-// after resume. The thread already holds the session's settings, so the
-// TUI keeps only argv's other options, and the title setting of a named
-// session.
+// after resume. The thread already holds the session's settings and
+// model, so the TUI keeps only argv's other options, and the title setting
+// of a named session.
 func tuiArgs(argv []string) []string {
 	tui := []string{argv[0], "resume", "--remote", "unix://"}
 	options := argv[1 : len(argv)-1]
@@ -197,7 +220,7 @@ func tuiArgs(argv []string) []string {
 		option, value, inline := strings.Cut(options[i], "=")
 		switch option {
 		case "--approve-for-me", "--no-daemon":
-		case "-c", "--config", "--enable", "--disable":
+		case "-c", "--config", "--enable", "--disable", "-m", "--model":
 			if !inline && i+1 < len(options) {
 				i++
 				value = options[i]
@@ -258,6 +281,9 @@ func openThread(dir, prompt string, config map[string]any) (t *thread, err error
 			err = fmt.Errorf("%w (%s)", err, strings.TrimSpace(diagnostic.String()))
 		}
 	}()
+	// A server that never answers would hold the session before its TUI.
+	deadline := time.AfterFunc(time.Minute, func() { _ = proxy.Process.Kill() })
+	defer deadline.Stop()
 	a, err := newAppServer(out, in)
 	if err != nil {
 		return nil, err

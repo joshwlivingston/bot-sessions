@@ -795,9 +795,15 @@ func TestThreadConfig(t *testing.T) {
 func TestTUIArgs(t *testing.T) {
 	t.Parallel()
 	argv := []string{"codex", "--approve-for-me", "-c", "tui.terminal_title=[]", "--no-daemon", "--model", "test", "-c", "x=1", "--enable=y", "plan 1"}
-	want := []string{"codex", "resume", "--remote", "unix://", "--model", "test", "-c", "tui.terminal_title=[]"}
-	if got := tuiArgs(argv); !slices.Equal(got, want) {
+	want := []string{"codex", "resume", "--remote", "unix://", "--search", "-c", "tui.terminal_title=[]"}
+	if got := tuiArgs(slices.Insert(slices.Clone(argv), 1, "--search")); !slices.Equal(got, want) {
 		t.Errorf("tuiArgs = %q, want %q", got, want)
+	}
+	if got := modelOption(argv[1 : len(argv)-1]); got != "test" {
+		t.Errorf("modelOption = %q, want test", got)
+	}
+	if got := modelOption([]string{"-c", "model=x", "-m=o3"}); got != "o3" {
+		t.Errorf("modelOption of -m=o3 = %q, want o3", got)
 	}
 	if got := tuiArgs([]string{"codex", "--approve-for-me", "plan 1"}); !slices.Equal(got, want[:4]) {
 		t.Errorf("tuiArgs of an unnamed session = %q, want %q", got, want[:4])
