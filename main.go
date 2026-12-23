@@ -47,6 +47,13 @@ func versionFrom(set string, info *debug.BuildInfo, ok bool) string {
 	return "dev"
 }
 
+// On Windows, Cobra lists every process before each command, to tell
+// whether Explorer started the program. The list takes about 30 ms, and
+// bot-sessions always runs from a terminal or an agent.
+func init() {
+	cobra.MousetrapHelpText = ""
+}
+
 func main() {
 	e, err := newEnv()
 	if err != nil {

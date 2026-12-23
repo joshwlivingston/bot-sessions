@@ -642,6 +642,13 @@ func TestWrapFlags(t *testing.T) {
 	}
 }
 
+func TestSkipsExplorerCheck(t *testing.T) {
+	t.Parallel()
+	if cobra.MousetrapHelpText != "" {
+		t.Errorf("cobra.MousetrapHelpText = %q, want empty", cobra.MousetrapHelpText)
+	}
+}
+
 func TestHelpAfterFlag(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
