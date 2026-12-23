@@ -180,7 +180,11 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 	}
 	if len(own) > 0 {
 		// The other sessions' errors decide whether this session's own tab
-		// opens, so restart waits for them itself.
+		// opens, and that tab can end this process. Restart waits for the
+		// batch's earlier sessions and its own others first.
+		if e.batch != nil {
+			errs = append(errs, e.batch.flush(e)...)
+		}
 		unbatched := *e
 		unbatched.batch = nil
 		e = &unbatched

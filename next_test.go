@@ -1203,6 +1203,27 @@ func TestNextRecordsTabsThatNeverStart(t *testing.T) {
 	}
 }
 
+func TestNextWaitsBeforeRestartingOwnSession(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
+	wt, wrapper, _ := runningSession(t, e, dir, 14, "build", "feat/x")
+	e.moveTo(wt)
+	wrapperRun(t, e, 10*time.Millisecond, nil)
+	code, _, stderr := runNextCode(e, "--mode", "plan", "12", "14")
+	if code != 1 || !strings.Contains(stderr, "#12's plan session failed to start") || !strings.Contains(stderr, "#14's session stays open") {
+		t.Errorf("exit code = %d, stderr = %q, want 1, #12's failed start and #14 kept open", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 12"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	if !wrapper.running() {
+		t.Error("the session that bot-sessions N runs in ended")
+	}
+}
+
 func TestLaunchWaitsForRegistration(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))

@@ -271,24 +271,35 @@ type launchGroup struct {
 // before the first wait. It prints each command's errors on stderr, and
 // reports false when any session failed to start.
 func (b *launchBatch) wait(e *env, stderr io.Writer) bool {
+	errs := b.flush(e)
+	for _, err := range errs {
+		fmt.Fprintln(stderr, err)
+	}
+	return len(errs) == 0
+}
+
+// flush waits for the batch's sessions, runs what follows each command's
+// wait, and empties the batch. Each error names its command.
+func (b *launchBatch) flush(e *env) []error {
+	groups := b.groups
+	b.groups = nil
 	var all []openedSession
-	for _, g := range b.groups {
+	for _, g := range groups {
 		all = append(all, g.sessions...)
 	}
 	results, err := e.waitStarted(all)
-	ok := err == nil
+	var errs []error
 	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
+		errs = append(errs, fmt.Errorf("bot-sessions: %w", err))
 	}
-	for _, g := range b.groups {
+	for _, g := range groups {
 		mine := results[:len(g.sessions)]
 		results = results[len(g.sessions):]
 		if err := g.finish(mine); err != nil {
-			fmt.Fprintf(stderr, "%s: %v\n", g.prefix, err)
-			ok = false
+			errs = append(errs, fmt.Errorf("%s: %w", g.prefix, err))
 		}
 	}
-	return ok
+	return errs
 }
 
 // launchWait is how long launch waits for a new tab's wrapper by default.
