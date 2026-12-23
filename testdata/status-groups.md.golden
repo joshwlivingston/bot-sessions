@@ -1,16 +1,20 @@
-## Building
-
-- #6 Issue 6 `bug` (PR #30)
-- #8 Issue 8 (PR #31, blocked by #1)
-- #10 Issue 10
-  - #18 Issue 18 (PR #32, blocked by #1)
-
-## Ready now
+## Ready to plan
 
 - #1 Issue 1 `bug` `docs` (unplanned)
 - #7 Issue 7 (stale)
 - #15 Issue 15 `feat`
   - #16 Issue 16 (unplanned)
+
+## Ready to build
+
+- #9 Issue 9 (planned)
+
+## Ready to review
+
+- #6 Issue 6 `bug` (PR #30)
+- #8 Issue 8 (PR #31, blocked by #1)
+- #10 Issue 10
+  - #18 Issue 18 (PR #32, blocked by #1)
 
 ## Blocked
 

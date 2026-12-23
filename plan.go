@@ -37,7 +37,7 @@ const planSynopsis = "bot-sessions plan (--all | N...)"
 
 const planUsage = "usage: " + planSynopsis
 
-const planHelp = selectionHelp + " " + prClosesHelp + " --all names each issue under Ready now in bot-sessions status that lacks a recorded session and is unplanned or has a stale plan. Ready now holds only issues with the " + gh.ReadyLabel + " label. An open issue without it stops the command before it opens any session."
+const planHelp = selectionHelp + " " + prClosesHelp + " --all names each issue under Ready to plan in bot-sessions status that lacks a recorded session. Ready to plan holds only issues with the " + gh.ReadyLabel + " label. An open issue without it stops the command before it opens any session."
 
 func (e *env) runPlan(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
 	sel, code, ok := e.selectIssues(actionSelector("plan", kinds), all, args, stdout, stderr)
@@ -96,8 +96,8 @@ func defaultFetchUnlabeled(e *env, root, remote string, issues []int) ([]int, st
 	return unlabeled, strings.TrimPrefix(repo, "github.com/"), nil
 }
 
-// planCandidates lists each issue under Ready now in bot-sessions status
-// that lacks a recorded session and is unplanned or has a stale plan.
+// planCandidates lists each issue under Ready to plan in bot-sessions
+// status that lacks a recorded session.
 func (e *env) planCandidates() ([]candidate, error) {
 	records, err := e.loadSessions()
 	if err != nil {

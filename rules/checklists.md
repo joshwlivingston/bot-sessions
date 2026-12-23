@@ -6,9 +6,9 @@ When choosing the next issue, check every place GitHub records dependencies, and
 - Check the parent with `gh api "repos/{upstreamRepo}/issues/<n>/parent" --jq '"#\(.number) \(.state)"'`, where a 404 means the issue lacks one. Check sub-issues with `gh api "repos/{upstreamRepo}/issues/<n>/sub_issues" --jq 'map("#\(.number) \(.state)")'`. Pick an open sub-issue instead of the parent.
 - Read every open issue's body and comments, beyond the titles. Look for "Depends on", issues named in questions or criteria, and work another issue would redo. A dependency found only in text is a missing blocker. Propose adding it.
 - List open pull requests with `gh pr list --state open --limit 1000 --json number,title,closingIssuesReferences --jq '.[] | "#\(.number) \(.title) closes \(.closingIssuesReferences|map("#\(.number)")|join(" "))"'`. Read each body (`gh pr view <n>`) for issues it names without closing.
-- Run `bot-sessions status`. An issue it lists under Building is already in progress, by an open PR or a build session.
+- Run `bot-sessions status`. An issue it lists under Planning, Building, Reviewing or Ready to review is already in progress, by a running session or an open PR.
 
-Skip an issue with an open blocker or an open dependency, or one that `bot-sessions status` lists as building. Check the parent's blockers too. When recommending an issue, name each dependency found, or say that the issue is free of dependencies.
+Skip an issue with an open blocker or an open dependency, or one that `bot-sessions status` lists as in progress. Check the parent's blockers too. When recommending an issue, name each dependency found, or say that the issue is free of dependencies.
 
 Before presenting an issue, incidental ones included:
 

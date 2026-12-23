@@ -1,13 +1,15 @@
-Building
-  #6     PR #30                 bug               Issue 6
-  #8     PR #31, blocked by #1                    Issue 8
-  #10                                             Issue 10
-    #18  PR #32, blocked by #1                    Issue 18
-Ready now
+Ready to plan
   #1     unplanned              bug, docs         Issue 1
   #7     stale                                    Issue 7
   #15                           feat              Issue 15
     #16  unplanned                                Issue 16
+Ready to build
+  #9     planned                                  Issue 9
+Ready to review
+  #6     PR #30                 bug               Issue 6
+  #8     PR #31, blocked by #1                    Issue 8
+  #10                                             Issue 10
+    #18  PR #32, blocked by #1                    Issue 18
 Blocked
   #2     #1                                       Issue 2
   #3     #2                                       Issue 3
