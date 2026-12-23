@@ -71,7 +71,7 @@ func sharedStart(l agent.Launch, set flagSet) (agent.Start, error) {
 	tui := tuiArgs(l.Argv)
 	prompt, _ := firstPrompt(l.Argv)
 	return agent.Start{ServerPID: pid, Open: func() ([]string, func(), error) {
-		t, err := openThread(l.Worktree, prompt, config)
+		t, err := openThread(l.Worktree, l.Root, prompt, config)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -283,10 +283,9 @@ const setupWait = time.Minute
 // setupWait, when the proxy had already ended.
 var errLate = errors.New("codex app-server proxy: the thread started after the one-minute deadline, which ended the proxy")
 
-// openThread starts a thread in dir with config through codex app-server
-// proxy, and starts its first turn with prompt. Codex can't resume a thread
-// before its first message.
-func openThread(dir, prompt string, config map[string]any) (t *thread, err error) {
+// openThread starts a thread through codex app-server proxy, as
+// startThread describes.
+func openThread(dir, root, prompt string, config map[string]any) (t *thread, err error) {
 	proxy := command(context.Background(), []string{Program, "app-server", "proxy"})
 	proxy.Dir = dir
 	in, err := proxy.StdinPipe()
@@ -328,24 +327,48 @@ func openThread(dir, prompt string, config map[string]any) (t *thread, err error
 	if err != nil {
 		return nil, err
 	}
-	var started struct{ Thread struct{ ID string } }
-	if err := a.call("thread/start", map[string]any{"cwd": dir, "config": config}, &started); err != nil {
-		return nil, err
-	}
-	if started.Thread.ID == "" {
-		return nil, errors.New("codex thread/start: the reply lacks a thread ID")
-	}
-	var turn struct{ Turn struct{ ID string } }
-	input := []map[string]string{{"type": "text", "text": prompt}}
-	if err := a.call("turn/start", map[string]any{"threadId": started.Thread.ID, "input": input}, &turn); err != nil {
+	id, turn, err := startThread(a, dir, root, prompt, config)
+	if err != nil {
 		return nil, err
 	}
 	if !deadline.Stop() {
 		return nil, errLate
 	}
-	t = &thread{id: started.Thread.ID, proxy: proxy, in: in, enc: a.enc, next: a.next, running: turn.Turn.ID, replies: make(chan int, 16), done: make(chan struct{})}
+	t = &thread{id: id, proxy: proxy, in: in, enc: a.enc, next: a.next, running: turn, replies: make(chan int, 16), done: make(chan struct{})}
 	go t.read(a.dec)
 	return t, nil
+}
+
+// startThread starts a thread in dir, in the Codex project of root, the
+// repository's main worktree, with config. It starts the thread's first
+// turn with prompt, because Codex can't resume a thread before its first
+// message. It returns the IDs of the thread and the turn.
+func startThread(a *appServer, dir, root, prompt string, config map[string]any) (threadID, turnID string, err error) {
+	project, err := repositoryProject(a, root)
+	if err != nil {
+		return "", "", err
+	}
+	var started struct {
+		Thread struct {
+			ID        string
+			ProjectID string
+		}
+	}
+	if err := a.call("thread/start", map[string]any{"cwd": dir, "config": config, "projectId": project}, &started); err != nil {
+		return "", "", err
+	}
+	if started.Thread.ID == "" {
+		return "", "", errors.New("codex thread/start: the reply lacks a thread ID")
+	}
+	if started.Thread.ProjectID != project {
+		return "", "", fmt.Errorf("codex thread/start put the thread in the project %q instead of %q, the Codex project of %s", started.Thread.ProjectID, project, root)
+	}
+	var turn struct{ Turn struct{ ID string } }
+	input := []map[string]string{{"type": "text", "text": prompt}}
+	if err := a.call("turn/start", map[string]any{"threadId": started.Thread.ID, "input": input}, &turn); err != nil {
+		return "", "", err
+	}
+	return started.Thread.ID, turn.Turn.ID, nil
 }
 
 // read follows the thread's turns, and passes on the ID of each reply,

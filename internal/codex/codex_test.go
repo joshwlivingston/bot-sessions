@@ -15,6 +15,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func TestReadTurnEvent(t *testing.T) {
@@ -114,5 +115,33 @@ func TestTurnHook(t *testing.T) {
 		if got := turnHook(tc.goos, self, worktree); got != tc.want {
 			t.Errorf("%s: turnHook = %s, want %s", tc.goos, got, tc.want)
 		}
+	}
+}
+
+func TestPromptHooks(t *testing.T) {
+	t.Parallel()
+	const self, root, worktree = "/bin/bot-sessions", "/work/app", "/work/app/.bot-sessions/worktrees/issue-1"
+	project := `'/bin/bot-sessions' project-hook --root '/work/app'`
+	tests := []struct {
+		mode          string
+		turn, project string
+	}{
+		{"", "", project},
+		{session.SetupMode, "", project},
+		{"build", `'/bin/bot-sessions' session-hook --codex --worktree '/work/app/.bot-sessions/worktrees/issue-1'`, ""},
+	}
+	for _, tt := range tests {
+		s := session.Session{Mode: tt.mode}
+		l := agent.Launch{Self: self, Root: root, Worktree: worktree, Step: s.Step(), InPlace: s.InPlace()}
+		if turn, project := promptHooks("linux", l); turn != tt.turn || project != tt.project {
+			t.Errorf("mode %q: hooks %q and %q, want %q and %q", tt.mode, turn, project, tt.turn, tt.project)
+		}
+	}
+}
+
+func TestProjectHook(t *testing.T) {
+	t.Parallel()
+	if got, want := projectHook("windows", `C:\bin\bot-sessions.exe`, `C:\work\it's here`), `& 'C:\bin\bot-sessions.exe' project-hook --root 'C:\work\it''s here'`; got != want {
+		t.Errorf("projectHook = %s, want %s", got, want)
 	}
 }

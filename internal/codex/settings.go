@@ -484,10 +484,7 @@ func (Codex) Settings(l agent.Launch) (agent.Start, error) {
 			return agent.Start{}, errors.New("a Codex session with a step needs a first prompt, because Codex can't resume a thread before its first message")
 		}
 	}
-	turn := ""
-	if shared {
-		turn = turnHook(runtime.GOOS, l.Self, l.Worktree)
-	}
+	turn, project := promptHooks(runtime.GOOS, l)
 	// The wrapper process runs one session, and the probe and Codex inherit
 	// its environment, so both see the changed TEMP and TMP. The user and
 	// machine variables stay as they are.
@@ -501,7 +498,7 @@ func (Codex) Settings(l agent.Launch) (agent.Start, error) {
 	if shared {
 		vars = sessionVars(l)
 	}
-	set, err := sessionFlags(l.Worktree, l.Root, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify, folders, vars)
+	set, err := sessionFlags(l.Worktree, l.Root, l.Self, l.Endpoint, turn, project, l.Argv, l.Rules, l.RuleCalls, l.Identify, folders, vars)
 	if errors.Is(err, agent.ErrAccess) {
 		return agent.Start{}, err
 	}
@@ -517,6 +514,18 @@ func (Codex) Settings(l agent.Launch) (agent.Start, error) {
 		return agent.Start{}, fmt.Errorf("Codex trusts neither %s nor its main worktree %s; trust %s in Codex first", l.Worktree, l.Root, l.Root)
 	}
 	return sharedStart(l, set)
+}
+
+// promptHooks returns the commands of the session's turn hook and project
+// hook on goos, with "" for a hook that the session lacks. A thread in
+// Codex's shared server records its turns, and gets its project from
+// thread/start. Embedded Codex starts its own threads, so the project hook
+// assigns each one.
+func promptHooks(goos string, l agent.Launch) (turn, project string) {
+	if l.Step != nil && !l.InPlace {
+		return turnHook(goos, l.Self, l.Worktree), ""
+	}
+	return "", projectHook(goos, l.Self, l.Root)
 }
 
 // embedded returns the command line that runs Codex alone, with added, the
@@ -915,8 +924,9 @@ type flagSet struct {
 // worktree. When folders lists draft folders, the flags select a
 // permissions profile that lets the session write to them. vars holds the
 // session's variables, which the approval server and the shell commands of
-// a thread in a shared server get from the flags.
-func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules map[string]string, calls []string, identify func(string) []string, folders []string, vars map[string]string) (flagSet, error) {
+// a thread in a shared server get from the flags. turn and project, when
+// set, are the commands of the turn hook and the project hook.
+func sessionFlags(dir, root, self, endpoint, turn, project string, argv []string, rules map[string]string, calls []string, identify func(string) []string, folders []string, vars map[string]string) (flagSet, error) {
 	var none flagSet
 	o, err := configFlags(argv[1:])
 	if err != nil {
@@ -981,6 +991,9 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 	required := approvalHooks(name)
 	if turn != "" {
 		required = append(required, commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
+	}
+	if project != "" {
+		required = append(required, commandHook("UserPromptSubmit", "", project))
 	}
 	rulesRequired, err := rulesHooks(name, calls, missing)
 	if err != nil {
