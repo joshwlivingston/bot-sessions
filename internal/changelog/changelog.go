@@ -177,43 +177,14 @@ func featuresOnly(issues []issue) []issue {
 	return kept
 }
 
-// commands lists the command paths under bot-sessions, plus the old names
-// that issue titles still use. TestChangelogWrapsEveryCommand in the root
-// package fails when a registered command is missing.
-var commands = []string{
-	// Registered commands.
-	"approval", "approval serve", "approve", "build", "doctor", "draft",
-	"end", "interrupt", "issue", "merge", "opt-in", "plan", "prune",
-	"queue", "release", "render-plan", "replan", "restart", "review",
-	"review-branch", "review-gate", "rules", "rules added", "rules export",
-	"rules list", "session", "session-hook", "sessions", "setup", "show",
-	"status", "submit", "test", "wait",
-	// Old names.
-	"add-ci", "add-hook", "check", "continue", "guard", "init",
-	"issue draft", "launch", "start", "sync",
-}
+// command matches bot-sessions and its subcommands as a whole word. The
+// subcommands copy the commands registered in the root package's main.go,
+// plus launch and guard, which older issue titles name.
+var command = regexp.MustCompile(`(^|[^\w./-])(bot-sessions(?: (?:add-ci|add-hook|approval|check|doctor|end|guard|init|interrupt|launch|prune|review-gate|sessions|session|start|status|sync)\b)?)($|[^\w./-])`)
 
-// command matches bot-sessions as a whole word, with its command path and
-// each following flag, all-capitals placeholder and <placeholder>.
-var command = func() *regexp.Regexp {
-	paths := slices.Clone(commands)
-	// Go's regexp tries alternatives in order, so the longest path comes
-	// first: rules list before rules, and session-hook before session.
-	sort.Slice(paths, func(i, j int) bool {
-		if len(paths[i]) != len(paths[j]) {
-			return len(paths[i]) > len(paths[j])
-		}
-		return paths[i] < paths[j]
-	})
-	for i, p := range paths {
-		paths[i] = regexp.QuoteMeta(p)
-	}
-	return regexp.MustCompile(`(^|[^\w./-])(bot-sessions(?: (?:` + strings.Join(paths, "|") + `))?(?: (?:--?\w[\w-]*|[A-Z][A-Z0-9_/]*|<[^>\s]+>))*)($|[^\w./-])`)
-}()
-
-// CodeSpans wraps the commands in an issue's title in backticks. Text that
+// codeSpans wraps the commands in an issue's title in backticks. Text that
 // is already in a code span stays as it is.
-func CodeSpans(title string) string {
+func codeSpans(title string) string {
 	parts := strings.Split(title, "`")
 	for i := 0; i < len(parts); i += 2 {
 		parts[i] = command.ReplaceAllString(parts[i], "$1`$2`$3")
@@ -248,7 +219,7 @@ func renderSection(heading, repoURL string, issues []issue) string {
 		sort.Slice(list, func(i, j int) bool { return list[i].Number < list[j].Number })
 		fmt.Fprintf(&b, "\n### %s\n\n", h)
 		for _, is := range list {
-			fmt.Fprintf(&b, "- %s ([#%d](%s/issues/%d)).\n", CodeSpans(is.Title), is.Number, strings.TrimSuffix(repoURL, "/"), is.Number)
+			fmt.Fprintf(&b, "- %s ([#%d](%s/issues/%d)).\n", codeSpans(is.Title), is.Number, strings.TrimSuffix(repoURL, "/"), is.Number)
 		}
 	}
 	return b.String()

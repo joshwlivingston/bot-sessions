@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/changelog"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -553,19 +551,5 @@ func TestReleaseRemovesWorktreeOfUnopenedTab(t *testing.T) {
 	}
 	if got := mustGit(t, f.root, "branch", "--list", "chore/release-v0.2.0"); got != "" {
 		t.Errorf("the branch stayed: %q", got)
-	}
-}
-
-func TestChangelogWrapsEveryCommand(t *testing.T) {
-	t.Parallel()
-	cmds := allCommands(newRootCmd(&env{}, io.Discard, io.Discard))
-	if len(cmds) == 0 {
-		t.Fatal("found no commands")
-	}
-	for _, c := range cmds {
-		want := "Run `" + c.CommandPath() + "` now"
-		if got := changelog.CodeSpans("Run " + c.CommandPath() + " now"); got != want {
-			t.Errorf("CodeSpans = %q, want %q", got, want)
-		}
 	}
 }

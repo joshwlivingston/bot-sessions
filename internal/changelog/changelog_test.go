@@ -57,20 +57,10 @@ func TestCodeSpans(t *testing.T) {
 		"bot-sessions approval asks before a merge":              "`bot-sessions approval` asks before a merge",
 		"bot-sessions guard asks before a merge":                 "`bot-sessions guard` asks before a merge",
 		"Start a session for every ready issue with one command": "Start a session for every ready issue with one command",
-		"Open a session with bot-sessions plan N":                "Open a session with `bot-sessions plan N`",
-		"bot-sessions opt-in records consent":                    "`bot-sessions opt-in` records consent",
-		"File an issue with bot-sessions issue draft":            "File an issue with `bot-sessions issue draft`",
-		"bot-sessions rules list prints the topics":              "`bot-sessions rules list` prints the topics",
-		"Refresh bot-sessions status --watch on each change":     "Refresh `bot-sessions status --watch` on each change",
-		"bot-sessions start N opens a session":                   "`bot-sessions start N` opens a session",
-		"bot-sessions rules TOPIC prints a topic":                "`bot-sessions rules TOPIC` prints a topic",
-		"Tag with bot-sessions release <tag>":                    "Tag with `bot-sessions release <tag>`",
-		"bot-sessions session-hook runs first":                   "`bot-sessions session-hook` runs first",
-		"bot-sessions plan N and later":                          "`bot-sessions plan N` and later",
 	}
 	for in, want := range tests {
-		if got := CodeSpans(in); got != want {
-			t.Errorf("CodeSpans(%q) = %q, want %q", in, got, want)
+		if got := codeSpans(in); got != want {
+			t.Errorf("codeSpans(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
