@@ -446,6 +446,25 @@ func TestAgentRecord(t *testing.T) {
 	}
 }
 
+func TestModelRecord(t *testing.T) {
+	t.Parallel()
+	data, err := json.Marshal(Session{Agent: "codex", Model: "gpt-5", Effort: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s Session
+	if err := json.Unmarshal(data, &s); err != nil || s.Model != "gpt-5" || s.Effort != "high" {
+		t.Errorf("model = %q, effort = %q, error %v", s.Model, s.Effort, err)
+	}
+	data, err = json.Marshal(Session{Agent: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(data); strings.Contains(text, `"model"`) || strings.Contains(text, `"effort"`) {
+		t.Errorf("record = %s, want neither model nor effort", text)
+	}
+}
+
 func TestLegacyAgentFlags(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ next, want []string }{

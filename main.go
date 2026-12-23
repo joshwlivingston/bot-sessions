@@ -140,6 +140,9 @@ type env struct {
 	// reviewerArgs holds the words of this run's --reviewer-args, which the
 	// roborev review that the run queues gets.
 	reviewerArgs []string
+	// reviewerSet is set when the run has --reviewer-agent or
+	// --reviewer-args, which replace each branch reviewer's default.
+	reviewerSet bool
 	// stdin is the input that commands read, such as the answers to
 	// cleanup's questions and the approval hook's input.
 	stdin io.Reader
@@ -311,6 +314,8 @@ type env struct {
 	userRulesDir func() (string, error)
 	// userAutoFile is the user level's auto file.
 	userAutoFile func() (string, error)
+	// userDefaultsFile is the account's defaults file.
+	userDefaultsFile func() (string, error)
 	// autoSet is whether the command has --auto, and autoList holds its
 	// commands.
 	autoSet  bool
@@ -442,6 +447,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		sshHostname:        defaultSSHHostname,
 		userRulesDir:       defaultUserRulesDir,
 		userAutoFile:       defaultUserAutoFile,
+		userDefaultsFile:   defaultUserDefaultsFile,
 		machineRulesDir:    defaultMachineRulesDir,
 		testContext:        signalContext,
 		after:              time.After,
@@ -535,6 +541,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 	root.AddCommand(
 		newApproveCmd(e),
 		newBuildCmd(e),
+		newDefaultsCmd(e),
 		newDoctorCmd(e),
 		newDraftCmd(e),
 		newEndCmd(e),

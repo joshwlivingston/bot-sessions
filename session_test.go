@@ -68,8 +68,14 @@ func fakeClaude(mode string, args []string) int {
 		return 0
 	}
 	data, _ := json.Marshal(records)
-	// The wrapper puts --settings and its JSON first.
-	if err := os.WriteFile(args[len(args)-1], data, 0o644); err != nil {
+	// The wrapper puts --settings and its JSON first. A session whose last
+	// argument is its prompt, such as setup, names the file in
+	// BOT_SESSIONS_RECORDS.
+	path := os.Getenv("BOT_SESSIONS_RECORDS")
+	if path == "" {
+		path = args[len(args)-1]
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -1921,15 +1927,15 @@ func TestSessionWithoutIssueRecordsAndDropsRecord(t *testing.T) {
 	}
 }
 
-// setupSession runs a setup session in the main worktree of a new
+// setupSession runs a setup session with c in the main worktree of a new
 // repository, with argv after the fake Claude Code, and returns the env and
 // the main worktree.
-func setupSession(t *testing.T, argv ...string) (*env, string) {
+func setupSession(t *testing.T, c choice, argv ...string) (*env, string) {
 	t.Helper()
 	e := testEnv(t, newStartRepo(t))
 	main := e.dir
 	var stdout, stderr strings.Builder
-	if err := e.wrapSetupSession(append([]string{os.Args[0]}, argv...), &stdout, &stderr); err != nil || stderr.String() != "" || stdout.String() != "" {
+	if err := e.wrapSetupSession(c, append([]string{os.Args[0]}, argv...), &stdout, &stderr); err != nil || stderr.String() != "" || stdout.String() != "" {
 		t.Fatalf("err = %v, stdout = %q, stderr:\n%s", err, stdout.String(), stderr.String())
 	}
 	return e, main
@@ -1938,13 +1944,13 @@ func setupSession(t *testing.T, argv ...string) (*env, string) {
 func TestSetupSessionRecordsAndDropsRecord(t *testing.T) {
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
 	copied := filepath.Join(t.TempDir(), "records.json")
-	e, main := setupSession(t, copied)
+	e, main := setupSession(t, choice{Model: "opus", Effort: "high"}, copied)
 	var during []session.Session
 	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
 		t.Fatal(err)
 	}
-	if len(during) != 1 || during[0].Issue != 0 || during[0].Mode != "setup" || during[0].WrapperPID != os.Getpid() || during[0].AgentPID == 0 || !e.samePath(during[0].Worktree, main) {
-		t.Errorf("records while Claude Code ran = %+v, want one setup record without an issue, with both PIDs, in %s", during, main)
+	if len(during) != 1 || during[0].Issue != 0 || during[0].Mode != "setup" || during[0].Model != "opus" || during[0].Effort != "high" || during[0].WrapperPID != os.Getpid() || during[0].AgentPID == 0 || !e.samePath(during[0].Worktree, main) {
+		t.Errorf("records while Claude Code ran = %+v, want one setup record without an issue, with model opus, effort high and both PIDs, in %s", during, main)
 	}
 	if after, err := e.loadSessions(); err != nil || len(after) != 0 {
 		t.Errorf("records after = %+v, %v, want none", after, err)
@@ -1959,7 +1965,7 @@ func TestSetupSessionDeniesFileToolsAndRunsApproval(t *testing.T) {
 	t.Setenv(modeEnv, "draft")
 	file := filepath.Join(t.TempDir(), "args.json")
 	t.Setenv("BOT_SESSIONS_ARGS", file)
-	setupSession(t, "the prompt")
+	setupSession(t, choice{}, "the prompt")
 	var args []string
 	if err := json.Unmarshal([]byte(readFile(t, file)), &args); err != nil {
 		t.Fatal(err)

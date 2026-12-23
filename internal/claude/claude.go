@@ -84,6 +84,21 @@ func (Claude) Args(name, prompt string, extra []string) []string {
 // Remote Control session.
 func (Claude) Interruptible() bool { return true }
 
+// ModelArgs returns --model and --effort for each value that is set.
+func (Claude) ModelArgs(model, effort string) []string {
+	var argv []string
+	if model != "" {
+		argv = append(argv, "--model", model)
+	}
+	if effort != "" {
+		argv = append(argv, "--effort", effort)
+	}
+	return argv
+}
+
+// Efforts lists the levels that claude --help gives for --effort.
+func (Claude) Efforts() []string { return []string{"low", "medium", "high", "xhigh", "max"} }
+
 // ValidateArgs accepts every flag, because Claude Code checks its own.
 func (Claude) ValidateArgs([]string) error { return nil }
 

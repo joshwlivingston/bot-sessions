@@ -1042,7 +1042,7 @@ func TestQueueAgentsAfterRestart(t *testing.T) {
 			t.Fatalf("%q: %s", args, stderr)
 		}
 	}
-	if q := loadQueue(t, e); len(q.Agents) != 3 || q.Agents[61] != "codex" || q.Agents[40] != "codex" || q.Agents[41] != "claude" {
+	if q := loadQueue(t, e); len(q.Agents) != 2 || q.Agents[40] != "codex" || q.Agents[41] != "claude" {
 		t.Fatalf("queue = %+v", q)
 	}
 	if err := e.dropRecord(draft.Worktree); err != nil {
@@ -1055,7 +1055,7 @@ func TestQueueAgentsAfterRestart(t *testing.T) {
 	if code, _, stderr := runPoll(t, fresh, 1); code != 0 || len(*tabs) != 3 {
 		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
 	}
-	if !slices.Contains((*tabs)[0], "codex") || !slices.Contains((*tabs)[1], "claude") || !slices.Contains((*tabs)[2], "codex") {
+	if !slices.Contains((*tabs)[0], "codex") || !slices.Contains((*tabs)[1], "claude") || !slices.Contains((*tabs)[2], "claude") {
 		t.Errorf("tabs = %q", *tabs)
 	}
 	if q := loadQueue(t, fresh); len(q.Issues)+len(q.Agents) != 0 {

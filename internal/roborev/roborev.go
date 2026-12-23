@@ -157,3 +157,55 @@ func parseRunReceipt(out []byte) (int, error) {
 	}
 	return receipt.JobID, nil
 }
+
+// RunArgs returns the roborev run flags that choose agent, model and
+// reasoning, one flag for each value that is set. agent is roborev's name
+// for the agent, such as claude-code.
+func RunArgs(agent, model, reasoning string) []string {
+	var args []string
+	for _, f := range []struct{ flag, value string }{{"--agent", agent}, {"--model", model}, {"--reasoning", reasoning}} {
+		if f.value != "" {
+			args = append(args, f.flag, f.value)
+		}
+	}
+	return args
+}
+
+// ConfigGet returns the value of roborev's setting key that applies in dir,
+// where the repository's .roborev.toml wins over the account's config.
+func (r Roborev) ConfigGet(dir, key string) (string, error) {
+	cmd := r.command(context.Background(), dir, "config", "get", key)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", ErrNotInstalled
+	}
+	if err != nil {
+		return "", fmt.Errorf("roborev config get %s: %v: %s", key, err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// ConfigSetArgs is the roborev command line that sets key to value in the
+// repository's .roborev.toml, or with global in the account's config.
+func ConfigSetArgs(global bool, key, value string) []string {
+	scope := "--local"
+	if global {
+		scope = "--global"
+	}
+	return []string{"config", "set", key, value, scope}
+}
+
+// ConfigSet sets key to value as ConfigSetArgs describes, in dir.
+func (r Roborev) ConfigSet(dir string, global bool, key, value string) error {
+	args := ConfigSetArgs(global, key, value)
+	out, err := r.command(context.Background(), dir, args...).CombinedOutput()
+	if errors.Is(err, exec.ErrNotFound) {
+		return ErrNotInstalled
+	}
+	if err != nil {
+		return fmt.Errorf("roborev %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}

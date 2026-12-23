@@ -24,6 +24,11 @@ type Agent interface {
 	// after the program and an optional first prompt. A named session gets
 	// name as its title, where the agent shows one.
 	Args(name, prompt string, extra []string) []string
+	// ModelArgs returns the flags that choose model and effort. An empty
+	// model or effort adds no flag.
+	ModelArgs(model, effort string) []string
+	// Efforts lists the effort levels that the agent accepts.
+	Efforts() []string
 	// ValidateArgs reports flags in extra that the agent's sessions refuse.
 	ValidateArgs(extra []string) error
 	// Command builds the command that runs argv, whose first word is the

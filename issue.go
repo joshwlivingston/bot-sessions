@@ -94,7 +94,7 @@ func (e *env) draft(message string, stdout io.Writer) error {
 		return err
 	}
 	e.indexAgents(records)
-	if err := e.requireAgents(e.selectedAgent(0)); err != nil {
+	if err := e.requireDefaultAgent("draft"); err != nil {
 		return err
 	}
 	if err := e.ensureIgnored(root, session.WorktreesFolder, stdout); err != nil {

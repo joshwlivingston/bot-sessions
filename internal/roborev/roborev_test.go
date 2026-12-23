@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -163,5 +164,45 @@ func TestErrorLine(t *testing.T) {
 		if got := ErrorLine(tc.in); got != tc.want {
 			t.Errorf("ErrorLine(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestRunArgs(t *testing.T) {
+	t.Parallel()
+	if got, want := RunArgs("codex", "gpt-5", "high"), []string{"--agent", "codex", "--model", "gpt-5", "--reasoning", "high"}; !slices.Equal(got, want) {
+		t.Errorf("RunArgs = %q, want %q", got, want)
+	}
+	if got, want := RunArgs("claude-code", "", ""), []string{"--agent", "claude-code"}; !slices.Equal(got, want) {
+		t.Errorf("RunArgs = %q, want %q", got, want)
+	}
+}
+
+func TestConfigArgv(t *testing.T) {
+	t.Parallel()
+	var argvs [][]string
+	stub := stubRoborev("ROBOREV_TEST_LIST=claude-code\n")
+	r := Roborev{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		argvs = append(argvs, args)
+		return stub.Command(ctx, dir, args...)
+	}}
+	got, err := r.ConfigGet("", "review_agent")
+	if err != nil || got != "claude-code" {
+		t.Errorf("ConfigGet = %q, %v, want claude-code", got, err)
+	}
+	for _, global := range []bool{false, true} {
+		if err := r.ConfigSet("", global, "review_model", "opus"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := [][]string{
+		{"config", "get", "review_agent"},
+		{"config", "set", "review_model", "opus", "--local"},
+		{"config", "set", "review_model", "opus", "--global"},
+	}
+	if !slices.EqualFunc(argvs, want, slices.Equal) {
+		t.Errorf("argv = %q, want %q", argvs, want)
+	}
+	if _, err := stubRoborev().ConfigGet("", "fail"); err == nil || !strings.Contains(err.Error(), "daemon is not running") {
+		t.Errorf("ConfigGet error = %v, want roborev's stderr", err)
 	}
 }

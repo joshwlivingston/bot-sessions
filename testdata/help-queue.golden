@@ -26,8 +26,8 @@ Usage:
   bot-sessions queue [[N... | --all [--yes]] [--interval DURATION] | --remove (N... | --all) | --refresh | --stop | --log]
 
 Flags:
-      --agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. Every Codex session except setup runs in Codex's background server with remote control on, and "codex remote-control pair" pairs a phone once. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
-      --agent-args string   with --refresh, pass flags to each session this command opens as one quoted argument, such as "--model opus"
+      --agent string        choose claude or codex. Without it, the step's default from bot-sessions defaults applies. Codex CLI 0.176.0 or later requires trusted session hooks and human approval. Every Codex session except setup runs in Codex's background server with remote control on, and "codex remote-control pair" pairs a phone once. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
+      --agent-args string   with --refresh, pass flags to each session this command opens as one quoted argument, such as "--model opus", in place of the step's default model and effort
   -a, --all                 queue every open issue without a recorded session that bot-sessions --all skips as blocked; with --remove, empty the queue
   -h, --help                help for queue
       --interval DURATION   wait DURATION between the poller's checks, such as 30s, 2m or 1h30m; the queue keeps it (default 5m0s)

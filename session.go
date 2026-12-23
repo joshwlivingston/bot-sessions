@@ -46,6 +46,8 @@ func newSessionCmd(e *env) *cobra.Command {
 	flags.StringVar(&opts.promptFile, "prompt-file", "", "the file that holds the first prompt, which draft mode needs")
 	flags.BoolVar(&opts.replace, "replace", false, "end the session recorded in this worktree before the agent starts")
 	flags.StringVar(&opts.fresh, "fresh", "", "with --replace, recreate the worktree at this commit and delete the issue's plan files")
+	flags.StringVar(&opts.Model, "model", "", "the agent's model, which the session's record keeps")
+	flags.StringVar(&opts.Effort, "effort", "", "the agent's effort, which the session's record keeps")
 	return cmd
 }
 
@@ -182,6 +184,8 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 	}
 	rec := session.Session{
 		Agent:      opts.Agent,
+		Model:      opts.Model,
+		Effort:     opts.Effort,
 		Issue:      opts.Issue,
 		Mode:       opts.Mode,
 		WrapperPID: os.Getpid(),
@@ -823,7 +827,7 @@ func (e *env) handOff(stdout io.Writer) (bool, error) {
 		return false, nil
 	}
 	rec := records[i]
-	next := rec.Step().NextCommand(e.runArgs)
+	next := e.withKeepAgent(rec.Step().NextCommand(e.runArgs))
 	recorded := false
 	if _, err := e.updateRecord(wt, func(r *session.Session) {
 		// Another command may have recorded its own since the check.

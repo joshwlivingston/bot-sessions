@@ -97,6 +97,17 @@ func (e env) approvalTargets(dir string, args []string) (approval.Targets, error
 	}
 	if name == "" {
 		t.Auto = len(t.Steps) > 0 && !slices.ContainsFunc(t.Steps, func(a approval.Action) bool { return !a.Targets.Auto })
+		// An automatic run keeps each issue's last agent, so its step lines
+		// name that agent. The approved lines must match the run's.
+		if t.Auto && !e.autoRun {
+			e.autoRun = true
+			again, _, _, err := e.resolveTargets(dir, args)
+			if err != nil {
+				return t, err
+			}
+			again.Auto = true
+			t = again
+		}
 	} else {
 		e.dir = dir
 		if root, err := e.startRoot(); err == nil {
@@ -386,6 +397,7 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 	}
 	a, mode := r.Action, r.Mode
 	e.liveSession, e.liveMode, e.liveWorktree, e.approved = live, mode, r.Worktree, a
+	e.autoRun = a != nil && a.Targets.Auto
 	if a == nil {
 		return nil
 	}

@@ -1,0 +1,37 @@
+Each step and each reviewer runs with a default agent, model and effort.
+
+The steps are draft, plan, build, review, setup and release. The reviewers are commit-review, the review that roborev runs on each commit; diff-review, which checks a branch's diff against its issues; and pr-review, which checks a pull request's title and body.
+
+Two files hold the defaults. Each one is a JSON object keyed by step or reviewer, such as {"build": {"agent": "codex", "model": "gpt-5", "effort": "high"}}:
+
+  repository  .bot-sessions/defaults.json in the main worktree
+  account     bot-sessions/defaults.json in the account's config folder, such as %AppData% on Windows and ~/.config on Linux
+
+A session or a branch review uses the first of these that applies:
+
+  1. the command's --agent and --agent-args, or review-branch's --reviewer-agent and --reviewer-args
+  2. the issue's last agent, model and effort, when auto mode runs the command without a prompt
+  3. the repository's entry
+  4. the account's entry
+  5. Claude Code without a model or effort flag
+
+An entry applies whole. A repository entry without a model leaves the account's model unused.
+
+roborev's own settings hold commit-review's default: review_agent, review_model and review_reasoning. bot-sessions defaults set commit-review runs roborev config set on the repository's .roborev.toml, or with --account on roborev's global config.
+
+Without a subcommand, defaults prints one line for each step and reviewer.
+
+Usage:
+  bot-sessions defaults
+  bot-sessions defaults [command]
+
+Available Commands:
+  set         write the default of one step or reviewer to the repository's defaults file, or to the account's with --account
+
+Flags:
+  -h, --help   help for defaults
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR
+
+Use "bot-sessions defaults [command] --help" for more information about a command.

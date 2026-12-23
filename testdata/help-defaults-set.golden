@@ -1,0 +1,17 @@
+set writes the agent, model and effort of the step or reviewer NAME: draft, plan, build, review, setup, release, commit-review, diff-review or pr-review. bot-sessions defaults -h describes the files.
+
+For commit-review, set shows the roborev config set commands that it runs and the file that roborev changes, and asks before it runs them. --yes skips the question, and a run without a terminal needs it.
+
+Usage:
+  bot-sessions defaults set NAME
+
+Flags:
+      --account         write the account's file instead of the repository's
+      --agent string    choose claude or codex (default "claude")
+      --effort string   the agent's effort, such as high; without it, the agent's own setting applies
+  -h, --help            help for set
+      --model string    the agent's model, such as opus or gpt-5; without it, the agent's own setting applies
+  -y, --yes             for commit-review, run the roborev commands without asking
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

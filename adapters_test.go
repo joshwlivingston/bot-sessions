@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 )
 
 // adapters names the package that starts each program.
@@ -409,5 +411,28 @@ func TestParallelViolations(t *testing.T) {
 				t.Errorf("violations = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestModelArgs(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		agent, model, effort string
+		want                 []string
+	}{
+		{"claude", "opus", "high", []string{"--model", "opus", "--effort", "high"}},
+		{"claude", "opus", "", []string{"--model", "opus"}},
+		{"claude", "", "", nil},
+		{"codex", "gpt-5", "high", []string{"-m", "gpt-5", "-c", "model_reasoning_effort=high"}},
+		{"codex", "gpt-5", "", []string{"-m", "gpt-5"}},
+		{"codex", "", "", nil},
+	} {
+		a, err := agentIn(agentList(claude.Claude{}), tc.agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := a.ModelArgs(tc.model, tc.effort); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s.ModelArgs(%q, %q) = %q, want %q", tc.agent, tc.model, tc.effort, got, tc.want)
+		}
 	}
 }

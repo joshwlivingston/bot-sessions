@@ -73,6 +73,22 @@ func defaultEnqueueRun(e *env, dir, prompt, label string) (int, error) {
 	return e.roborev.Enqueue(dir, prompt, label, e.reviewerArgs...)
 }
 
+// withReviewerDefault returns a copy of e whose roborev run flags come from
+// the default of name, a branch reviewer, unless the run's --reviewer-agent
+// or --reviewer-args replace it.
+func (e *env) withReviewerDefault(root, name string) (*env, error) {
+	run := *e
+	if e.reviewerSet {
+		return &run, nil
+	}
+	c, err := e.stepDefault(root, name)
+	if err != nil {
+		return nil, err
+	}
+	run.reviewerArgs = e.reviewer().RunArgs(c)
+	return &run, nil
+}
+
 func (e *env) runReviewBranch(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintln(stderr, "usage: bot-sessions review-branch")
@@ -137,13 +153,21 @@ func (e *env) reviewBranch(stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	id, err := e.enqueueRun(e, dir, branchReviewPrompt(pr, branch, texts, base, head, diff), branchReviewRef(head))
+	diffRun, err := e.withReviewerDefault(root, "diff-review")
+	if err != nil {
+		return err
+	}
+	prRun, err := e.withReviewerDefault(root, "pr-review")
+	if err != nil {
+		return err
+	}
+	id, err := e.enqueueRun(diffRun, dir, branchReviewPrompt(pr, branch, texts, base, head, diff), branchReviewRef(head))
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "queued branch review %d of %s at %s against %s\n", id, branch, head[:7], refs(issues))
 	fmt.Fprintf(stdout, "run: roborev wait --job %d\n", id)
-	prID, err := e.enqueueRun(e, dir, prReviewPrompt(pr, branch, texts, rules, base, head, diff), prReviewRef(head))
+	prID, err := e.enqueueRun(prRun, dir, prReviewPrompt(pr, branch, texts, rules, base, head, diff), prReviewRef(head))
 	if err != nil {
 		return err
 	}

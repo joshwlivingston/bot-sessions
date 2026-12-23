@@ -872,3 +872,55 @@ func TestDoctorAutoFiles(t *testing.T) {
 		}
 	})
 }
+
+func TestDoctorDefaultsFiles(t *testing.T) {
+	t.Parallel()
+	doctor := func(t *testing.T, repoText, accountText string) (int, string, string, string) {
+		t.Helper()
+		dir := newRepo(t)
+		e := testEnv(t, dir)
+		if _, err := writeOptIn(dir, claude.Claude{}); err != nil {
+			t.Fatal(err)
+		}
+		account := filepath.Join(t.TempDir(), "defaults.json")
+		e.userDefaultsFile = func() (string, error) { return account, nil }
+		root, err := e.startRoot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo := repoDefaultsFile(root)
+		for path, text := range map[string]string{repo: repoText, account: accountText} {
+			if text != "" {
+				writeDefaultsFile(t, path, text)
+			}
+		}
+		fakeStart(t, e, "linux")
+		e.toolVersion = fakeVersions
+		code, stdout, stderr := runDoctorCode(t, e)
+		if stderr != "" {
+			t.Fatalf("stderr = %q, want empty", stderr)
+		}
+		return code, stdout, repo, account
+	}
+	t.Run("errors", func(t *testing.T) {
+		code, stdout, repo, account := doctor(t, `{"deploy": {"agent": "aider"}}`, `{"build": {"agent": "codex", "effort": "turbo"}}`)
+		for _, want := range []string{
+			"\nfail defaults: " + repo + ":\n  unknown step or reviewer \"deploy\"",
+			"\nfail defaults: " + account + ":\n  build: unknown effort \"turbo\" for codex",
+		} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+			}
+		}
+		if code != 1 || strings.Count(stdout, "fail defaults:") != 2 {
+			t.Errorf("exit code = %d, stdout = %q, want 1 and two failed defaults checks", code, stdout)
+		}
+	})
+	t.Run("valid", func(t *testing.T) {
+		code, stdout, repo, account := doctor(t, `{"build": {"agent": "codex"}}`, `{"plan": {"model": "opus"}}`)
+		want := "\nok   defaults: " + repo + " and " + account + " name only known steps, reviewers, agents and efforts\n"
+		if code != 0 || !strings.Contains(stdout, want) {
+			t.Errorf("exit code = %d, stdout = %q, want 0 and %q", code, stdout, want)
+		}
+	})
+}

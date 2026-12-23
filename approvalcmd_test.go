@@ -144,6 +144,7 @@ func TestApprovalDeclarations(t *testing.T) {
 		"replan":        {HandOff: true},
 		"review":        {HandOff: true},
 		"approve":       {},
+		"defaults":      {},
 		"issue":         {},
 		"merge":         {},
 		"prune":         {},
@@ -717,6 +718,27 @@ func TestApprovalTargetsAutoNextStep(t *testing.T) {
 		if err != nil || len(a.Targets.Steps) != 1 || a.Targets.Auto != tt.want {
 			t.Errorf("bot-sessions 14 with %q: %+v, %v, want Auto %v", tt.names, a, err, tt.want)
 		}
+	}
+}
+
+func TestAutomaticNextStepKeepsTheLastAgent(t *testing.T) {
+	t.Parallel()
+	e, _, _, tabs := buildPlans(t, []int{14}, []int{14})
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	if _, err := e.updateRecord(worktreeOf(t, e, 14), func(r *session.Session) {
+		r.Agent, r.Started = "codex", time.Now().Add(-time.Hour)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writeAuto(t, filepath.Join(e.dir, ".bot-sessions", "auto"), "build")
+	a, err := approval.Describe(e.dir, []string{"14"}, "build", approvalCommands(), e.approvalTargets)
+	if err != nil || !a.Targets.Auto || len(a.Targets.Steps) != 1 || !strings.Contains(a.Targets.Steps[0].Prompt, "--agent codex") {
+		t.Fatalf("bot-sessions 14: %+v, %v, want an automatic build step with codex", a, err)
+	}
+	e.approved, e.autoRun = &a, true
+	var stdout, stderr bytes.Buffer
+	if code := e.run([]string{"14"}, &stdout, &stderr); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], "codex") {
+		t.Fatalf("exit code = %d, tabs %q, stderr:\n%s", code, *tabs, stderr.String())
 	}
 }
 
