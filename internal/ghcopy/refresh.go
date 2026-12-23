@@ -255,9 +255,11 @@ func pastMark(feed, key, mark string) bool {
 
 // scan reads the feed's entries past mark into c, page by page, and
 // returns the new mark. Without collect, as in a fill, it reads only the
-// first page for its mark. A page whose last entry is still new leads to
-// the next page. Without a mark, every entry is new, so a second page sets
-// c.truncated, as does a page past maxPages.
+// first page for its mark. The issues and events feeds are sorted by their
+// key, so a page whose last entry is still new leads to the next page. The
+// runs feed is sorted by creation and keyed by update, so any new entry on
+// a page leads to the next one. Without a mark, every entry is new, so a
+// second page sets c.truncated, as does a page past maxPages.
 func (f Refresher) scan(ctx context.Context, r Repo, feed string, a gh.Answer, mark string, collect bool, c *changes) (string, error) {
 	newMark := mark
 	for page := 1; ; page++ {
@@ -265,12 +267,13 @@ func (f Refresher) scan(ctx context.Context, r Repo, feed string, a gh.Answer, m
 		if err != nil {
 			return "", fmt.Errorf("reading the %s feed: %v", feed, err)
 		}
-		lastPast := false
+		lastPast, anyPast := false, false
 		for _, e := range entries {
 			if compareKeys(e.key, newMark) > 0 {
 				newMark = e.key
 			}
 			lastPast = mark == "" || pastMark(feed, e.key, mark)
+			anyPast = anyPast || lastPast
 			if !lastPast || !collect {
 				continue
 			}
@@ -282,7 +285,11 @@ func (f Refresher) scan(ctx context.Context, r Repo, feed string, a gh.Answer, m
 				c.shas[e.sha] = true
 			}
 		}
-		if !collect || !lastPast || a.Next == "" {
+		more := lastPast
+		if feed == RunsFeed {
+			more = anyPast
+		}
+		if !collect || !more || a.Next == "" {
 			return newMark, nil
 		}
 		if mark == "" || page >= maxPages {

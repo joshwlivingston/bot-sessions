@@ -444,3 +444,53 @@ func TestGoneReferenceStaysUnread(t *testing.T) {
 		t.Errorf("second pass read %v and moved the generation from %d to %d", h.reads, before, after)
 	}
 }
+
+// page sets the answer to url with etag: 200 with body, and a next link
+// when next is set.
+func (h *hub) page(url, etag, body, next string) {
+	answer := "HTTP/2.0 200 OK\r\nEtag: p\r\n"
+	if next != "" {
+		answer += "Link: <" + next + ">; rel=\"next\"\r\n"
+	}
+	h.answers[url+"|"+etag] = answer + "\r\n" + body
+	h.feed(lib, IssuesFeed, "e1", "", "")
+}
+
+func TestIssuesFeedStopsAtPageWithOldEntries(t *testing.T) {
+	h := filledHub(t)
+	h.quiet(lib, false)
+	h.feed(app, EventsFeed, "e1", "", "")
+	h.feed(app, RunsFeed, "e1", "", "")
+	h.feed(app, IssuesFeed, "e1", `[{"number":2,"updated_at":"2026-01-01T00:00:00Z"}]`, "e2")
+	h.pass()
+	h.reads = nil
+	os.Remove(h.file + ".log")
+	h.page(feedURL(app, IssuesFeed), "e2", `[{"number":1,"updated_at":"2026-01-01T00:05:00Z"},{"number":2,"updated_at":"2025-12-31T00:00:00Z"}]`, "https://api.github.com/issues2")
+	h.pass()
+	if want := []string{"o/app:1"}; !reflect.DeepEqual(h.reads, want) {
+		t.Errorf("reads = %v, want %v", h.reads, want)
+	}
+	for _, req := range h.requests() {
+		if strings.HasPrefix(req, "https://api.github.com/issues2") {
+			t.Errorf("requested the second page: %s", req)
+		}
+	}
+}
+
+func TestRunsFeedReadsPageAfterOldEntry(t *testing.T) {
+	h := filledHub(t)
+	h.quiet(lib, false)
+	h.feed(app, IssuesFeed, "e1", "", "")
+	h.feed(app, EventsFeed, "e1", "", "")
+	h.feed(app, RunsFeed, "e1", `{"workflow_runs":[{"head_sha":"sha0","updated_at":"2026-01-01T00:00:00Z"}]}`, "e2")
+	h.pass()
+	h.reads = nil
+	// The first page's last run is older than the mark, and a rerun of an
+	// older run on the second page is newer.
+	h.page(feedURL(app, RunsFeed), "e2", `{"workflow_runs":[{"head_sha":"sha0","updated_at":"2026-01-01T00:01:00Z"},{"head_sha":"old","updated_at":"2025-12-01T00:00:00Z"}]}`, "https://api.github.com/runs2")
+	h.page("https://api.github.com/runs2", "", `{"workflow_runs":[{"head_sha":"sha6","updated_at":"2026-01-01T00:02:00Z"}]}`, "")
+	h.pass()
+	if want := []string{"o/app:6"}; !reflect.DeepEqual(h.reads, want) {
+		t.Errorf("reads = %v, want %v", h.reads, want)
+	}
+}
