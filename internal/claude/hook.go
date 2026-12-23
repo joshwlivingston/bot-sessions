@@ -37,19 +37,6 @@ func (Claude) WriteDecision(w io.Writer, _ agent.ToolUse, d agent.Decision) int 
 	return 0
 }
 
-// ReadStop reads the Stop hook's input and returns its working directory.
-// Empty input yields "".
-func (Claude) ReadStop(r io.Reader) (cwd string, err error) {
-	var input struct {
-		Cwd string `json:"cwd"`
-	}
-	data, err := io.ReadAll(r)
-	if err == nil && len(data) > 0 {
-		err = json.Unmarshal(data, &input)
-	}
-	return input.Cwd, err
-}
-
 // ReadTurnEvent reads a Stop or UserPromptSubmit hook's input.
 func (Claude) ReadTurnEvent(r io.Reader) (agent.TurnEvent, error) {
 	var in struct {
