@@ -2111,11 +2111,16 @@ func TestStatusNoticesStoppedRefresh(t *testing.T) {
 func TestStatusNamesRepositoryFromCopy(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, url, want string
+		name, url string
+		hosts     []string
+		// want is the row's title, or the error when the row is missing.
+		want string
 	}{
-		{"SSH alias", "git@github-work:o/r.git", "github.com/o/r"},
-		{"same host first", "git@ghe.example.com:o/r.git", "ghe.example.com/o/r"},
-		{"ssh.github.com", "ssh://git@ssh.github.com:443/o/r.git", "github.com/o/r"},
+		{"SSH alias", "git@github-work:o/r.git", []string{"github.com"}, "github.com/o/r"},
+		{"same host first", "git@ghe.example.com:o/r.git", []string{"github.com", "ghe.example.com"}, "ghe.example.com/o/r"},
+		{"ssh.github.com", "ssh://git@ssh.github.com:443/o/r.git", []string{"github.com", "ghe.example.com"}, "github.com/o/r"},
+		{"alias with two hosts", "git@github-work:o/r.git", []string{"github.com", "ghe.example.com"},
+			"bot-sessions status: the local copy holds o/r on ghe.example.com and github.com, and the origin remote's host github-work is none of them; set the remote's URL to one of them\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -2124,11 +2129,19 @@ func TestStatusNamesRepositoryFromCopy(t *testing.T) {
 				t.Errorf("resolved %s with ssh", alias)
 				return alias
 			}
-			for _, host := range []string{"github.com", "ghe.example.com"} {
+			for _, host := range tc.hosts {
 				fillCopy(t, e, ghcopy.Repo{Host: host, Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN", Title: host + "/o/r", Labels: []string{gh.ReadyLabel}})
 			}
-			if got, want := statusLine(t, runStatusOK(t, e), 1), "#1 unplanned "+tc.want; got != want {
-				t.Errorf("row = %q, want %q", got, want)
+			var stdout, stderr bytes.Buffer
+			code := e.run([]string{"status"}, &stdout, &stderr)
+			if strings.HasPrefix(tc.want, "bot-sessions") {
+				if code != 1 || stderr.String() != tc.want {
+					t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr.String(), tc.want)
+				}
+				return
+			}
+			if got, want := statusLine(t, stdout.String(), 1), "#1 unplanned "+tc.want; code != 0 || got != want {
+				t.Errorf("exit code = %d, row = %q, want 0 and %q", code, got, want)
 			}
 		})
 	}

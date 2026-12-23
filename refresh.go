@@ -168,17 +168,23 @@ func (e *env) openCopy() (*ghcopy.DB, error) {
 // local copy spells it.
 func (e *env) cloneRepo(root, remote string) (ghcopy.Repo, error) {
 	if e.localOnly {
-		return e.copiedRepo(root, remote)
+		db, err := e.openCopy()
+		if err != nil {
+			return ghcopy.Repo{}, err
+		}
+		defer db.Close()
+		return copiedRepo(db, root, remote)
 	}
 	host, repo, err := e.ghRepo(e, root, remote)
 	return ghcopy.Repo{Host: host, Name: strings.TrimPrefix(repo, host+"/")}, err
 }
 
 // copiedRepo names the clone's remote's repository from the local copy's
-// rows, without git or ssh. An SSH host can be an alias from the SSH config,
-// so a row with the same owner/name and another host still counts. A row on
-// the URL's own host comes first.
-func (e *env) copiedRepo(root, remote string) (ghcopy.Repo, error) {
+// rows in db, without git or ssh. A row on the URL's own host comes first.
+// An SSH host can be an alias from the SSH config, so a single row with the
+// same owner/name on another host counts too. Rows on several other hosts
+// leave the repository unknown.
+func copiedRepo(db *ghcopy.DB, root, remote string) (ghcopy.Repo, error) {
 	raw, err := git.FilesRemoteURL(root, remote)
 	if err != nil {
 		return ghcopy.Repo{}, err
@@ -191,16 +197,11 @@ func (e *env) copiedRepo(root, remote string) (ghcopy.Repo, error) {
 	if host == "ssh.github.com" {
 		host = "github.com"
 	}
-	db, err := e.openCopy()
-	if err != nil {
-		return ghcopy.Repo{}, err
-	}
-	defer db.Close()
 	repos, err := db.Repos()
 	if err != nil {
 		return ghcopy.Repo{}, err
 	}
-	var found *ghcopy.Repo
+	var others []ghcopy.Repo
 	for _, s := range repos {
 		if !strings.EqualFold(s.Name, nwo) {
 			continue
@@ -208,14 +209,19 @@ func (e *env) copiedRepo(root, remote string) (ghcopy.Repo, error) {
 		if strings.EqualFold(s.Host, host) {
 			return s.Repo, nil
 		}
-		if found == nil {
-			found = &s.Repo
-		}
+		others = append(others, s.Repo)
 	}
-	if found == nil {
+	switch len(others) {
+	case 0:
 		return ghcopy.Repo{}, fmt.Errorf("the local copy lacks %s; run bot-sessions refresh", nwo)
+	case 1:
+		return others[0], nil
 	}
-	return *found, nil
+	var hosts []string
+	for _, r := range others {
+		hosts = append(hosts, r.Host)
+	}
+	return ghcopy.Repo{}, fmt.Errorf("the local copy holds %s on %s, and the %s remote's host %s is none of them; set the remote's URL to one of them", nwo, strings.Join(hosts, " and "), remote, host)
 }
 
 // refresherRunning reports whether a background refresh holds the lock.
@@ -463,12 +469,13 @@ func localCopy(e *env, root, remote string) (*ghcopy.DB, ghcopy.Repo, error) {
 // on e writes a notice when the background refresh is stopped. The caller
 // closes the copy.
 func readOnlyCopy(e *env, root, remote string) (*ghcopy.DB, ghcopy.Repo, error) {
-	r, err := e.cloneRepo(root, remote)
-	if err != nil {
-		return nil, r, err
-	}
 	db, err := e.openCopy()
 	if err != nil {
+		return nil, ghcopy.Repo{}, err
+	}
+	r, err := copiedRepo(db, root, remote)
+	if err != nil {
+		db.Close()
 		return nil, r, err
 	}
 	filled, err := db.Filled(r)
