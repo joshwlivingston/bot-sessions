@@ -62,6 +62,9 @@ type env struct {
 	approved    *approval.Action
 	liveSession bool
 	liveMode    string
+	// liveWorktree is the worktree of the live session that bot-sessions
+	// runs in, as its broker reports it.
+	liveWorktree string
 	// dir is the folder that the commands run in, after the -C options. It
 	// is absolute.
 	dir string

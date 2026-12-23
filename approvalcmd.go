@@ -380,7 +380,7 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 		return err
 	}
 	a, mode := r.Action, r.Mode
-	e.liveSession, e.liveMode, e.approved = live, mode, a
+	e.liveSession, e.liveMode, e.liveWorktree, e.approved = live, mode, r.Worktree, a
 	if a == nil {
 		return nil
 	}
