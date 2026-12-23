@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 )
 
@@ -139,6 +140,10 @@ func testEnv(t *testing.T, dir string) *env {
 	// that needs a pull request sets its own lookup.
 	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return nil, nil }
 	e.rangePRs = func(*env, int, int) ([]int, error) { return nil, nil }
+	// Each branch lacks a pull request. The test repositories' origin is a
+	// local folder, which remoteGitHubRepo can't read. A test that needs a
+	// pull request sets its own lookup.
+	e.listBranchPRs = func(*env, string, string, string) ([]gh.BranchPR, error) { return nil, nil }
 	// Every issue is open, unless a test sets its own lookup.
 	e.fetchIssueStates = func(*env, string, string, []int) (map[int]string, error) { return map[int]string{}, nil }
 	// Every issue has gh.ReadyLabel, unless a test sets its own lookup.

@@ -1558,11 +1558,11 @@ func TestDraftSessionOutsideARepositoryNamesThePrompt(t *testing.T) {
 
 func TestDraftSessionRunsApprovalAndRulesWithoutReviewGate(t *testing.T) {
 	args, _, _ := draftSession(t, "p")
-	if len(args) != 6 || args[0] != "--settings" {
-		t.Fatalf("args = %q, want --settings JSON first", args)
+	if len(args) != 8 || args[0] != "--mcp-config" || args[2] != "--settings" {
+		t.Fatalf("args = %q, want --mcp-config JSON, then --settings JSON", args)
 	}
 	var s sessionHooks
-	if err := json.Unmarshal([]byte(args[1]), &s); err != nil {
+	if err := json.Unmarshal([]byte(args[3]), &s); err != nil {
 		t.Fatal(err)
 	}
 	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" approval" {
@@ -1581,11 +1581,11 @@ func TestSessionWithoutModeRunsApprovalAndRulesWithoutReviewGate(t *testing.T) {
 	if mode != "" {
 		t.Errorf("%s = %q, want it empty", modeEnv, mode)
 	}
-	if len(args) != 5 || args[0] != "--settings" {
-		t.Fatalf("args = %q, want --settings JSON first", args)
+	if len(args) != 7 || args[0] != "--mcp-config" || args[2] != "--settings" {
+		t.Fatalf("args = %q, want --mcp-config JSON, then --settings JSON", args)
 	}
 	var s sessionHooks
-	if err := json.Unmarshal([]byte(args[1]), &s); err != nil {
+	if err := json.Unmarshal([]byte(args[3]), &s); err != nil {
 		t.Fatal(err)
 	}
 	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" approval" {
@@ -1665,12 +1665,12 @@ func TestSetupSessionDeniesFileToolsAndRunsApproval(t *testing.T) {
 	if got := readFile(t, file+".mode"); got != "setup" {
 		t.Errorf("%s = %q, want setup", modeEnv, got)
 	}
-	want := []string{"--disallowedTools", "Edit", "Write", "NotebookEdit", "--settings"}
-	if len(args) != 7 || !slices.Equal(args[:5], want) || args[6] != "the prompt" {
-		t.Fatalf("args = %q, want %q, the settings JSON, then the prompt", args, want)
+	want := []string{"--disallowedTools", "Edit", "Write", "NotebookEdit", "--mcp-config"}
+	if len(args) != 9 || !slices.Equal(args[:5], want) || args[6] != "--settings" || args[8] != "the prompt" {
+		t.Fatalf("args = %q, want %q, the MCP JSON, --settings, the settings JSON, then the prompt", args, want)
 	}
 	var s sessionHooks
-	if err := json.Unmarshal([]byte(args[5]), &s); err != nil {
+	if err := json.Unmarshal([]byte(args[7]), &s); err != nil {
 		t.Fatal(err)
 	}
 	if g := s.Hooks["PreToolUse"]; len(g) != 1 || !strings.HasSuffix(g[0].Hooks[0].Command, " approval") {

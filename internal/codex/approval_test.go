@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -13,6 +14,15 @@ func TestApprovalHooks(t *testing.T) {
 	want := `{type="mcp_tool",server="server",tool="check",input={input="${tool_input}"},onFailure="block"}`
 	if len(hooks) != 1 || hooks[0].Event != "PreToolUse" || hooks[0].Matcher != `\Amcp__server__run\z` || hooks[0].Tool != "check" || hooks[0].Definition != want {
 		t.Errorf("hooks = %+v, want one PreToolUse hook on the run tool with %s", hooks, want)
+	}
+}
+
+func TestSessionStartOutput(t *testing.T) {
+	t.Parallel()
+	got := SessionStartOutput("rules")
+	want := map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "SessionStart", "additionalContext": "rules"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("SessionStartOutput = %v, want %v", got, want)
 	}
 }
 

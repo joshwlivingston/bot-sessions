@@ -76,9 +76,13 @@ func TestMain(m *testing.M) {
 	case "main":
 		// The test binary runs as bot-sessions, and as a Claude Code that
 		// sleeps when its first argument is sleep. A session puts
-		// --settings <json> before the arguments it passes on. A check
-		// for sleep anywhere would match the wrapper's own arguments.
+		// --mcp-config <json> and --settings <json> before the arguments
+		// it passes on. A check for sleep anywhere would match the
+		// wrapper's own arguments.
 		args := os.Args[1:]
+		if len(args) > 2 && args[0] == "--mcp-config" {
+			args = args[2:]
+		}
 		if len(args) > 2 && args[0] == "--settings" {
 			args = args[2:]
 		}
@@ -92,9 +96,9 @@ func TestMain(m *testing.M) {
 	case "claude-copy", "claude-closing", "claude-dirty":
 		os.Exit(fakeClaude(os.Getenv("BOT_SESSIONS_HELPER"), os.Args[1:]))
 	case "claude-handoff":
-		// The wrapper runs Claude Code with --settings first. Any other
+		// The wrapper runs Claude Code with --mcp-config first. Any other
 		// call runs bot-sessions, such as the next command.
-		if len(os.Args) < 2 || os.Args[1] != "--settings" {
+		if len(os.Args) < 2 || os.Args[1] != "--mcp-config" {
 			// fail-next stands in for a next command that warns, then
 			// fails before its tab opens.
 			if slices.Contains(os.Args, "fail-next") {
@@ -113,10 +117,10 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(fakeHandOff())
 	case "claude-draft-handoff":
-		// The wrapper runs Claude Code with --settings first. Any other
-		// call runs bot-sessions. plan writes its arguments to the file
+		// The wrapper runs Claude Code with --mcp-config first and
+		// --settings next. Any other call runs bot-sessions. plan writes its arguments to the file
 		// that BOT_SESSIONS_CALLS names, and every other command runs.
-		if len(os.Args) < 3 || os.Args[1] != "--settings" {
+		if len(os.Args) < 5 || os.Args[1] != "--mcp-config" || os.Args[3] != "--settings" {
 			if slices.Contains(os.Args, "plan") {
 				data, _ := json.Marshal(os.Args[1:])
 				if err := os.WriteFile(os.Getenv("BOT_SESSIONS_CALLS"), data, 0o644); err != nil {
@@ -127,7 +131,7 @@ func TestMain(m *testing.M) {
 			}
 			os.Exit(runMain())
 		}
-		os.Exit(fakeDraftHandOff(os.Args[2]))
+		os.Exit(fakeDraftHandOff(os.Args[4]))
 	case "codex-args", "claude-args":
 		if os.Getenv(runner.AgentEnv) != "" {
 			wd, err := os.Getwd()

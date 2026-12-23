@@ -1039,6 +1039,17 @@ func TestStatusNumbers(t *testing.T) {
 func TestStatusAuto(t *testing.T) {
 	t.Parallel()
 	e := setNumbersRepo(t)
+	// Each run of status reads the fake's one page again.
+	first, page := e.gh.GraphQL, []byte(nil)
+	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+		if page == nil {
+			var err error
+			if page, err = first(ctx, host, repo, query, vars); err != nil {
+				return nil, err
+			}
+		}
+		return page, nil
+	}
 	args := [][]string{{}, {"3"}, {"21"}, {"--md", "21"}}
 	var without []string
 	for _, a := range args {

@@ -819,7 +819,7 @@ func TestApprovedQueueAddsIssues(t *testing.T) {
 	if code, _, stderr := runQueueCode(e, "61", "50"); code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if got, want := loadQueue(t, e).Issues, []int{61, 52}; !slices.Equal(got, want) {
+	if got, want := loadQueue(t, e).Issues, []int{52, 61}; !slices.Equal(got, want) {
 		t.Errorf("queue = %v, want %v", got, want)
 	}
 	approve("50")
@@ -845,7 +845,7 @@ func TestApprovedQueueAll(t *testing.T) {
 	if code != 0 || !strings.Contains(stdout, "#40 is blocked by #38\n#41 has open sub-issues: #42\n") {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
-	if got, want := queuedIssues(t, e), []int{40, 41}; !slices.Equal(got, want) {
+	if got, want := queuedIssues(t, e), []int{40, 41, 52}; !slices.Equal(got, want) {
 		t.Errorf("queue = %v, want %v", got, want)
 	}
 	e = newQueueEnv(t)

@@ -356,7 +356,7 @@ func TestReviewGateBranchChecksPR(t *testing.T) {
 			h.Checks = append(h.Checks, gh.Check{Name: "check (windows-latest)", Status: "COMPLETED", Conclusion: "FAILURE", URL: "https://github.com/o/r/actions/runs/77/job/8"})
 		}, reason: []string{
 			"- CI checks on HEAD HEADSHA failed: check (windows-latest). Read each failure at `gh run view 77 --repo <owner>/<repo> --log-failed`. Fix each failure in new commits, and after each commit review is closed, ",
-			"run `bot-sessions -C MAIN submit 14`, then show `bot-sessions -C MAIN restart 14 --reason \"<what was fixed>\"`",
+			"run `bot-sessions -C MAIN submit 14` with the run tool of the bot-sessions MCP server, then show `bot-sessions -C MAIN restart 14 --reason \"<what was fixed>\"`",
 		}},
 		{name: "failed outside Actions", change: func(h *gh.Head) {
 			h.Checks = append(h.Checks, gh.Check{Name: "ci/external", State: "ERROR"})

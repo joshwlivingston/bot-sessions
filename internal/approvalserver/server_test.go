@@ -278,7 +278,7 @@ func TestCheckTool(t *testing.T) {
 		f := newFixture(t, "build")
 		f.server.Resolve = func(string, []string) (approval.Targets, error) { return approval.Targets{Auto: true}, nil }
 		cs := f.connect(t)
-		submit := approval.Call{Dir: root, Args: []string{"submit", "3"}}
+		submit := approval.Call{Dir: root, Command: "bot-sessions submit 3"}
 		if d, reason := check(t, f, cs, submit, false); d != "deny" || !strings.HasPrefix(reason, chatcheck.DenyUnshown) {
 			t.Errorf("before show: %s %q, want the unshown denial", d, reason)
 		}
@@ -355,7 +355,7 @@ func TestApprovedHash(t *testing.T) {
 	f := newFixture(t, "build")
 	f.server.Ask = Approved
 	cs := f.connect(t)
-	in := approval.Call{Dir: dir, Command: "bot-sessions merge 4"}
+	in := approval.Call{Dir: dir, Command: "bot-sessions merge 4", Args: []string{"merge", "4"}}
 	a, err := approval.DescribeCall(in, "build", testCommands, nil)
 	if err != nil {
 		t.Fatal(err)
