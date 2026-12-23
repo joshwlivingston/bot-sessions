@@ -69,9 +69,10 @@ var valueFlags = []string{
 	"--recover", "--name", "-n", "--branch-repo", "--color", "--description", "-d",
 }
 
-// switches lists the short flags that are switches in one pr command and
-// take a value in others.
+// switches lists the flags that are switches in one command and take a
+// value in others.
 var switches = map[string][]string{
+	"issue develop": {"-c", "-l"},
 	"pr create": {"-d", "-f"},
 	"pr merge":  {"-d", "-m", "-r", "-s"},
 	"pr close":  {"-d"},
@@ -152,6 +153,10 @@ func ParseWrite(args []string, envRepo string) Write {
 		return w
 	}
 	for _, f := range flags {
+		if sub == "develop" {
+			// develop sends no text, and its -b names the base branch.
+			break
+		}
 		switch f.name {
 		case "--title", "-t", "--subject":
 			w.Titles = append(w.Titles, f.value)
@@ -209,7 +214,8 @@ type flag struct {
 
 // parseAPI names what gh api writes. A request is a read when it names GET,
 // or when it names no method and sends no field or input. A graphql request
-// is a write when its query holds a mutation.
+// is a write when its query holds a mutation, or when gh reads the query
+// from a file or from --input.
 func parseAPI(w Write, flags []flag, positional []string) Write {
 	endpoint := ""
 	if len(positional) > 0 {
@@ -217,7 +223,7 @@ func parseAPI(w Write, flags []flag, positional []string) Write {
 	}
 	method, sends := "", false
 	// A query from a file or from --input can hold a mutation.
-	query, queryFile := "", false
+	query, queryFile, input := "", false, false
 	for _, f := range flags {
 		switch f.name {
 		case "--method", "-X":
@@ -235,12 +241,12 @@ func parseAPI(w Write, flags []flag, positional []string) Write {
 				w.Bodies = append(w.Bodies, f.value)
 			}
 		case "--input":
-			sends, queryFile = true, true
+			sends, input = true, true
 			w.Files = append(w.Files, FileArg{Flag: f.name, Path: f.value, Prefix: f.prefix, Index: f.index})
 		}
 	}
 	if endpoint == "graphql" {
-		w.IsWrite = queryFile || mutation.MatchString(query)
+		w.IsWrite = input || queryFile || mutation.MatchString(query)
 	} else {
 		w.IsWrite = method != "" && method != "GET" || method == "" && sends
 	}
