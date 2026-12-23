@@ -1,5 +1,0 @@
-fail codex sandbox: Codex runs an untrusted project read-only.
-     -> File:   <codex-home>/config.toml
-     -> Fix:    Add these lines:
-                  [projects.'<repo>']
-                  trust_level = "trusted"

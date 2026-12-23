@@ -1,4 +1,8 @@
 bot-sessions: unknown command "x" for "bot-sessions"
+
+Did you mean this?
+	gh
+
 Usage:
   bot-sessions [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)
   bot-sessions [command]

@@ -175,7 +175,12 @@ func TestStatusClosedIssueSession(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			setRepo(t, e, []gh.Issue{issue(9)}, nil)
+			// Each status run loads the repository.
+			fakeStatusTools(t, e)
+			stubGhRepo(t, e)
+			e.loadRepo = func(*env, context.Context, string, string) (gh.Repo, error) {
+				return gh.Repo{Name: "o/r", Issues: []gh.Issue{issue(9)}}, nil
+			}
 			closedCalls := 0
 			e.fetchClosedIssues = func(_ *env, _, _ string, numbers []int) ([]gh.Issue, error) {
 				closedCalls++
