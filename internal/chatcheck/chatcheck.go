@@ -18,7 +18,7 @@ const DenyUnshown = "The run tool blocked this command, because bot-sessions sho
 
 // DenyUnknown is the hook's message when a write's title or body is one that
 // the hook can't read, so neither the chat nor the prompt can show it.
-const DenyUnknown = "bot-sessions approval blocked this write, because it can't read the write's title or body, and the permission prompt must show the full text. A Missing entry with a which clause names text that bot-sessions can't read."
+const DenyUnknown = "bot-sessions approval blocked this write, because it can't read the write's title or body, and the permission prompt must show the full text. bot-sessions can't read a title or body that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write the body to a file first: in Bash with a quoted here-document, or in PowerShell with an @'...'@ here-string piped to Set-Content."
 
 // Unshown returns "" when shown reports each of drafts that holds a title,
 // body or plan. Otherwise it returns the denial: DenyUnshown, then the
