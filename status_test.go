@@ -813,6 +813,16 @@ func TestStatusWrapsLongStates(t *testing.T) {
 	assertGolden(t, "status-wrapped-state", runStatusOK(t, e))
 }
 
+func TestStatusWrapsCrossRepositoryBlockerWhole(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	blocked := issue(9, blockedBy(ref(1, "OPEN"), refIn("joshwlivingston/revserv-books", 60, "OPEN")))
+	blocked.Title = "Show each blocker in another repository on one line"
+	setRepo(t, e, []gh.Issue{issue(1), blocked}, nil)
+	setTermWidth(t, e, 70)
+	assertGolden(t, "status-wrapped-cross-repo", runStatusOK(t, e))
+}
+
 func TestStatusKeepsLongStateWholeWhenRowsFit(t *testing.T) {
 	t.Parallel()
 	e := setLongStateRepo(t)
