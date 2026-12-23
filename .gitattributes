@@ -2,3 +2,4 @@
 **/testdata/*.golden -text
 # Embedded files are written and compared as is, whatever the checkout's line endings.
 rules/** text eol=lf
+setupprompt.md text eol=lf

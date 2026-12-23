@@ -58,6 +58,7 @@ Available Commands:
   rules         print one topic of the shared rules, filled in for the current repository
   sessions      show each session that bot-sessions opened, its issue's state and its process
   setup         open a session that checks this repository before it adopts bot-sessions
+  show          show the title and body that a protected command sends, or the plan that it approves, and mark them as shown
   status        show which open issues are building, ready, blocked or not ready
   submit        push each issue's branch, and open or update its pull request from the session's draft
   test          run a repository's tests on a branch or commit
