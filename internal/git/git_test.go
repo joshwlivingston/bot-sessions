@@ -532,6 +532,15 @@ func TestFilesMatchGit(t *testing.T) {
 		mustGit(t, bare, "worktree", "add", "-q", filepath.Join(root, "main"), "main")
 		checkFiles(t, bare)
 	})
+	t.Run("symbolic link", func(t *testing.T) {
+		t.Parallel()
+		dir := commitRepo(t)
+		link := filepath.Join(resolvedTempDir(t), "link")
+		if err := os.Symlink(dir, link); err != nil {
+			t.Skip(err)
+		}
+		checkFiles(t, link)
+	})
 	t.Run("outside", func(t *testing.T) {
 		t.Parallel()
 		if _, err := FilesWorktreePaths(t.TempDir()); err == nil || err.Error() != "not inside a Git repository" {
