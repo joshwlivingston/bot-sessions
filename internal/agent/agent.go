@@ -186,9 +186,10 @@ type Launch struct {
 	// DraftFolders lists the folders that the session writes its drafts
 	// to, such as issue bodies and plans.
 	DraftFolders []string
-	// Env lists the NAME=value entries that the agent and its shell
-	// commands get on top of the wrapper's environment, such as the gh
-	// shim's PATH.
+	// Env lists the NAME=value entries, such as the gh shim's PATH, that
+	// the wrapper adds to the agent's environment. A Codex thread in the
+	// shared server gets them in its shell commands' variables, because
+	// the server lacks the wrapper's environment.
 	Env []string
 }
 
