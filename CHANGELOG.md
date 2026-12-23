@@ -6,7 +6,7 @@
 
 - `bot-sessions N` runs issue N's next workflow step, and `bot-sessions continue` is gone ([#502](https://github.com/joshwlivingston/bot-sessions/issues/502)).
 - `bot-sessions issue` files an issue, and `bot-sessions draft` opens the draft session. `bot-sessions issue create` and `bot-sessions issue draft` are gone ([#565](https://github.com/joshwlivingston/bot-sessions/issues/565)).
-- A workflow runs in Claude Code or Codex CLI, and `review-branch` chooses the agent for both roborev reviews, separately from the workflow's agent. `--claude-args` and `--roborev-args` are gone ([#577](https://github.com/joshwlivingston/bot-sessions/issues/577)).
+- A workflow runs in Claude Code or Codex CLI, and each session keeps the workflow's agent. `--claude-args` and `--roborev-args` are gone ([#577](https://github.com/joshwlivingston/bot-sessions/issues/577)).
 - A build starts only from the plan that `bot-sessions render-plan N` rendered from `plans/N.json`, and refuses a hand-written or edited `plans/N.draft.md` ([#613](https://github.com/joshwlivingston/bot-sessions/issues/613)).
 - bot-sessions calls Claude Code and Codex CLI agents. `--agent` chooses the agent, `--agent-args` passes its flags, and `review-branch --reviewer-agent` chooses roborev's reviewer ([#629](https://github.com/joshwlivingston/bot-sessions/issues/629)).
 - A session runs each protected bot-sessions command through the bot-sessions MCP server's run tool, and the approval prompt asks only before those calls. A protected command run from a session's shell refuses and names the run tool ([#681](https://github.com/joshwlivingston/bot-sessions/issues/681)).
@@ -47,7 +47,7 @@
 - Only people with write access to a repository choose the issues that sessions work on, by adding the `bot-sessions` label. Sessions quote text from anyone else as data ([#206](https://github.com/joshwlivingston/bot-sessions/issues/206)).
 - Each bot-sessions command declares whether it runs without approval, and the run tool reads that declaration ([#501](https://github.com/joshwlivingston/bot-sessions/issues/501)).
 - A plan, build or review session ends itself with `bot-sessions end N` after its issue is closed ([#533](https://github.com/joshwlivingston/bot-sessions/issues/533)).
-- A draft session that hands off to `bot-sessions plan N` closes after its last turn, and the plan session starts without a step from the maintainer ([#539](https://github.com/joshwlivingston/bot-sessions/issues/539)).
+- A draft session that hands off to `bot-sessions plan N` closes after its last turn, and the plan session starts without waiting for the maintainer to exit the draft session ([#539](https://github.com/joshwlivingston/bot-sessions/issues/539)).
 - The run tool denies a command that sends a title or body while the chat lacks it, and asks the agent to show the draft ([#540](https://github.com/joshwlivingston/bot-sessions/issues/540)).
 - `bot-sessions status` and the plan stale check share one check, which finds each change that an outside author makes to an issue ([#546](https://github.com/joshwlivingston/bot-sessions/issues/546)).
 - `bot-sessions merge` requires both branch reviews, of the diff and of the pull request's title and body, to be done and closed ([#554](https://github.com/joshwlivingston/bot-sessions/issues/554)).
