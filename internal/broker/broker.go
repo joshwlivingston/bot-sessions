@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
@@ -386,8 +387,13 @@ func dialDirect(agents []agent.Agent, chain []runner.Process, r Request) (net.Co
 	}
 	ag := chain[i]
 	c, peer, err := runner.Dial(DirectKey(ag))
-	if err != nil {
+	// A busy pipe or an unidentified listener is a broker that can still
+	// refuse.
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
 		return nil, Response{}, errNoDirect
+	}
+	if err != nil {
+		return nil, Response{}, ErrApproval
 	}
 	up, _ := runner.Ancestry(peer.PID)
 	var reply Response
