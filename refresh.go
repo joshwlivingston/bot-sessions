@@ -66,6 +66,13 @@ const (
 	refreshLock = "refresh.lock"
 )
 
+// A starting background refresh tries the lock lockTries times, lockRetry
+// apart, before it decides that another refresh holds it.
+const (
+	lockTries = 5
+	lockRetry = 50 * time.Millisecond
+)
+
 type refreshOptions struct {
 	stop, log, poll bool
 	interval        time.Duration
@@ -259,9 +266,17 @@ func (e *env) refreshLoop(stdout, stderr io.Writer) int {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fail(err)
 	}
-	unlock, busy, err := tryLock(path)
-	if err != nil {
-		return fail(err)
+	// Each read and doctor take the lock for a moment to see whether a
+	// refresh runs, so a lock taken now may free itself at once.
+	var unlock func()
+	busy := true
+	for try := 0; busy && try < lockTries; try++ {
+		if try > 0 {
+			time.Sleep(lockRetry)
+		}
+		if unlock, busy, err = tryLock(path); err != nil {
+			return fail(err)
+		}
 	}
 	if busy {
 		fmt.Fprintln(stdout, "another background refresh runs; this one exits")

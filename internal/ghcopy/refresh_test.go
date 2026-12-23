@@ -349,8 +349,8 @@ func TestFailedRepositoryKeepsRowsAndPassGoesOn(t *testing.T) {
 		t.Fatalf("Pass error = %v", err)
 	}
 	s, _, _ := h.f.DB.State(app)
-	if s.Error == "" || !strings.Contains(s.Error, "HTTP 502") {
-		t.Errorf("app's error = %q", s.Error)
+	if s.Error != "gh api graphql: HTTP 502" {
+		t.Errorf("app's error = %q, want the failure without the repository", s.Error)
 	}
 	if got := h.state(app, 2); got != "OPEN" {
 		t.Errorf("app#2 = %s, want kept", got)

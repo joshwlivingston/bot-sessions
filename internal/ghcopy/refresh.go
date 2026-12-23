@@ -69,17 +69,18 @@ func (f Refresher) Pass(ctx context.Context) error {
 }
 
 // Repo refreshes r. A failure saves r's error, keeps its rows and ETags,
-// and returns the error named with r.
+// and returns the error named with r. The saved error leaves out r, which
+// its row already names.
 func (f Refresher) Repo(ctx context.Context, r Repo) error {
 	err := f.refresh(ctx, r)
 	if err == nil {
 		return nil
 	}
-	err = fmt.Errorf("refreshing %s: %v", r, err)
+	named := fmt.Errorf("refreshing %s: %v", r, err)
 	if serr := f.DB.SetError(r, err.Error()); serr != nil {
-		return errors.Join(err, serr)
+		return errors.Join(named, serr)
 	}
-	return err
+	return named
 }
 
 // FetchError is GitHub's failure to answer a read, as opposed to the copy's
