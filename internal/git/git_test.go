@@ -3,6 +3,7 @@ package git
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -411,5 +412,126 @@ func TestVersion(t *testing.T) {
 	}}
 	if info, err := failing.Version(); err == nil || info.Line != "" {
 		t.Errorf("Version() when git fails = %+v, %v, want an error and no line", info, err)
+	}
+}
+
+// resolvedTempDir is a new temp folder, spelled as git prints it.
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// checkFiles compares each Files function with the git command that it
+// replaces, in dir.
+func checkFiles(t *testing.T, dir string) {
+	t.Helper()
+	g := Git{}
+	wantPaths, wantErr := g.WorktreePaths(dir)
+	gotPaths, gotErr := FilesWorktreePaths(dir)
+	if !slices.Equal(gotPaths, wantPaths) || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
+		t.Errorf("FilesWorktreePaths(%s) = %q, %v, want %q, %v", dir, gotPaths, gotErr, wantPaths, wantErr)
+	}
+	wantCommon, wantErr := g.CommonDir(dir)
+	gotCommon, gotErr := FilesCommonDir(dir)
+	if gotCommon != wantCommon || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
+		t.Errorf("FilesCommonDir(%s) = %q, %v, want %q, %v", dir, gotCommon, gotErr, wantCommon, wantErr)
+	}
+	wantRemotes, err := g.Remotes(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotRemotes, err := FilesRemotes(dir)
+	if err != nil || !slices.Equal(gotRemotes, wantRemotes) {
+		t.Errorf("FilesRemotes(%s) = %q, %v, want %q", dir, gotRemotes, err, wantRemotes)
+	}
+	for _, remote := range append(wantRemotes, "missing") {
+		want, wantErr := g.Output(dir, "remote", "get-url", remote)
+		got, err := FilesRemoteURL(dir, remote)
+		if got != want || (err == nil) != (wantErr == nil) {
+			t.Errorf("FilesRemoteURL(%s, %s) = %q, %v, want %q, %v", dir, remote, got, err, want, wantErr)
+		}
+	}
+	if got, want := FilesUpstreamRemote(dir), g.UpstreamRemote(dir); got != want {
+		t.Errorf("FilesUpstreamRemote(%s) = %q, want %q", dir, got, want)
+	}
+}
+
+func TestFilesMatchGit(t *testing.T) {
+	t.Parallel()
+	t.Run("clone", func(t *testing.T) {
+		t.Parallel()
+		src := commitRepo(t)
+		dir := filepath.Join(resolvedTempDir(t), "clone")
+		mustGit(t, src, "clone", "-q", src, dir)
+		sub := filepath.Join(dir, "sub")
+		if err := os.Mkdir(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		checkFiles(t, dir)
+		checkFiles(t, sub)
+	})
+	t.Run("linked worktrees", func(t *testing.T) {
+		t.Parallel()
+		dir := commitRepo(t)
+		outside := resolvedTempDir(t)
+		for _, name := range []string{"b", "a"} {
+			mustGit(t, dir, "worktree", "add", "-q", "--detach", filepath.Join(outside, name))
+		}
+		mustGit(t, dir, "worktree", "add", "-q", "--detach", filepath.Join(dir, "inside"))
+		checkFiles(t, dir)
+		checkFiles(t, filepath.Join(outside, "a"))
+		checkFiles(t, filepath.Join(dir, "inside"))
+	})
+	t.Run("bare", func(t *testing.T) {
+		t.Parallel()
+		src := commitRepo(t)
+		root := resolvedTempDir(t)
+		bare := filepath.Join(root, "bare.git")
+		mustGit(t, root, "clone", "-q", "--bare", src, bare)
+		mustGit(t, bare, "worktree", "add", "-q", "-b", "other", filepath.Join(root, "other"))
+		checkFiles(t, bare)
+		mustGit(t, bare, "worktree", "add", "-q", filepath.Join(root, "main"), "main")
+		checkFiles(t, bare)
+		checkFiles(t, filepath.Join(root, "other"))
+	})
+	t.Run("config", func(t *testing.T) {
+		t.Parallel()
+		dir := commitRepo(t)
+		mustGit(t, dir, "remote", "add", "origin", "https://github.com/me/n.git")
+		mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/n.git")
+		config := filepath.Join(dir, ".git", "config")
+		f, err := os.OpenFile(config, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.WriteString("# a comment\n[Remote \"fork\"] ; a comment\n\tURL = \"git@github.com:me/fork.git\" # a comment\n\tfetch = +refs/heads/*:refs/remotes/fork/*\n[remote.old]\n\turl = git@github.com:me/old.git\n")
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkFiles(t, dir)
+	})
+	t.Run("outside", func(t *testing.T) {
+		t.Parallel()
+		if _, err := FilesWorktreePaths(t.TempDir()); err == nil || err.Error() != "not inside a Git repository" {
+			t.Errorf("FilesWorktreePaths outside a repository = %v, want %q", err, "not inside a Git repository")
+		}
+	})
+}
+
+func TestParseConfig(t *testing.T) {
+	t.Parallel()
+	got := parseConfig("[core]\n\tbare\n[remote \"a\\\"b\"]\n\turl = \"x ; y\" z  # c\n\tpush = one \\\n two\n")
+	want := configFile{
+		{"core", "", "bare", "true"},
+		{"remote", `a"b`, "url", "x ; y z"},
+		{"remote", `a"b`, "push", "one  two"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("parseConfig = %q, want %q", got, want)
 	}
 }
