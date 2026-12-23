@@ -38,13 +38,6 @@ func (Codex) ReadTurnEvent(r io.Reader) (agent.TurnEvent, error) {
 	return agent.TurnEvent{Event: in.Event, Cwd: cwd, SessionID: in.SessionID, LastMessage: in.Last, Ends: in.Event == "Stop", Prompted: in.Event == "UserPromptSubmit"}, err
 }
 
-// ReadStop returns the session's worktree, because Codex runs the hook
-// there.
-func (c Codex) ReadStop(r io.Reader) (string, error) {
-	ev, err := c.ReadTurnEvent(r)
-	return ev.Cwd, err
-}
-
 // ReadToolUse reads the approval server's check call, which Codex's hook
 // sends before each call of the run tool with the tool's input.
 func (Codex) ReadToolUse(r io.Reader) (agent.ToolUse, error) {

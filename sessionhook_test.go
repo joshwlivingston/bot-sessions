@@ -338,6 +338,12 @@ func TestCodexReviewStops(t *testing.T) {
 	}
 	jobs = []roborev.Job{{ID: 1, Status: "running"}}
 	stop("Job 1 is running", false)
+	jobs[0].StartedAt = time.Now().Add(-stuckAfter)
+	stop("Job 1 has stayed running", false)
+	if rec, reason := codexTurn(t, e, turnInput("Stop", dir, "Job 1 is running.")); rec.Ready() || reason != "" {
+		t.Fatalf("named stuck job: ready %v, blocked %q", rec.Ready(), reason)
+	}
+	jobs[0].StartedAt = time.Time{}
 	jobs[0].Status = "done"
 	stop("Job 1 is done and open", false)
 	if rec, reason := codexTurn(t, e, turnInput("Stop", dir, "**Accept the finding?**")); rec.Ready() || reason != "" {

@@ -33,6 +33,22 @@ func gateRepo(t *testing.T, e *env, branch string) string {
 // when jobs is nil.
 func runGate(t *testing.T, e *env, dir, jobs string, flags ...string) (string, string) {
 	t.Helper()
+	return runGateSaying(t, e, dir, jobs, "", flags...)
+}
+
+// gateNow is the clock's time in runGateSaying.
+var gateNow = time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
+
+// gateTime formats gateNow less ago for roborev list --json.
+func gateTime(ago time.Duration) string {
+	return gateNow.Add(-ago).Format(time.RFC3339)
+}
+
+// runGateSaying runs runGate's review-gate at gateNow, after a turn whose
+// last message is last.
+func runGateSaying(t *testing.T, e *env, dir, jobs, last string, flags ...string) (string, string) {
+	t.Helper()
+	e.now = func() time.Time { return gateNow }
 	e.listReviews = func(_ *env, got string, _ ...string) ([]roborev.Job, error) {
 		if got != dir {
 			t.Errorf("roborev ran in %q, want %q", got, dir)
@@ -42,7 +58,7 @@ func runGate(t *testing.T, e *env, dir, jobs string, flags ...string) (string, s
 		}
 		return decodeJobs(t, jobs), nil
 	}
-	input, _ := json.Marshal(map[string]any{"cwd": dir, "hook_event_name": "Stop", "stop_hook_active": true})
+	input, _ := json.Marshal(map[string]any{"cwd": dir, "hook_event_name": "Stop", "stop_hook_active": true, "last_assistant_message": last})
 	e.stdin = bytes.NewReader(input)
 	var stdout, stderr bytes.Buffer
 	if code := e.run(append([]string{"review-gate"}, flags...), &stdout, &stderr); code != 0 {
@@ -85,6 +101,63 @@ func TestReviewGateBlocks(t *testing.T) {
 				t.Errorf("decision = %q, want block", got.Decision)
 			}
 			assertGolden(t, "review-gate-"+tc.name, got.Reason)
+		})
+	}
+}
+
+// gateBlock decodes the block that review-gate printed, and returns its
+// reason.
+func gateBlock(t *testing.T, stdout string) string {
+	t.Helper()
+	var got struct{ Decision, Reason string }
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil || got.Decision != "block" {
+		t.Fatalf("stdout %q: %v, want a block", stdout, err)
+	}
+	return got.Reason
+}
+
+func TestReviewGateReleasesStuckJobs(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	dir := gateRepo(t, e, "feat/x")
+	for _, tc := range []struct{ status, jobs string }{
+		{"queued", `[{"id":8,"status":"queued","enqueued_at":"` + gateTime(10*time.Minute) + `"}]`},
+		{"running", `[{"id":8,"status":"running","enqueued_at":"` + gateTime(11*time.Minute) + `","started_at":"` + gateTime(10*time.Minute) + `"}]`},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			stdout, stderr := runGateSaying(t, e, dir, tc.jobs, "")
+			if stderr != "" {
+				t.Errorf("stderr = %q", stderr)
+			}
+			assertGolden(t, "review-gate-stuck-"+tc.status, gateBlock(t, stdout))
+			last := "Job 8 is " + tc.status + "."
+			if stdout, stderr := runGateSaying(t, e, dir, tc.jobs, last); stdout != "" || stderr != "" {
+				t.Errorf("after %q: stdout = %q, stderr = %q, want both empty", last, stdout, stderr)
+			}
+		})
+	}
+}
+
+func TestReviewGateKeepsBlockingJobs(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	dir := gateRepo(t, e, "feat/x")
+	queued := "- Job 8 is queued. Run `roborev wait --job 8`, then handle the review."
+	running := "- Job 8 is running. Run `roborev wait --job 8`, then handle the review."
+	stuckQueued := `{"id":8,"status":"queued","enqueued_at":"` + gateTime(10*time.Minute) + `"}`
+	for _, tc := range []struct{ name, jobs, last, want string }{
+		{"queued 9 minutes", `[{"id":8,"status":"queued","enqueued_at":"` + gateTime(9*time.Minute) + `"}]`, "Job 8 is queued.", queued},
+		{"running 9 minutes after 20 queued", `[{"id":8,"status":"running","enqueued_at":"` + gateTime(29*time.Minute) + `","started_at":"` + gateTime(9*time.Minute) + `"}]`, "Job 8 is running.", running},
+		{"zero times", `[{"id":8,"status":"queued"}]`, "Job 8 is queued.", queued},
+		{"wrong status", "[" + stuckQueued + "]", "Job 8 is running.", "- Job 8 has stayed queued for more than 10 minutes"},
+		{"other job open", "[" + stuckQueued + `,{"id":5,"status":"done","closed":false}]`, "Job 8 is queued.", "- Job 5 is done and open."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, _ := runGateSaying(t, e, dir, tc.jobs, tc.last)
+			reason := gateBlock(t, stdout)
+			if !strings.Contains(reason, "\n"+tc.want) || strings.Count(reason, "\n- ") != 1 {
+				t.Errorf("reason = %q, want one line, %q", reason, tc.want)
+			}
 		})
 	}
 }
@@ -288,7 +361,7 @@ func TestBranchGateReason(t *testing.T) {
 		{"closed reviews of HEAD after a fix", []roborev.Job{{ID: 3, Status: "done", Closed: true, GitRef: ref}, prDone}, false, "", fix},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := branchGateReason(tc.jobs, map[int]bool{5: true}, head, tc.dirty, tc.fix)
+			got := branchGateReason(tc.jobs, map[int]bool{5: true}, head, tc.dirty, tc.fix, time.Time{}, "")
 			if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
 				t.Errorf("reason = %q, want one with %q", got, tc.want)
 			}
@@ -301,11 +374,12 @@ func TestReviewGateBranchBlocks(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	started := time.Now().Add(-time.Hour)
 	reviewed := started.Add(time.Minute).UTC().Format(time.RFC3339)
-	for _, tc := range []struct{ name, jobs string }{
-		{"missing", `[]`},
-		{"failed", `[{"id":5,"status":"failed","closed":true,"git_ref":"branch-review:HEAD","error":"agent: claude exited: exit status 1"},{"id":6,"status":"done","closed":true,"git_ref":"pr-review:HEAD"}]`},
-		{"dirty", `[]`},
-		{"fixed", `[{"id":4,"status":"done","closed":true,"git_ref":"pr-review:0123","enqueued_at":"` + reviewed + `"}]`},
+	for _, tc := range []struct{ name, jobs, last string }{
+		{"missing", `[]`, ""},
+		{"failed", `[{"id":5,"status":"failed","closed":true,"git_ref":"branch-review:HEAD","error":"agent: claude exited: exit status 1"},{"id":6,"status":"done","closed":true,"git_ref":"pr-review:HEAD"}]`, ""},
+		{"dirty", `[]`, ""},
+		{"fixed", `[{"id":4,"status":"done","closed":true,"git_ref":"pr-review:0123","enqueued_at":"` + reviewed + `"}]`, ""},
+		{"stuck", `[{"id":5,"status":"queued","git_ref":"branch-review:HEAD","enqueued_at":"` + gateTime(10*time.Minute) + `"},{"id":6,"status":"done","closed":true,"git_ref":"pr-review:HEAD"}]`, "Job 5 is queued."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := gateRepo(t, e, "feat/x")
@@ -316,7 +390,14 @@ func TestReviewGateBranchBlocks(t *testing.T) {
 			if tc.name == "fixed" {
 				addRecord(t, e, session.Session{Issue: 14, Mode: "review", Worktree: dir, Started: started})
 			}
-			stdout, stderr := runGate(t, e, dir, strings.ReplaceAll(tc.jobs, "review:HEAD", "review:"+head), "--branch")
+			if tc.name == "stuck" {
+				addRecord(t, e, session.Session{Issue: 14, Mode: "review", Worktree: dir, Started: gateNow.Add(time.Hour)})
+				e.listBranchPRs = func(*env, string, string, string) ([]gh.BranchPR, error) { return []gh.BranchPR{{Number: 20}}, nil }
+				e.fetchPRHead = func(*env, string, string, int) (gh.Head, error) {
+					return gh.Head{Branch: "feat/x", SHA: head, Base: "main", Mergeable: "UNKNOWN"}, nil
+				}
+			}
+			stdout, stderr := runGateSaying(t, e, dir, strings.ReplaceAll(tc.jobs, "review:HEAD", "review:"+head), tc.last, "--branch")
 			if stderr != "" {
 				t.Errorf("stderr = %q", stderr)
 			}

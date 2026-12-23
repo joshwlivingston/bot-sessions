@@ -168,18 +168,6 @@ func TestFirstPrompts(t *testing.T) {
 	}
 }
 
-func TestReadStop(t *testing.T) {
-	t.Parallel()
-	for input, want := range map[string]string{"": "", `{"cwd": "/r"}`: "/r"} {
-		if got, err := (Claude{}).ReadStop(strings.NewReader(input)); got != want || err != nil {
-			t.Errorf("(Claude{}).ReadStop(%q) = %q, %v, want %q", input, got, err, want)
-		}
-	}
-	if _, err := (Claude{}).ReadStop(strings.NewReader(`{"cwd": `)); err == nil {
-		t.Error("ReadStop with broken JSON returned no error")
-	}
-}
-
 func TestReadTurnEvent(t *testing.T) {
 	t.Parallel()
 	input := `{"hook_event_name":"Stop","cwd":"/w","last_assistant_message":"Done.","stop_hook_active":false}`

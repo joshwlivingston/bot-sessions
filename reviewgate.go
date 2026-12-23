@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -55,19 +56,22 @@ func defaultListReviews(e *env, dir string, args ...string) ([]roborev.Job, erro
 // both branch reviews of HEAD are done and closed. Any failure lets the turn end,
 // so a broken roborev or git can't trap the session.
 func (e *env) runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
-	cwd, err := e.hookAgent(false).ReadStop(e.stdin)
+	ev, err := e.hookAgent(false).ReadTurnEvent(e.stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: reading the hook input: %v\n", err)
 		return 0
 	}
-	if reason := (&stepChecks{e: e}).reviewReason(cwd, branchReview, stderr); reason != "" {
+	if reason := (&stepChecks{e: e}).reviewReason(ev.Cwd, branchReview, ev.LastMessage, stderr); reason != "" {
 		agent.BlockStop(stdout, reason)
 	}
 	return 0
 }
 
-func (c *stepChecks) reviewReason(cwd string, branchReview bool, stderr io.Writer) string {
+// reviewReason says what keeps the turn going. last is the agent's last
+// message, which can name a stuck job to let the turn end.
+func (c *stepChecks) reviewReason(cwd string, branchReview bool, last string, stderr io.Writer) string {
 	e := c.e
+	now := e.now()
 	if c.Branch(cwd) == "" {
 		return ""
 	}
@@ -83,9 +87,9 @@ func (c *stepChecks) reviewReason(cwd string, branchReview bool, stderr io.Write
 		// Readiness and the Stop decision must see the same jobs.
 		c.reviews = &reviewState{dir: cwd, jobs: jobs, skipped: skipped}
 	}
-	reason := gateReason(jobs, skipped)
+	reason := gateReason(jobs, skipped, now, last)
 	if branchReview {
-		line, err := e.branchGate(cwd, jobs, skipped)
+		line, err := e.branchGate(cwd, jobs, skipped, now, last)
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions review-gate: %v\n", err)
 		}
@@ -97,11 +101,14 @@ func (c *stepChecks) reviewReason(cwd string, branchReview bool, stderr io.Write
 // gateReason lists the jobs that keep the turn going, with the command to
 // run next for each. It is empty when every job is handled. A failed job
 // stops blocking once a later job on its git_ref is done, or once its id is
-// in skipped.
-func gateReason(jobs []roborev.Job, skipped map[int]bool) string {
+// in skipped. A stuck job stops blocking once last names it.
+func gateReason(jobs []roborev.Job, skipped map[int]bool, now time.Time, last string) string {
 	var lines []string
 	for _, j := range jobs {
 		switch {
+		case stuck(j, now) && namedJob(last, j):
+		case stuck(j, now):
+			lines = append(lines, fmt.Sprintf("- Job %d has stayed %s for more than %d minutes, and roborev may be down. Handle every other job first. Then end the turn with a message to the maintainer that says `Job %d is %s.`", j.ID, j.Status, int(stuckAfter.Minutes()), j.ID, j.Status))
 		case j.Status == "queued" || j.Status == "running":
 			lines = append(lines, fmt.Sprintf("- Job %d is %s. Run `roborev wait --job %d`, then handle the review.", j.ID, j.Status, j.ID))
 		case j.Status == "done" && !j.Closed:
@@ -114,6 +121,35 @@ func gateReason(jobs []roborev.Job, skipped map[int]bool) string {
 		return ""
 	}
 	return "roborev reviews on this branch are running or unhandled. Keep the turn going and send the maintainer nothing until every review is closed. Ask a question about a finding or a denied prompt with a question that keeps the turn going, as the shared rules define it. Send an incidental finding to `bot-sessions draft \"<finding>\"`, or to `bot-sessions draft --file <path>`, and keep working.\n" + strings.Join(lines, "\n")
+}
+
+// stuckAfter is how long a job stays queued or running before the gate
+// lets the agent report it instead of waiting. In this repository's roborev
+// history, the longest wait in the queue is 25 seconds and the longest run
+// is 232 seconds.
+const stuckAfter = 10 * time.Minute
+
+// stuck reports whether j has stayed queued or running for stuckAfter. A
+// running job counts from its start, so a job that leaves the queue blocks
+// again. A job without a time is never stuck.
+func stuck(j roborev.Job, now time.Time) bool {
+	since := j.EnqueuedAt
+	switch j.Status {
+	case "queued":
+	case "running":
+		if !j.StartedAt.IsZero() {
+			since = j.StartedAt
+		}
+	default:
+		return false
+	}
+	return !since.IsZero() && !now.Before(since.Add(stuckAfter))
+}
+
+// namedJob reports whether last names j's id and status.
+func namedJob(last string, j roborev.Job) bool {
+	re := regexp.MustCompile(fmt.Sprintf(`(?i)\bjob\s+#?%d\b`, j.ID))
+	return re.MatchString(last) && strings.Contains(strings.ToLower(last), strings.ToLower(j.Status))
 }
 
 // reviewedLater reports whether a job with a higher id than failed is done
@@ -223,7 +259,7 @@ func (e *env) skipJob(dir string, id int, stdout, stderr io.Writer) int {
 // for branchGateReason. A record that fails to load is returned as the
 // error next to the reason, and counts as one that restart left unmarked
 // and that never reviewed the branch.
-func (e *env) branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (string, error) {
+func (e *env) branchGate(dir string, jobs []roborev.Job, skipped map[int]bool, now time.Time, last string) (string, error) {
 	head, err := e.git.Output(dir, "rev-parse", "HEAD")
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse HEAD: %v", err)
@@ -246,7 +282,7 @@ func (e *env) branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (
 			fix = newAfterFix(root, rec.Issue)
 		}
 	}
-	if reason := branchGateReason(jobs, skipped, head, dirty, fix); reason != "" || rec == nil {
+	if reason := branchGateReason(jobs, skipped, head, dirty, fix, now, last); reason != "" || rec == nil {
 		return reason, recErr
 	}
 	lines, err := e.prGateLines(dir, rec.Issue, head)
@@ -395,9 +431,10 @@ func reviewedSince(jobs []roborev.Job, started time.Time) bool {
 // empty when the newest review of each kind of HEAD is done, or failed with
 // its id in skipped. gateReason covers a review that runs or stays open.
 // fix is set when the session already reviewed the branch, and a new
-// review session reviews it after the fixes.
-func branchGateReason(jobs []roborev.Job, skipped map[int]bool, head string, dirty bool, fix afterFix) string {
-	if lines := branchGateLines(jobs, skipped, head, dirty, fix); len(lines) > 0 {
+// review session reviews it after the fixes. A stuck review that last names
+// lets the turn end.
+func branchGateReason(jobs []roborev.Job, skipped map[int]bool, head string, dirty bool, fix afterFix, now time.Time, last string) string {
+	if lines := branchGateLines(jobs, skipped, head, dirty, fix, now, last); len(lines) > 0 {
 		return "This review session ends its turn only after both branch reviews of HEAD, of the diff and of the pull request, are done and closed. Keep the turn going and send the maintainer nothing until then.\n- " + strings.Join(lines, "\n- ")
 	}
 	return ""
@@ -416,7 +453,7 @@ var branchReviewKinds = []branchReviewKind{
 	{prReviewPrefix, "Pull request review", "title-and-body review"},
 }
 
-func branchGateLines(jobs []roborev.Job, skipped map[int]bool, head string, dirty bool, fix afterFix) []string {
+func branchGateLines(jobs []roborev.Job, skipped map[int]bool, head string, dirty bool, fix afterFix, now time.Time, last string) []string {
 	if dirty {
 		if fix.restart != "" {
 			return []string{"The worktree has uncommitted changes. Commit each fix, and after each commit review is closed, " + fix.text()}
@@ -443,7 +480,7 @@ func branchGateLines(jobs []roborev.Job, skipped map[int]bool, head string, dirt
 	}
 	var lines []string
 	for k, kind := range branchReviewKinds {
-		if line := branchJobLine(kind.name, newest[k], skipped, short); line != "" {
+		if line := branchJobLine(kind.name, newest[k], skipped, short, now, last); line != "" {
 			lines = append(lines, line)
 		}
 	}
@@ -452,9 +489,9 @@ func branchGateLines(jobs []roborev.Job, skipped map[int]bool, head string, dirt
 
 // branchJobLine says why the newest review job of one kind blocks the turn,
 // or is empty when it lets the turn end.
-func branchJobLine(name string, newest *roborev.Job, skipped map[int]bool, short string) string {
+func branchJobLine(name string, newest *roborev.Job, skipped map[int]bool, short string, now time.Time, last string) string {
 	switch {
-	case newest.Status == "done", newest.Status == "failed" && skipped[newest.ID]:
+	case newest.Status == "done", newest.Status == "failed" && skipped[newest.ID], stuck(*newest, now) && namedJob(last, *newest):
 		return ""
 	case newest.Status == "queued" || newest.Status == "running":
 		// gateReason names the command that waits for it.
