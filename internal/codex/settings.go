@@ -847,8 +847,10 @@ func permissionFlags(name string, b base, folders []string) (flags []string, pro
 // probe runs a shell command that creates a file in each folder and removes
 // it, through Codex's sandbox with flags, the maintainer's profile option
 // own and the permissions profile. env maps each variable that the command
-// gets in place of the process's own. An error is an *agent.AccessError that
-// names file, the user's config file.
+// gets in place of the process's own. An error is an *agent.AccessError.
+// When Codex reports that its sandbox runtime is unavailable, the error names
+// that cause and Codex's output. Every other failure names a refused test
+// file and file, the user's config file.
 func probe(dir string, flags, own []string, profile string, folders []string, file string, env map[string]string) error {
 	fix := "Check the [permissions] tables in the file, then retry."
 	if runtime.GOOS == "windows" {
@@ -886,6 +888,9 @@ func probe(dir string, flags, own []string, profile string, folders []string, fi
 			output := strings.TrimSpace(out.String())
 			if output == "" {
 				output = err.Error()
+			}
+			if strings.Contains(output, "app runtime provisioning service is unavailable") {
+				return &agent.AccessError{Cause: "Codex's Windows sandbox runtime is unavailable.", Output: output}
 			}
 			return &agent.AccessError{Cause: "Codex's sandbox refused a test file in " + folder + ".", File: file, Fix: fix, Output: output}
 		}
