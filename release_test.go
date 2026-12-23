@@ -492,6 +492,25 @@ func TestReleaseKeepsTagRunWhenCIRerunFails(t *testing.T) {
 	}
 }
 
+func TestReleaseKeepsPassingOrRunningTagRun(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"in_progress", "completed"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			f := newReleaseFixture(t)
+			f.pushTag(t)
+			f.runs[1].Status, f.runs[1].Conclusion = status, ""
+			if status == "completed" {
+				f.runs[1].Conclusion = "success"
+			}
+			code, _, stderr := f.run("v0.2.0")
+			if code != 1 || stderr != "bot-sessions release: v0.2.0 already exists on origin\n" || f.reran != nil {
+				t.Errorf("release = %d, stderr %q, reran %v, want 1, already exists, and no reruns", code, stderr, f.reran)
+			}
+		})
+	}
+}
+
 func TestReleaseRefusesInsideSession(t *testing.T) {
 	t.Setenv(worktreeEnv, t.TempDir())
 	e := testEnv(t, t.TempDir())
