@@ -38,6 +38,20 @@ jobs:
         with:
           version: v2.16
       - run: go build ./...
+      # Checks that the suite ignores the developer's Git configuration: each
+      # setting fails a test commit or init that reads it.
+      - if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          for hooks in "$RUNNER_TEMP/hostile-hooks" "$RUNNER_TEMP/hostile-template/hooks"; do
+            mkdir -p "$hooks"
+            printf '#!/bin/sh\nexit 1\n' > "$hooks/pre-commit"
+            chmod +x "$hooks/pre-commit"
+          done
+          git config --global commit.gpgsign true
+          git config --global gpg.program bot-sessions-missing-gpg
+          git config --global core.hooksPath "$RUNNER_TEMP/hostile-hooks"
+          git config --global init.templateDir "$RUNNER_TEMP/hostile-template"
       - if: github.event_name != 'pull_request'
         run: go test ./...
 
