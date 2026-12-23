@@ -1205,22 +1205,40 @@ func TestNextRecordsTabsThatNeverStart(t *testing.T) {
 
 func TestNextWaitsBeforeRestartingOwnSession(t *testing.T) {
 	t.Parallel()
-	dir := newStartRepo(t)
-	e := testEnv(t, dir)
-	argvs := fakeReview(t, e, nil, nil, nil)
-	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
-	wt, wrapper, _ := runningSession(t, e, dir, 14, "build", "feat/x")
-	e.moveTo(wt)
-	wrapperRun(t, e, 10*time.Millisecond, nil)
-	code, _, stderr := runNextCode(e, "--mode", "plan", "12", "14")
-	if code != 1 || !strings.Contains(stderr, "#12's plan session failed to start") || !strings.Contains(stderr, "#14's session stays open") {
-		t.Errorf("exit code = %d, stderr = %q, want 1, #12's failed start and #14 kept open", code, stderr)
-	}
-	if got, want := prompts(*argvs), "plan 12"; got != want {
-		t.Errorf("prompts = %q, want %q", got, want)
-	}
-	if !wrapper.running() {
-		t.Error("the session that bot-sessions N runs in ended")
+	reason := "its tab opened, but the session didn't start within 10ms; the tab may show why"
+	for _, tc := range []struct {
+		name    string
+		change  func(r *session.Session)
+		code    int
+		stderr  string
+		prompts string
+	}{
+		{"earlier session fails", nil, 1,
+			"bot-sessions restart: a session that this run opened earlier failed to start\n" +
+				"#14's session stays open, so these errors stay readable; run the command again for #14\n" +
+				"bot-sessions plan: #12's plan session failed to start: " + reason + "\n",
+			"plan 12"},
+		{"earlier session starts", func(r *session.Session) { r.WrapperPID, r.AgentPID, r.Started = os.Getpid(), 42, time.Now() }, 0, "", "plan 12, plan 14"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			e := testEnv(t, dir)
+			argvs := fakeReview(t, e, nil, nil, nil)
+			setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
+			wt, wrapper, _ := runningSession(t, e, dir, 14, "build", "feat/x")
+			e.moveTo(wt)
+			wrapperRun(t, e, 10*time.Millisecond, tc.change)
+			code, _, stderr := runNextCode(e, "--mode", "plan", "12", "14")
+			if code != tc.code || stderr != tc.stderr {
+				t.Errorf("exit code = %d, stderr = %q, want %d and %q", code, stderr, tc.code, tc.stderr)
+			}
+			if got := prompts(*argvs); got != tc.prompts {
+				t.Errorf("prompts = %q, want %q", got, tc.prompts)
+			}
+			if !wrapper.running() {
+				t.Error("the session that bot-sessions N runs in ended")
+			}
+		})
 	}
 }
 

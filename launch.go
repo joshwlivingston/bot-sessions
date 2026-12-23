@@ -271,16 +271,17 @@ type launchGroup struct {
 // before the first wait. It prints each command's errors on stderr, and
 // reports false when any session failed to start.
 func (b *launchBatch) wait(e *env, stderr io.Writer) bool {
-	errs := b.flush(e)
-	for _, err := range errs {
+	b.flush(e)
+	for _, err := range b.errs {
 		fmt.Fprintln(stderr, err)
 	}
-	return len(errs) == 0
+	return len(b.errs) == 0
 }
 
 // flush waits for the batch's sessions, runs what follows each command's
-// wait, and empties the batch. Each error names its command.
-func (b *launchBatch) flush(e *env) []error {
+// wait, and empties the batch. It keeps each error, named by its command,
+// for wait to print, and reports false when any of these sessions failed.
+func (b *launchBatch) flush(e *env) bool {
 	groups := b.groups
 	b.groups = nil
 	var all []openedSession
@@ -288,18 +289,18 @@ func (b *launchBatch) flush(e *env) []error {
 		all = append(all, g.sessions...)
 	}
 	results, err := e.waitStarted(all)
-	var errs []error
+	before := len(b.errs)
 	if err != nil {
-		errs = append(errs, fmt.Errorf("bot-sessions: %w", err))
+		b.errs = append(b.errs, fmt.Errorf("bot-sessions: %w", err))
 	}
 	for _, g := range groups {
 		mine := results[:len(g.sessions)]
 		results = results[len(g.sessions):]
 		if err := g.finish(mine); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", g.prefix, err))
+			b.errs = append(b.errs, fmt.Errorf("%s: %w", g.prefix, err))
 		}
 	}
-	return errs
+	return len(b.errs) == before
 }
 
 // launchWait is how long launch waits for a new tab's wrapper by default.
@@ -426,6 +427,8 @@ type launchBatch struct {
 	// it.
 	prefix string
 	groups []launchGroup
+	// errs holds the errors of the groups that flush waited for.
+	errs []error
 }
 
 type fetchedBase struct {

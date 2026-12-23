@@ -182,8 +182,8 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 		// The other sessions' errors decide whether this session's own tab
 		// opens, and that tab can end this process. Restart waits for the
 		// batch's earlier sessions and its own others first.
-		if e.batch != nil {
-			errs = append(errs, e.batch.flush(e)...)
+		if e.batch != nil && !e.batch.flush(e) {
+			errs = append(errs, errors.New("a session that this run opened earlier failed to start"))
 		}
 		unbatched := *e
 		unbatched.batch = nil
