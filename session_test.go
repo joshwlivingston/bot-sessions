@@ -556,6 +556,10 @@ func TestCodexSession(t *testing.T) {
 			if !strings.HasPrefix(address, "unix://") || !slices.Equal(got[:4], []string{"--remote", address, "-C", wt}) {
 				t.Errorf("args %q, want --remote %s -C %s first", got, address, wt)
 			}
+			cache, err := os.UserCacheDir()
+			if err != nil || !strings.HasPrefix(address, "unix://"+filepath.Join(cache, "bot-sessions-codex")+string(filepath.Separator)) {
+				t.Errorf("socket %s, %v, want it in the account's cache folder", address, err)
+			}
 			settings := strings.Join(server, " ")
 			for _, required := range []string{"hooks.SessionStart=", "hooks.PreToolUse=", `tool="rules"`, `onFailure="block"`, "trusted_hash=", `tool="check"`} {
 				if !strings.Contains(settings, required) {
