@@ -310,15 +310,15 @@ func TestDoctorCodexSandbox(t *testing.T) {
 		name, user, failure string
 		code                int
 		// prefix and suffix are the start and end of the codex sandbox
-		// lines, and golden names their snapshot instead.
-		prefix, suffix, golden string
+		// lines.
+		prefix, suffix string
 	}{
-		{"trusted", "", "", 0, "ok   codex sandbox: sessions can save their drafts in ", "\n", ""},
+		{"trusted", "", "", 0, "ok   codex sandbox: sessions can save their drafts in ", "\n"},
 		// Each session starts with --approve-for-me, whose sandbox_mode wins
 		// over the project's trust_level.
-		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", 0, "ok   codex sandbox: sessions can save their drafts in ", "\n", ""},
-		{"managed", "", "permissions", 1, "fail codex sandbox: A device policy replaces the session's permissions profile.\n     -> Fix:    Ask the administrator who manages it.\n", "", ""},
-		{"denied", "", "denied", 1, "fail codex sandbox: Codex's sandbox refused a test file in ", ".\n     -> File:   " + config + "\n     -> Fix:    " + fix + "\n     -> Output: Access is denied.\n", ""},
+		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", 0, "ok   codex sandbox: sessions can save their drafts in ", "\n"},
+		{"managed", "", "permissions", 1, "fail codex sandbox: A device policy replaces the session's permissions profile.\n     -> Fix:    Ask the administrator who manages it.\n", ""},
+		{"denied", "", "denied", 1, "fail codex sandbox: Codex's sandbox refused a test file in ", ".\n     -> File:   " + config + "\n     -> Fix:    " + fix + "\n     -> Output: Access is denied.\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newRepo(t)
@@ -350,10 +350,7 @@ func TestDoctorCodexSandbox(t *testing.T) {
 				end += strings.Index(lines[end:], "\n") + 1
 			}
 			lines = lines[:end]
-			if tt.golden != "" {
-				lines = strings.ReplaceAll(lines, config, "<codex-home>/config.toml")
-				assertGolden(t, tt.golden, withoutRepo(t, e, lines))
-			} else if !strings.HasPrefix(lines, tt.prefix) || !strings.HasSuffix(lines, tt.suffix) {
+			if !strings.HasPrefix(lines, tt.prefix) || !strings.HasSuffix(lines, tt.suffix) {
 				t.Errorf("codex sandbox lines = %q, want %q and %q", lines, tt.prefix, tt.suffix)
 			}
 			if code != tt.code {
