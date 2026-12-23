@@ -7,4 +7,5 @@ ok   wt: installed
 ok   token: BOT_SESSIONS_GH_TOKEN is unset, and bot-sessions uses the session's credentials
 ok   opt-in: .claude/settings.json is current
 ok   auto: no auto file exists
+ok   defaults: no defaults file exists
 ok   local copy: bot-sessions.db is missing, and the first read fills it
