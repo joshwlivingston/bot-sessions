@@ -421,7 +421,7 @@ func TestTruncatedFeedFillsRepository(t *testing.T) {
 	// The fill saw an empty feed, so it saved no mark, and every entry is
 	// new. A second page holds more than one pass reads.
 	h.answers[feedURL(app, IssuesFeed)+"|e1"] = "HTTP/2.0 200 OK\r\nEtag: e2\r\nLink: <https://api.github.com/next>; rel=\"next\"\r\n\r\n" + `[{"number":2,"updated_at":"2026-01-01T00:00:00Z"}]`
-	h.feed(lib, IssuesFeed, "e1", "", "")
+	h.save()
 	h.pass()
 	if want := []string{"o/app:all"}; !reflect.DeepEqual(h.reads, want) {
 		t.Errorf("reads = %v, want %v", h.reads, want)
