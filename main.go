@@ -53,7 +53,8 @@ func main() {
 		fmt.Fprintf(os.Stderr, "bot-sessions: %v\n", err)
 		os.Exit(1)
 	}
-	args, err := mainArgs(os.Args)
+	exe, _ := os.Executable()
+	args, err := mainArgs(os.Args, exe)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "bot-sessions gh: %v\n", err)
 		os.Exit(1)
@@ -63,20 +64,29 @@ func main() {
 
 // mainArgs returns the arguments that bot-sessions runs for the command
 // line argv. Run as gh, the shim on a session's PATH, it runs bot-sessions gh
-// with argv's arguments.
-func mainArgs(argv []string) ([]string, error) {
+// with argv's arguments. exe is the running program's file. argv[0] can be
+// a bare gh, which names no folder.
+func mainArgs(argv []string, exe string) ([]string, error) {
 	if strings.TrimSuffix(strings.ToLower(filepath.Base(argv[0])), ".exe") != "gh" {
 		return argv[1:], nil
 	}
-	if os.Getenv(gh.GHPathEnv) == "" {
-		// gh on PATH would find the shim itself.
-		real, err := gh.LookPathOutside(filepath.Dir(argv[0]))
+	// bot-sessions gh runs the gh in gh.GHPathEnv, so the shim there, or
+	// first on PATH, would run itself without end.
+	if path := os.Getenv(gh.GHPathEnv); path == "" || sameFile(path, exe) {
+		real, err := gh.LookPathOutside(filepath.Dir(exe))
 		if err != nil {
 			return nil, err
 		}
 		os.Setenv(gh.GHPathEnv, real)
 	}
 	return append([]string{"gh"}, argv[1:]...), nil
+}
+
+// sameFile reports whether a and b name the same file.
+func sameFile(a, b string) bool {
+	ai, aErr := os.Stat(a)
+	bi, bErr := os.Stat(b)
+	return aErr == nil && bErr == nil && os.SameFile(ai, bi)
 }
 
 // env is what one run reads from its process: the folder it runs in, its

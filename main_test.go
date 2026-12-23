@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"testing"
@@ -883,7 +884,7 @@ func TestMainArgsRunsGhAsShim(t *testing.T) {
 		if argv0 == "bot-sessions" {
 			argv = []string{argv0, "gh", "issue", "view", "1"}
 		}
-		args, err := mainArgs(argv)
+		args, err := mainArgs(argv, os.Args[0])
 		if err != nil {
 			t.Fatalf("%s: %v", argv0, err)
 		}
@@ -892,6 +893,31 @@ func TestMainArgsRunsGhAsShim(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		if code := e.run(args, &stdout, &stderr); code != 0 || len(*calls) != 1 || strings.Join((*calls)[0], " ") != "issue view 1" {
 			t.Errorf("%s: exit code = %d, stderr = %q, gh calls = %q, want one gh issue view 1", argv0, code, stderr.String(), *calls)
+		}
+	}
+}
+
+func TestMainArgsSkipsShimFolder(t *testing.T) {
+	shim, real := t.TempDir(), t.TempDir()
+	name := "gh"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	exe := filepath.Join(shim, name)
+	for _, path := range []string{exe, filepath.Join(real, name)} {
+		writeFile(t, path, "#!/bin/sh\n")
+		if err := os.Chmod(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+real)
+	for _, inherited := range []string{"", exe} {
+		t.Setenv(gh.GHPathEnv, inherited)
+		if _, err := mainArgs([]string{"gh", "issue", "view", "1"}, exe); err != nil {
+			t.Fatal(err)
+		}
+		if got := os.Getenv(gh.GHPathEnv); got != filepath.Join(real, name) {
+			t.Errorf("with %s = %q, the shim runs gh at %q, want the gh in %s", gh.GHPathEnv, inherited, got, real)
 		}
 	}
 }

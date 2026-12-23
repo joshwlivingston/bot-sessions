@@ -562,15 +562,6 @@ func (e *env) startOver(root string, n int, mode, chosenAgent, worktree, base st
 // plain gh write then fails and names bot-sessions gh. A failure warns, and
 // the session starts without the shim.
 func (e *env) ghShimEnv(self string, stderr io.Writer) []string {
-	// An outer session's PATH starts with its shim.
-	real := os.Getenv(gh.GHPathEnv)
-	if real == "" {
-		var err error
-		if real, err = e.lookPath("gh"); err != nil {
-			// Without gh, a plain gh write fails anyway.
-			return nil
-		}
-	}
 	bin, err := e.ghShim(e, self)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions session: warning: the session starts without the gh shim, so plain gh writes run: %v\n", err)
@@ -578,6 +569,20 @@ func (e *env) ghShimEnv(self string, stderr io.Writer) []string {
 	}
 	if bin == "" {
 		return nil
+	}
+	// An outer session's PATH starts with its shim, and its gh.GHPathEnv
+	// names the real gh.
+	real := os.Getenv(gh.GHPathEnv)
+	if real == "" {
+		if real, err = e.lookPath("gh"); err != nil {
+			// Without gh, a plain gh write fails anyway.
+			return nil
+		}
+	}
+	if sameFile(filepath.Dir(real), bin) {
+		if real, err = gh.LookPathOutside(bin); err != nil {
+			return nil
+		}
 	}
 	return []string{gh.GHPathEnv + "=" + real, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 }
@@ -627,11 +632,31 @@ func ensureGhShim(bin, self string) (string, error) {
 	if err := os.Link(self, path); err == nil {
 		return bin, nil
 	}
+	// Another session can link the shim first.
+	if info, err := os.Stat(path); err == nil && (os.SameFile(info, selfInfo) || sameBytes(path, self)) {
+		return bin, nil
+	}
 	data, err := os.ReadFile(self)
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, data, 0o755); err != nil {
+	// A rename never truncates a running shim.
+	tmp, err := os.CreateTemp(bin, name+".new-*")
+	if err != nil {
+		return "", err
+	}
+	_, err = tmp.Write(data)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp.Name(), 0o755)
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
 		return "", err
 	}
 	return bin, nil
