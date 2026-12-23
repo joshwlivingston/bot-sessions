@@ -260,6 +260,42 @@ func parseIssueStates(out []byte, numbers []int) (map[int]string, error) {
 	return states, nil
 }
 
+// ClosedIssues returns each of the numbers that names a closed issue in repo,
+// with its title and labels, in the order of numbers.
+func (g GH) ClosedIssues(ctx context.Context, host, repo string, numbers []int) ([]Issue, error) {
+	var fields strings.Builder
+	for _, n := range numbers {
+		fmt.Fprintf(&fields, " i%d: issue(number: %d) { number title state labels(first: 20, orderBy: {field: NAME, direction: ASC}) { nodes { name } } }", n, n)
+	}
+	return partial(ctx, g, host, repo, repositoryQuery(fields.String()), func(out []byte) ([]Issue, error) {
+		return parseClosedIssues(out, numbers)
+	})
+}
+
+func parseClosedIssues(out []byte, numbers []int) ([]Issue, error) {
+	var resp struct {
+		Data struct {
+			Repository map[string]*struct {
+				Issue
+				State string `json:"state"`
+			} `json:"repository"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, fmt.Errorf("reading the gh api graphql output: %v", err)
+	}
+	if resp.Data.Repository == nil {
+		return nil, errors.New("the gh api graphql output names no repository")
+	}
+	var closed []Issue
+	for _, n := range numbers {
+		if is := resp.Data.Repository[fmt.Sprintf("i%d", n)]; is != nil && is.State == "CLOSED" {
+			closed = append(closed, is.Issue)
+		}
+	}
+	return closed, nil
+}
+
 // PullRequestClosings finds which of the numbers name pull requests in
 // repo, and returns each pull request's closing issues in repo. A number
 // that names an issue, or nothing, is left out.

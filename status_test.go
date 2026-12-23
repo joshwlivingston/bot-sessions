@@ -144,6 +144,66 @@ func TestStatusRecordedSessions(t *testing.T) {
 	}
 }
 
+func TestStatusClosedIssueSession(t *testing.T) {
+	t.Parallel()
+	closed := []byte(`{"data":{"repository":{"i6":{"number":6,"title":"Issue 6","state":"CLOSED","labels":{"nodes":[]}}}}}`)
+	for _, tc := range []struct {
+		name   string
+		record func(e *env, projects, root string)
+		listed bool
+	}{
+		{"running build", func(e *env, _, _ string) {
+			addRecord(t, e, session.Session{Issue: 6, Mode: "build", Worktree: e.dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()})
+		}, true},
+		{"stopped build", func(e *env, _, _ string) {
+			addRecord(t, e, session.Session{Issue: 6, Mode: "build", Worktree: e.dir, WrapperPID: 1 << 30, AgentPID: 1 << 30, Started: time.Now()})
+		}, false},
+		{"build transcript", func(e *env, projects, root string) {
+			writeTranscript(t, projects, claude.ProjectSlug(root), userMessage(root, "build 6"))
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := testEnv(t, newRepo(t))
+			worktrees, err := e.git.WorktreePaths(e.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			setRepo(t, e, []gh.Issue{issue(9)}, nil)
+			repoPage := e.gh.GraphQL
+			closedCalls := 0
+			e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+				if strings.Contains(query, "i6: issue(number: 6)") {
+					closedCalls++
+					return closed, nil
+				}
+				return repoPage(ctx, host, repo, query, vars)
+			}
+			projects := t.TempDir()
+			setProjects(t, e, projects)
+			tc.record(e, projects, worktrees[0])
+			md := runStatusOK(t, e, "--md")
+			text := runStatusOK(t, e)
+			wantMD := "## Building\n\n- #6 Issue 6 (issue closed, run bot-sessions end 6)\n"
+			if got := strings.Contains(md, wantMD); got != tc.listed {
+				t.Errorf("markdown = %q, holds %q: %v, want %v", md, wantMD, got, tc.listed)
+			}
+			if !tc.listed {
+				if closedCalls != 0 {
+					t.Errorf("closed-issue queries = %d, want 0", closedCalls)
+				}
+				return
+			}
+			if got, want := statusLine(t, text, 6), "#6 issue closed, run bot-sessions end 6 Issue 6"; got != want {
+				t.Errorf("row = %q, want %q", got, want)
+			}
+			if i, j := strings.Index(text, "Building"), strings.Index(text, "#6"); i < 0 || j < i {
+				t.Errorf("text view = %q, want #6 under Building", text)
+			}
+			statusLine(t, runStatusOK(t, e, "6"), 6)
+		})
+	}
+}
+
 func TestStatusBuildSessions(t *testing.T) {
 	t.Parallel()
 	meta := userMessage("", "<command-name>/clear</command-name>")
