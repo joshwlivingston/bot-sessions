@@ -152,11 +152,12 @@ func ParseWrite(args []string, envRepo string) Write {
 	if top != "issue" && top != "pr" {
 		return w
 	}
-	for _, f := range flags {
-		if sub == "develop" {
-			// develop sends no text, and its -b names the base branch.
-			break
-		}
+	textFlags := flags
+	if sub == "develop" {
+		// develop sends no text, and its -b names the base branch.
+		textFlags = nil
+	}
+	for _, f := range textFlags {
 		switch f.name {
 		case "--title", "-t", "--subject":
 			w.Titles = append(w.Titles, f.value)
