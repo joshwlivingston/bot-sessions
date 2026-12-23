@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -248,16 +247,6 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Fprintf(f, "%s %s\n", level, os.Getenv("BOT_SESSIONS_LEVEL_"+level))
 		f.Close()
-	case "interruptible":
-		// On Ctrl+C, write the file that BOT_SESSIONS_MARKER names and exit.
-		got := make(chan os.Signal, 1)
-		signal.Notify(got, os.Interrupt)
-		allowCtrlC()
-		fmt.Println("ready")
-		<-got
-		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_MARKER"), nil, 0o644); err != nil {
-			os.Exit(1)
-		}
 	case "console":
 		fmt.Println(consoleState())
 	case "console-child":

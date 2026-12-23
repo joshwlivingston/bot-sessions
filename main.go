@@ -186,9 +186,9 @@ type env struct {
 	codexDaemon func(e *env) (doctorCheck, bool)
 	// newRunner opens, finds and ends sessions.
 	newRunner func(e *env) runner.Runner
-	// interrupt sends Ctrl+C to a process's console. It is nil outside
-	// Windows.
-	interrupt func(e *env, pid int) error
+	// sharesConsole reports whether a process runs on this process's
+	// console, where Ctrl+C would reach this process too.
+	sharesConsole func(pid int) bool
 	// killWait is how long ending a session waits for a process to end.
 	killWait time.Duration
 	// The shared Codex server can keep helpers in a plan's worktree until unsubscribe finishes.
@@ -397,7 +397,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		codexSandbox:       defaultCodexSandbox,
 		codexDaemon:        codexDaemonCheck,
 		newRunner:          defaultNewRunner,
-		interrupt:          systemInterrupt(),
+		sharesConsole:      runner.SharesConsole,
 		killWait:           runner.DefaultKillWait,
 		codexUnloadWait:    time.Minute,
 		fetchNumbers:       defaultFetchNumbers,
@@ -551,7 +551,6 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newEndCmd(e),
 		newGhCmd(e),
 		newApprovalCmd(e),
-		newInterruptCmd(e),
 		newIssueCmd(e),
 		newMergeCmd(e),
 		newOptInCmd(e),

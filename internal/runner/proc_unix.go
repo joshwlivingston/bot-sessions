@@ -21,8 +21,8 @@ func Alive(pid int, started time.Time) bool {
 // killTree ends pid's process group when pid leads one, which is the case
 // for the command that tmux runs in a window, and waits for pid to end.
 // SIGHUP is what closing the window sends. It leaves alone a process that
-// Alive rejects for started. Only Windows uses interrupt.
-func killTree(pid int, started time.Time, interrupt func(pid int) error, wait time.Duration) error {
+// Alive rejects for started.
+func killTree(pid int, started time.Time, wait time.Duration) error {
 	if !Alive(pid, started) {
 		return nil
 	}
@@ -41,3 +41,6 @@ func killTree(pid int, started time.Time, interrupt func(pid int) error, wait ti
 	}
 	return WaitDead(pid, started, wait)
 }
+
+// SharesConsole is false, because only Windows has consoles.
+func SharesConsole(int) bool { return false }

@@ -122,7 +122,6 @@ func TestApprovalDeclarations(t *testing.T) {
 		"draft":         {NoApproval: true},
 		"gh":            {NoApproval: true},
 		"help":          {NoApproval: true},
-		"interrupt":     {NoApproval: true},
 		"opt-in":        {NoApproval: true},
 		"project-hook":  {NoApproval: true},
 		"refresh":       {NoApproval: true},

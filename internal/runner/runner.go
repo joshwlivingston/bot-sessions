@@ -36,5 +36,5 @@ func (m Multiplexer) End(pid int, started time.Time) error {
 	if wait == 0 {
 		wait = DefaultKillWait
 	}
-	return killTree(pid, started, m.ConsoleInterrupt, wait)
+	return killTree(pid, started, wait)
 }

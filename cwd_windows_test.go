@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -663,10 +662,6 @@ func TestAdoptCodexSession(t *testing.T) {
 	records, err := e.loadSessions()
 	if err != nil || len(records) != 1 || records[0].Agent != "codex" || records[0].WrapperPID != wrapper || records[0].AgentPID != child {
 		t.Fatalf("adopted %+v, %v", records, err)
-	}
-	e.interrupt = func(*env, int) error {
-		t.Error("sent Ctrl+C to a Codex session's console")
-		return errors.New("tests send no Ctrl+C")
 	}
 	unrelated := startSleeper(t)
 	rec := records[0]

@@ -27,7 +27,7 @@ func startOrphan(t *testing.T) (*Tree, int) {
 		tree.Close()
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = killTree(child, time.Time{}, nil, DefaultKillWait) })
+	t.Cleanup(func() { _ = killTree(child, time.Time{}, DefaultKillWait) })
 	if !Alive(child, time.Time{}) {
 		t.Fatalf("child %d is not running after its parent exited", child)
 	}

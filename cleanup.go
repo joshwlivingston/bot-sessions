@@ -438,29 +438,54 @@ func (e *env) dropRecord(worktree string) error {
 }
 
 // endAgent ends rec's agent and the processes it started, and leaves the
-// wrapper running.
+// wrapper running. The wrapper calls it on a hand-off, and ignores the
+// Ctrl+C that reaches its console.
 func (e *env) endAgent(rec session.Session) error {
-	p := agent.Process{PID: rec.AgentPID, Started: rec.Started, KillWait: e.killWait, End: e.newRunner(e).End}
-	if e.interrupt != nil {
-		p.Interrupt = func(pid int) error { return e.interrupt(e, pid) }
-	}
-	return agentOrDefault(agentList(e.claude), recordedAgent(rec.Agent)).End(p)
+	return e.endAgentWith(rec, false)
 }
 
-// endSession ends a session's agent and its wrapper, which closes the
-// tab. Windows Terminal keeps a tab open when its program fails, so on
-// Windows only the agent's tree is ended: the wrapper then sees the claim
-// and exits with status 0. tmux closes a window however its program ends, so
-// elsewhere the wrapper's process group is ended.
+// endAgentWith ends rec's agent as endAgent does. On Windows it sends
+// Ctrl+C to Claude Code through rec's multiplexer session first, so Claude
+// Code ends its Remote Control session. With skipShared, it skips the Ctrl+C
+// when the agent shares this process's console, as it does when a session
+// ends itself, because the Ctrl+C would end this process too.
+func (e *env) endAgentWith(rec session.Session, skipShared bool) error {
+	r := e.newRunner(e)
+	a := agentOrDefault(agentList(e.claude), recordedAgent(rec.Agent))
+	p := agent.Process{PID: rec.AgentPID, Started: rec.Started, KillWait: e.killWait, End: r.End}
+	if e.goos == "windows" && a.Interruptible() && !(skipShared && e.sharesConsole(rec.AgentPID)) {
+		if name := e.multiplexerName(r, rec); name != "" {
+			p.Interrupt = func(pid int) error { return r.Interrupt(name, pid, rec.Started) }
+		}
+	}
+	return a.End(p)
+}
+
+// multiplexerName names the multiplexer session that runs rec, or returns
+// "" when none does.
+func (e *env) multiplexerName(r runner.Runner, rec session.Session) string {
+	infos, err := r.List("")
+	if err != nil {
+		return ""
+	}
+	for _, info := range infos {
+		if e.samePath(info.Options["worktree"], rec.Worktree) {
+			return info.Name
+		}
+	}
+	return ""
+}
+
+// endSession ends a session's agent and its wrapper, which ends the
+// session's multiplexer session. On Windows the agent ends first, with
+// Ctrl+C through the multiplexer session for Claude Code: Ctrl+C from the
+// console API fails to reach a process inside psmux. The wrapper then sees
+// the claim and exits with status 0. Elsewhere the wrapper's process group
+// is ended.
 func (e *env) endSession(rec session.Session) error {
 	r := e.newRunner(e)
-	if e.goos == "windows" && !agentOrDefault(agentList(e.claude), recordedAgent(rec.Agent)).Interruptible() {
-		r = runner.Multiplexer{KillWait: e.killWait}
-	}
 	if e.goos == "windows" && rec.AgentPID > 0 {
-		// The runner skips Ctrl+C when the agent shares this process's
-		// console, as it does when a session ends itself.
-		if err := r.End(rec.AgentPID, rec.Started); err != nil {
+		if err := e.endAgentWith(rec, true); err != nil {
 			return err
 		}
 		wait := e.killWait
@@ -481,11 +506,7 @@ func (e *env) endSession(rec session.Session) error {
 // defaultNewRunner starts, finds and ends sessions in tmux, or psmux on
 // Windows.
 func defaultNewRunner(e *env) runner.Runner {
-	m := runner.Multiplexer{KillWait: e.killWait, Fields: []string{"mode", "worktree", "issue"}}
-	if e.interrupt != nil {
-		m.ConsoleInterrupt = func(pid int) error { return e.interrupt(e, pid) }
-	}
-	return m
+	return runner.Multiplexer{KillWait: e.killWait, Fields: []string{"mode", "worktree", "issue"}}
 }
 
 // startGrace is how long a record may wait for its wrapper to start.
