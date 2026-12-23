@@ -471,9 +471,16 @@ func rulesHooks(server string, calls []string, missing map[string]string) ([]Req
 // l.DraftFolders. A session with a step runs its own app server with remote
 // control, which sends the run tool's form to each paired device, and the
 // TUI connects to it. Codex's TUI forwards only some -c keys to a server
-// that it joins, so the server starts with the session's flags. A session
+// that it joins, so the server starts with the session's flags, and a
+// profile option, which the server refuses, fails the start. A session
 // without a step runs Codex embedded.
 func (Codex) Settings(l agent.Launch) (agent.Start, error) {
+	if l.Step != nil {
+		if o, err := configFlags(l.Argv[1:]); err == nil && len(o.profile) > 0 {
+			option, _, _ := strings.Cut(o.profile[0], "=")
+			return agent.Start{}, fmt.Errorf("the Codex option %s conflicts with remote control, which every bot-sessions Codex session with a step runs, because Codex's app server refuses a profile", option)
+		}
+	}
 	turn := ""
 	if l.Step != nil && !l.InPlace {
 		turn = HookProgram(l.Self) + " session-hook --codex"

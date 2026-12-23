@@ -184,7 +184,7 @@ func codexPermissions(t *testing.T, file string) (argv []string, profile string,
 
 func TestCodexSessionDraftPermissions(t *testing.T) {
 	installCodexHelper(t)
-	for _, own := range [][]string{nil, {"-p", "mine"}} {
+	for _, own := range [][]string{nil, {"--model", "test"}} {
 		e, wt := startedSession(t)
 		root := e.dir
 		file := filepath.Join(t.TempDir(), "args")
@@ -204,8 +204,8 @@ func TestCodexSessionDraftPermissions(t *testing.T) {
 		if folder, err := filepath.EvalSymlinks(folders[0]); err != nil || !e.samePath(folder, plans) {
 			t.Errorf("%q: folder %q, %v, want the plan folder in %s", own, folders[0], err, root)
 		}
-		if own != nil && !slices.Equal(argv[len(argv)-3:], []string{"-p", "mine", "plan 14"}) {
-			t.Errorf("args %q, want the maintainer's profile", argv)
+		if own != nil && !slices.Equal(argv[len(argv)-3:], []string{"--model", "test", "plan 14"}) {
+			t.Errorf("args %q, want the maintainer's flags", argv)
 		}
 	}
 }
@@ -417,25 +417,25 @@ func TestCodexSessionApproveForMeSandbox(t *testing.T) {
 	}
 }
 
-func TestCodexSessionProfileRoots(t *testing.T) {
+func TestCodexSessionRefusesProfile(t *testing.T) {
 	installCodexHelper(t)
-	shared := t.TempDir()
-	writeFile(t, filepath.Join(os.Getenv("CODEX_HOME"), "mine.config.toml"), "[sandbox_workspace_write]\nwritable_roots = ["+strconv.Quote(shared)+"]\n")
-	e, wt := startedSession(t)
-	file := filepath.Join(t.TempDir(), "args")
-	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
-	t.Setenv("BOT_SESSIONS_ARGS", file)
-	e.moveTo(wt)
-	var stderr strings.Builder
-	if code := e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "-p", "mine", "plan 14"}, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
-		t.Fatalf("exit %d, stderr %q", code, stderr.String())
-	}
-	argv, _, folders := codexPermissions(t, file)
-	if len(folders) != 2 || folders[0] != shared && folders[1] != shared {
-		t.Errorf("folders %q, want %s and the plan folder", folders, shared)
-	}
-	if !slices.Equal(argv[len(argv)-3:], []string{"-p", "mine", "plan 14"}) {
-		t.Errorf("args %q, want the maintainer's profile", argv)
+	for _, profile := range [][]string{{"-p", "mine"}, {"--profile=mine"}} {
+		e, wt := startedSession(t)
+		file := filepath.Join(t.TempDir(), "args")
+		t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+		t.Setenv("BOT_SESSIONS_ARGS", file)
+		e.moveTo(wt)
+		var stderr strings.Builder
+		e.run(slices.Concat([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex"}, profile, []string{"plan 14"}), io.Discard, &stderr)
+		option, _, _ := strings.Cut(profile[0], "=")
+		if want := "bot-sessions session: the Codex option " + option + " conflicts with remote control, which every bot-sessions Codex session with a step runs, because Codex's app server refuses a profile\n"; stderr.String() != want {
+			t.Errorf("%q: stderr %q, want %q", profile, stderr.String(), want)
+		}
+		for _, f := range []string{file, file + ".server"} {
+			if _, err := os.Stat(f); !os.IsNotExist(err) {
+				t.Errorf("%q: %s written: %v", profile, f, err)
+			}
+		}
 	}
 }
 
