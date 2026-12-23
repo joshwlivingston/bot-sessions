@@ -118,7 +118,7 @@ func TestBuildLeavesFiles(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"no recorded plan session", []string{"18"}, "#18 has no recorded plan session\n"},
+		{"no recorded plan session", []string{"18"}, "#18 has no recorded plan session or saved plan\nno plan session is ready to continue\n"},
 		{"no draft", []string{"14"}, "#14's plan session has shown no plan yet: plans/14.draft.md is missing\n#14 is still planning: plans/14.md is missing\nno plan session is ready to continue\n"},
 	}
 	for _, tt := range tests {
@@ -151,6 +151,36 @@ func TestBuildSavedPlan(t *testing.T) {
 	}
 	if got, want := prompts(*argvs), "build 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+func TestBuildSavedPlanWithoutSession(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, prompts, want string
+		changed             time.Duration
+	}{
+		{"current", "build 14", "", -time.Hour},
+		{"stale", "", "#14 is still planning: its plan is older than the issue's last change\nno plan session is ready to continue\n", time.Hour},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := newStartRepo(t)
+			e := testEnv(t, dir)
+			argvs := fakeStart(t, e, "windows")
+			writeRendered(t, dir, 14, planFile(14), "Plan")
+			setChanged(t, e, time.Now().Add(tt.changed), nil)
+			code, stdout, stderr := runBuildCode(e, "14")
+			if code != 0 || strings.Contains(stdout, "no recorded plan session") {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and a build without the missing session line", code, stdout, stderr)
+			}
+			if tt.want != "" && stdout != tt.want {
+				t.Errorf("stdout = %q, want %q", stdout, tt.want)
+			}
+			if got := prompts(*argvs); got != tt.prompts {
+				t.Errorf("prompts = %q, want %q", got, tt.prompts)
+			}
+		})
 	}
 }
 
@@ -382,7 +412,7 @@ func TestBuildSessionsSkipsBuildAndClosingSessions(t *testing.T) {
 		code, stdout, stderr := runBuildSessions(e, args...)
 		want := "no plan session is ready to continue\n"
 		if args[0] != "--all" {
-			want = "#12 has a build session\n#14's plan session is closing\n#18 has no recorded plan session\n" + want
+			want = "#12 has a build session\n#14's plan session is closing\n#18 has no recorded plan session or saved plan\n" + want
 		}
 		if code != 0 || stdout != want {
 			t.Errorf("%v: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", args, code, stdout, stderr, want)
