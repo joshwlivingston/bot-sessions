@@ -426,6 +426,7 @@ func fakeCodexConfig(args []string) {
 	}
 	var hooks []map[string]any
 	var defaultPermissions any
+	flagLayer := map[string]any{}
 	permissions := map[string]map[string]any{}
 	var name string
 	servers := map[string]any{}
@@ -446,6 +447,9 @@ func fakeCodexConfig(args []string) {
 	}
 	for _, arg := range args {
 		key, definition, _ := strings.Cut(arg, "=")
+		if key == "sandbox_mode" {
+			flagLayer[key] = json.RawMessage(definition)
+		}
 		if key == "default_permissions" && problem != "permissions" {
 			defaultPermissions = json.RawMessage(definition)
 		}
@@ -496,7 +500,7 @@ func fakeCodexConfig(args []string) {
 				}
 			}
 			result["layers"] = []any{
-				map[string]any{"name": map[string]string{"type": "sessionFlags"}, "config": map[string]any{}},
+				map[string]any{"name": map[string]string{"type": "sessionFlags"}, "config": flagLayer},
 				map[string]any{"name": map[string]string{"type": "user", "file": filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")}, "config": user},
 			}
 		case "hooks/list":

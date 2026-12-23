@@ -389,23 +389,26 @@ func TestCodexDraftStartEndsProbeLeftovers(t *testing.T) {
 	}
 }
 
-func TestCodexSessionDropsWorkspaceWriteOption(t *testing.T) {
+func TestCodexSessionApproveForMeSandbox(t *testing.T) {
 	installCodexHelper(t)
+	// The user layer leaves the project untrusted, which alone would start
+	// the session read-only.
+	t.Setenv("BOT_SESSIONS_FAKE_CODEX_USER", `{"windows":{"sandbox":"elevated"}}`)
 	e, wt := startedSession(t)
 	file := filepath.Join(t.TempDir(), "args")
 	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
 	t.Setenv("BOT_SESSIONS_ARGS", file)
 	e.moveTo(wt)
 	var stderr strings.Builder
-	if code := e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "-s", "workspace-write", "plan 14"}, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+	if code := e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "--approve-for-me", "plan 14"}, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
 	}
 	argv, profile, folders := codexPermissions(t, file)
 	if !strings.HasPrefix(profile, "bot_sessions_") || len(folders) != 1 {
 		t.Fatalf("profile %q, folders %q", profile, folders)
 	}
-	if slices.Contains(argv, "-s") || slices.Contains(argv, "workspace-write") {
-		t.Errorf("args %q keep -s workspace-write", argv)
+	if !slices.Equal(argv[len(argv)-2:], []string{"--approve-for-me", "plan 14"}) || slices.Contains(argv, `sandbox_mode="workspace-write"`) {
+		t.Errorf("args %q, want --approve-for-me without its overrides", argv)
 	}
 }
 
@@ -438,7 +441,6 @@ func TestCodexSessionReadOnly(t *testing.T) {
 		args                []string
 		cause, golden       string
 	}{
-		{"-s read-only", "", "", []string{"-s", "read-only"}, "Codex starts the session read-only because of -s read-only.", ""},
 		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", nil, "", "codex-access-untrusted"},
 		{"managed", "", "permissions", nil, "A device policy replaces the session's permissions profile.", ""},
 	} {
@@ -486,9 +488,10 @@ func TestCodexReadOnlyPlanSessionNamesThePromptFile(t *testing.T) {
 	writeFile(t, prompt, "plan 14")
 	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
 	t.Setenv("BOT_SESSIONS_ARGS", filepath.Join(t.TempDir(), "args"))
+	t.Setenv("BOT_SESSIONS_FAKE_CODEX_USER", `{"windows":{"sandbox":"elevated"}}`)
 	e.moveTo(wt)
 	var stderr strings.Builder
-	e.run([]string{"session", "--issue", "14", "--mode", "plan", "--prompt-file", prompt, "--", "codex", "-s", "read-only"}, io.Discard, &stderr)
+	e.run([]string{"session", "--issue", "14", "--mode", "plan", "--prompt-file", prompt, "--", "codex"}, io.Discard, &stderr)
 	if want := " restart 14; the first prompt stays in " + prompt + "\n"; !strings.HasSuffix(stderr.String(), want) {
 		t.Errorf("stderr %q, want it to end with %q", stderr.String(), want)
 	}

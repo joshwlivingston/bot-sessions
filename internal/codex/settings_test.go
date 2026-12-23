@@ -391,40 +391,37 @@ func TestSandboxBase(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		layers []sandboxLayer
-		flag   string
 		goos   string
 		want   base
 	}{
-		{"-s over default_permissions", []sandboxLayer{{Permissions: text(":workspace")}}, "read-only", "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex starts the session read-only because of -s read-only.", Fix: "Remove -s read-only from the Codex command, or use -s workspace-write."}}},
-		{"default_permissions over sandbox_mode", []sandboxLayer{{Sandbox: text("read-only")}, {Permissions: text("mine")}}, "", "linux", base{parent: "mine"}},
-		{"read-only default_permissions", []sandboxLayer{{Type: "profile", File: "/home/a/.codex/p1.config.toml", Permissions: text(":read-only")}, user}, "", "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex starts the session read-only because of default_permissions.", File: "/home/a/.codex/p1.config.toml", Fix: `Set default_permissions = ":workspace", or remove the line.`}}},
-		{"read-only default_permissions flag", []sandboxLayer{{Type: "sessionFlags", Permissions: text(":read-only")}, user}, "", "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex starts the session read-only because of a -c flag.", Fix: "Remove the -c flag that sets default_permissions from the Codex command."}}},
-		{"read-only default_permissions from a device policy", []sandboxLayer{{Type: "mdm", Permissions: text(":read-only")}, user}, "", "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "A device policy sets default_permissions to read-only.", Fix: "Ask the administrator who manages it."}}},
-		{"read-only sandbox_mode from a managed file", []sandboxLayer{{Type: "legacyManagedConfigTomlFromFile", File: "/etc/codex/managed_config.toml", Sandbox: text("read-only")}, workspace}, "", "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex starts the session read-only because of sandbox_mode.", File: "/etc/codex/managed_config.toml", Fix: `Set sandbox_mode = "workspace-write". If you can't edit the file, ask the administrator who manages it.`}}},
-		{"higher layer wins per key", []sandboxLayer{keys, lower}, "", "linux", base{parent: ":workspace", roots: []string{"/srv"}, network: true, excludeTmp: true, excludeSlashTmp: true}},
-		{"sandbox_mode read-only", []sandboxLayer{lower, workspace}, "", "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex starts the session read-only because of sandbox_mode.", File: "/home/a/.codex/config.toml", Fix: `Set sandbox_mode = "workspace-write".`}}},
-		{"sandbox_mode read-only flag", []sandboxLayer{{Type: "sessionFlags", Sandbox: text("read-only")}, workspace}, "", "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex starts the session read-only because of a -c flag.", Fix: "Remove the -c flag that sets sandbox_mode from the Codex command."}}},
-		{"full access", nil, "danger-full-access", "windows", base{parent: ":danger-full-access"}},
-		{"trusted worktree", []sandboxLayer{trust(wt, "trusted")}, "", "linux", base{parent: ":workspace"}},
-		{"trusted main worktree", []sandboxLayer{trust(root+"/", "trusted")}, "", "linux", base{parent: ":workspace"}},
-		{"untrusted", []sandboxLayer{trust(root, "untrusted")}, "", "linux", base{parent: ":workspace"}},
-		{"case on Windows", []sandboxLayer{trust(`C:\Repo`, "trusted"), windows}, "", "windows", base{parent: ":workspace"}},
-		{"missing trust_level", []sandboxLayer{trust("/other", "trusted"), user}, "", "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex runs an untrusted project read-only.", File: "/home/a/.codex/config.toml", Fix: "Add these lines:\n  [projects.'/repo']\n  trust_level = \"trusted\""}}},
-		{"Windows without windows.sandbox", []sandboxLayer{workspace}, "", "windows", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex runs this project read-only on Windows until windows.sandbox is set.", File: "/home/a/.codex/config.toml", Fix: "Add these lines:\n  [windows]\n  sandbox = \"elevated\""}}},
-		{"Windows -s without windows.sandbox", []sandboxLayer{user}, "workspace-write", "windows", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex runs this project read-only on Windows until windows.sandbox is set.", File: "/home/a/.codex/config.toml", Fix: "Add these lines:\n  [windows]\n  sandbox = \"elevated\""}}},
-		{"Windows with windows.sandbox", []sandboxLayer{workspace, windows}, "", "windows", base{parent: ":workspace"}},
-		{"Windows default_permissions", []sandboxLayer{{Permissions: text(":workspace")}}, "", "windows", base{parent: ":workspace"}},
+		{"default_permissions over sandbox_mode", []sandboxLayer{{Sandbox: text("read-only")}, {Permissions: text("mine")}}, "linux", base{parent: "mine"}},
+		{"read-only default_permissions", []sandboxLayer{{Type: "profile", File: "/home/a/.codex/p1.config.toml", Permissions: text(":read-only")}, user}, "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex starts the session read-only because of default_permissions.", File: "/home/a/.codex/p1.config.toml", Fix: `Set default_permissions = ":workspace", or remove the line.`}}},
+		{"read-only default_permissions flag", []sandboxLayer{{Type: "sessionFlags", Permissions: text(":read-only")}, user}, "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex starts the session read-only because of a -c flag.", Fix: "Remove the -c flag that sets default_permissions from the Codex command."}}},
+		{"read-only default_permissions from a device policy", []sandboxLayer{{Type: "mdm", Permissions: text(":read-only")}, user}, "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "A device policy sets default_permissions to read-only.", Fix: "Ask the administrator who manages it."}}},
+		{"read-only sandbox_mode from a managed file", []sandboxLayer{{Type: "legacyManagedConfigTomlFromFile", File: "/etc/codex/managed_config.toml", Sandbox: text("read-only")}, workspace}, "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex starts the session read-only because of sandbox_mode.", File: "/etc/codex/managed_config.toml", Fix: `Set sandbox_mode = "workspace-write". If you can't edit the file, ask the administrator who manages it.`}}},
+		{"higher layer wins per key", []sandboxLayer{keys, lower}, "linux", base{parent: ":workspace", roots: []string{"/srv"}, network: true, excludeTmp: true, excludeSlashTmp: true}},
+		{"sandbox_mode read-only", []sandboxLayer{lower, workspace}, "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex starts the session read-only because of sandbox_mode.", File: "/home/a/.codex/config.toml", Fix: `Set sandbox_mode = "workspace-write".`}}},
+		{"sandbox_mode read-only flag", []sandboxLayer{{Type: "sessionFlags", Sandbox: text("read-only")}, workspace}, "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex starts the session read-only because of a -c flag.", Fix: "Remove the -c flag that sets sandbox_mode from the Codex command."}}},
+		{"full access", []sandboxLayer{{Sandbox: text("danger-full-access")}}, "windows", base{parent: ":danger-full-access"}},
+		{"trusted worktree", []sandboxLayer{trust(wt, "trusted")}, "linux", base{parent: ":workspace"}},
+		{"trusted main worktree", []sandboxLayer{trust(root+"/", "trusted")}, "linux", base{parent: ":workspace"}},
+		{"untrusted", []sandboxLayer{trust(root, "untrusted")}, "linux", base{parent: ":workspace"}},
+		{"case on Windows", []sandboxLayer{trust(`C:\Repo`, "trusted"), windows}, "windows", base{parent: ":workspace"}},
+		{"missing trust_level", []sandboxLayer{trust("/other", "trusted"), user}, "linux", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex runs an untrusted project read-only.", File: "/home/a/.codex/config.toml", Fix: "Add these lines:\n  [projects.'/repo']\n  trust_level = \"trusted\""}}},
+		{"Windows without windows.sandbox", []sandboxLayer{workspace}, "windows", base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex runs this project read-only on Windows until windows.sandbox is set.", File: "/home/a/.codex/config.toml", Fix: "Add these lines:\n  [windows]\n  sandbox = \"elevated\""}}},
+		{"Windows with windows.sandbox", []sandboxLayer{workspace, windows}, "windows", base{parent: ":workspace"}},
+		{"Windows default_permissions", []sandboxLayer{{Permissions: text(":workspace")}}, "windows", base{parent: ":workspace"}},
 	} {
 		w, r := wt, root
 		if c.goos == "windows" && c.name == "case on Windows" {
 			w, r = `C:\Repo\.bot-sessions\worktrees\x`, `c:\repo`
 		}
-		got, err := sandboxBase(c.layers, c.flag, w, r, c.goos)
+		got, err := sandboxBase(c.layers, w, r, c.goos)
 		if err != nil || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %+v, %v, want %+v", c.name, got, err, c.want)
 		}
 	}
-	if _, err := sandboxBase(nil, "open", wt, root, "linux"); err == nil || err.Error() != `Codex lacks the sandbox mode "open" from -s open` {
+	if _, err := sandboxBase([]sandboxLayer{{Sandbox: text("open")}}, wt, root, "linux"); err == nil || err.Error() != `Codex lacks the sandbox mode "open" from sandbox_mode = "open"` {
 		t.Errorf("unknown mode: %v", err)
 	}
 }
@@ -470,7 +467,7 @@ func TestCheckSandbox(t *testing.T) {
 		read := func(_ string, flags []string) (settings, error) {
 			var s settings
 			s.Layers = c.layers
-			if len(flags) > 0 {
+			if len(flags) > len(approveForMe) {
 				s.Config.Permissions = "bot_sessions_check"
 				if c.final != nil {
 					s.Layers, s.Config.Permissions = c.final, ":workspace"
@@ -485,11 +482,14 @@ func TestCheckSandbox(t *testing.T) {
 	}
 
 	var gotProfile string
-	var gotFolders []string
+	var gotFolders, firstFlags []string
 	read := func(_ string, flags []string) (settings, error) {
 		var s settings
 		s.Layers = []layer{user(nil)}
-		if len(flags) > 0 {
+		if firstFlags == nil {
+			firstFlags = flags
+		}
+		if len(flags) > len(approveForMe) {
 			s.Config.Permissions = "bot_sessions_check"
 		}
 		return s, nil
@@ -500,6 +500,9 @@ func TestCheckSandbox(t *testing.T) {
 	}
 	if err := checkSandbox(dir, root, folders, "windows", read, probe); err != nil {
 		t.Errorf("trusted project: %v", err)
+	}
+	if !slices.Equal(firstFlags, approveForMe) {
+		t.Errorf("first read got flags %q, want %q", firstFlags, approveForMe)
 	}
 	if gotProfile != "bot_sessions_check" || !slices.Equal(gotFolders, folders) {
 		t.Errorf("probe got profile %q and folders %q, want bot_sessions_check and %q", gotProfile, gotFolders, folders)
@@ -517,8 +520,8 @@ func TestCheckSandbox(t *testing.T) {
 		gotFlags, gotProfile = flags, profile
 		return nil
 	}
-	if err := checkSandbox(dir, root, folders, "linux", full, probe); err != nil || reads != 1 || gotFlags != nil || gotProfile != ":danger-full-access" {
-		t.Errorf("full access: %v, %d reads, flags %q, profile %q, want one read and the profile :danger-full-access without flags", err, reads, gotFlags, gotProfile)
+	if err := checkSandbox(dir, root, folders, "linux", full, probe); err != nil || reads != 1 || !slices.Equal(gotFlags, approveForMe) || gotProfile != ":danger-full-access" {
+		t.Errorf("full access: %v, %d reads, flags %q, profile %q, want one read and the profile :danger-full-access with flags %q", err, reads, gotFlags, gotProfile, approveForMe)
 	}
 }
 
@@ -637,35 +640,37 @@ func TestConfigFlagsProfile(t *testing.T) {
 		{[]string{"-c", "model=x", "--model", "test"}, nil},
 	} {
 		o, err := configFlags(c.args)
-		if err != nil || !slices.Equal(o.flags, []string{"-c", "model=x"}) || !slices.Equal(o.profile, c.profile) || o.sandbox != "" {
+		if err != nil || !slices.Equal(o.flags, []string{"-c", "model=x"}) || !slices.Equal(o.profile, c.profile) {
 			t.Errorf("%q: %+v, %v", c.args, o, err)
 		}
 	}
 }
 
-func TestConfigFlagsSandbox(t *testing.T) {
+func TestConfigFlagsApproveForMe(t *testing.T) {
 	t.Parallel()
+	o, err := configFlags([]string{"--approve-for-me", "-c", "model=x", "go"})
+	if want := []string{"-c", `sandbox_mode="workspace-write"`, "-c", `approval_policy="on-request"`, "-c", "model=x"}; err != nil || !slices.Equal(o.flags, want) {
+		t.Errorf("--approve-for-me: flags %q, %v, want %q", o.flags, err, want)
+	}
 	for _, c := range []struct {
-		args []string
-		at   []int
+		args   []string
+		option string
 	}{
-		{[]string{"-c", "model=x", "-s", "workspace-write", "go"}, []int{2, 3}},
-		{[]string{"-c", "model=x", "-sworkspace-write"}, []int{2}},
-		{[]string{"-c", "model=x", "-s=workspace-write"}, []int{2}},
-		{[]string{"-c", "model=x", "--sandbox", "workspace-write"}, []int{2, 3}},
-		{[]string{"-c", "model=x", "--sandbox=workspace-write"}, []int{2}},
+		{[]string{"-s", "workspace-write"}, "-s"},
+		{[]string{"-sread-only"}, "-s"},
+		{[]string{"--sandbox=workspace-write"}, "--sandbox"},
+		{[]string{"-a", "never"}, "-a"},
+		{[]string{"-anever"}, "-a"},
+		{[]string{"--ask-for-approval", "never"}, "--ask-for-approval"},
+		{[]string{"--dangerously-bypass-approvals-and-sandbox"}, "--dangerously-bypass-approvals-and-sandbox"},
+		{[]string{"--yolo"}, "--yolo"},
 	} {
-		o, err := configFlags(c.args)
-		if err != nil || o.sandbox != "workspace-write" || !slices.Equal(o.sandboxArgs, c.at) || !slices.Equal(o.flags, []string{"-c", "model=x"}) {
-			t.Errorf("%q: %+v, %v", c.args, o, err)
+		_, err := configFlags(append([]string{"--approve-for-me"}, c.args...))
+		if want := "the Codex option " + c.option + " conflicts with --approve-for-me, which every bot-sessions Codex session starts with"; err == nil || err.Error() != want {
+			t.Errorf("%q: %v, want %q", c.args, err, want)
 		}
 	}
-	for _, bypass := range []string{"--dangerously-bypass-approvals-and-sandbox", "--yolo"} {
-		if o, err := configFlags([]string{"-s", "workspace-write", bypass}); err != nil || o.sandbox != "danger-full-access" || o.sandboxArgs != nil {
-			t.Errorf("%s: %+v, %v", bypass, o, err)
-		}
-	}
-	if o, err := configFlags([]string{"--", "-s", "read-only"}); err != nil || o.sandbox != "" {
+	if o, err := configFlags([]string{"--", "-s", "read-only"}); err != nil || o.flags != nil {
 		t.Errorf("after --: %+v, %v", o, err)
 	}
 }
