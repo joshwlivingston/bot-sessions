@@ -67,8 +67,14 @@ func fakeClaude(mode string, args []string) int {
 		return 0
 	}
 	data, _ := json.Marshal(records)
-	// The wrapper puts --settings and its JSON first.
-	if err := os.WriteFile(args[len(args)-1], data, 0o644); err != nil {
+	// The wrapper puts --settings and its JSON first. A session whose last
+	// argument is its prompt, such as setup, names the file in
+	// BOT_SESSIONS_RECORDS.
+	path := os.Getenv("BOT_SESSIONS_RECORDS")
+	if path == "" {
+		path = args[len(args)-1]
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}

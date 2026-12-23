@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func TestSetupRunsSessionInCallersFolder(t *testing.T) {
@@ -47,6 +49,43 @@ func TestSetupRunsSessionInCallersFolder(t *testing.T) {
 	}
 	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
 		t.Errorf("records after = %+v, %v, want none", records, err)
+	}
+}
+
+func TestSetupRecordsTheModelItRuns(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		args          []string
+		model, effort string
+	}{
+		{"default", nil, "opus", "high"},
+		{"agent args", []string{"--agent-args", "--model sonnet"}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := testEnv(t, newStartRepo(t))
+			fakeStart(t, e, runtime.GOOS)
+			e.lookPath = missingTool("gh")
+			account := filepath.Join(t.TempDir(), "defaults.json")
+			e.userDefaultsFile = func() (string, error) { return account, nil }
+			writeDefaultsFile(t, account, `{"setup": {"agent": "claude", "model": "opus", "effort": "high"}}`)
+			e.claude.NewCmd = func(ctx context.Context, args ...string) *exec.Cmd {
+				return exec.CommandContext(ctx, os.Args[0], args...)
+			}
+			t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
+			copied := filepath.Join(t.TempDir(), "records.json")
+			t.Setenv("BOT_SESSIONS_RECORDS", copied)
+			var stdout, stderr strings.Builder
+			if code := e.run(append([]string{"setup"}, tc.args...), &stdout, &stderr); code != 0 || stderr.String() != "" {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+			}
+			var during []session.Session
+			if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
+				t.Fatal(err)
+			}
+			if len(during) != 1 || during[0].Model != tc.model || during[0].Effort != tc.effort {
+				t.Errorf("records = %+v, want one setup record with model %q and effort %q", during, tc.model, tc.effort)
+			}
+		})
 	}
 }
 

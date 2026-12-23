@@ -58,7 +58,10 @@ func (e *env) runSetup(stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions setup: %v\n", err)
 		return 1
 	}
-	extra, _ := e.modelArgs(c)
+	extra, used := e.modelArgs(c)
+	if !used {
+		c.Model, c.Effort = "", ""
+	}
 	if err := e.wrapSetupSession(c, a.Args("", setupText(a.Name()), extra), stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions setup: %v\n", err)
 		return 1
