@@ -13,7 +13,7 @@ Each session ends with the command that opens the next step. The session shows t
     - Send each unlinked finding to its own `bot-sessions draft` session.
     - Write each title, label and body as [Issues](#issues) describes.
     - Before showing the drafts, ask each question about [behavior or product](#issues) with a [question that keeps the turn going](#questions-that-keep-the-turn-going). Write each answer into the desired outcome or the acceptance criteria.
-    - Check dependencies as [Choosing the next issue](#checklists) describes. Pass each open issue that must close first with `--blocked-by <n>`, and the parent with `--parent <n>`. When an existing issue depends on a new one, add the blocker after filing, with the `gh api` command in [Issues](#issues).
+    - Check dependencies as [Choosing the next issue](#checklists) describes. Pass each blocker that [Issues](#issues) names with `--blocked-by <n>`, and the parent with `--parent <n>`. When an existing issue depends on a new one, add the blocker after filing, with the `gh api` command in [Issues](#issues).
     - Run the [Before presenting an issue](#checklists) checklist for each issue.
     - After the last answer, save each body in a file outside the repository. File each blocker and each parent before the issues that depend on it, with one `bot-sessions issue` per issue, each run with the [run tool](#the-run-tool). Pass the numbers that earlier commands printed with `--blocked-by` and `--parent`.
     - Show each draft as [Who does what](#who-does-what) describes, and run its `bot-sessions issue` without waiting for a reply.
