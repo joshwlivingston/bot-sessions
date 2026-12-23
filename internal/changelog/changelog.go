@@ -177,21 +177,6 @@ func featuresOnly(issues []issue) []issue {
 	return kept
 }
 
-// command matches bot-sessions and its subcommands as a whole word. The
-// subcommands copy the commands registered in the root package's main.go,
-// plus launch and guard, which older issue titles name.
-var command = regexp.MustCompile(`(^|[^\w./-])(bot-sessions(?: (?:add-ci|add-hook|approval|check|doctor|end|guard|init|interrupt|launch|prune|review-gate|sessions|session|start|status|sync)\b)?)($|[^\w./-])`)
-
-// codeSpans wraps the commands in an issue's title in backticks. Text that
-// is already in a code span stays as it is.
-func codeSpans(title string) string {
-	parts := strings.Split(title, "`")
-	for i := 0; i < len(parts); i += 2 {
-		parts[i] = command.ReplaceAllString(parts[i], "$1`$2`$3")
-	}
-	return strings.Join(parts, "`")
-}
-
 // renderSection lists each issue once, grouped by label and sorted by number.
 func renderSection(heading, repoURL string, issues []issue) string {
 	byGroup := map[string][]issue{}
@@ -219,7 +204,7 @@ func renderSection(heading, repoURL string, issues []issue) string {
 		sort.Slice(list, func(i, j int) bool { return list[i].Number < list[j].Number })
 		fmt.Fprintf(&b, "\n### %s\n\n", h)
 		for _, is := range list {
-			fmt.Fprintf(&b, "- %s ([#%d](%s/issues/%d)).\n", codeSpans(is.Title), is.Number, strings.TrimSuffix(repoURL, "/"), is.Number)
+			fmt.Fprintf(&b, "- %s ([#%d](%s/issues/%d)).\n", is.Title, is.Number, strings.TrimSuffix(repoURL, "/"), is.Number)
 		}
 	}
 	return b.String()
