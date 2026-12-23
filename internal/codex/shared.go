@@ -251,6 +251,10 @@ type thread struct {
 	done    chan struct{}
 }
 
+// setupWait is how long a session waits for its thread and first turn to
+// start.
+const setupWait = time.Minute
+
 // openThread starts a thread in dir with config through codex app-server
 // proxy, and starts its first turn with prompt. Codex can't resume a thread
 // before its first message.
@@ -282,8 +286,12 @@ func openThread(dir, prompt string, config map[string]any) (t *thread, err error
 		}
 	}()
 	// A server that never answers would hold the session before its TUI.
-	deadline := time.AfterFunc(time.Minute, func() { _ = proxy.Process.Kill() })
-	defer deadline.Stop()
+	deadline := time.AfterFunc(setupWait, func() { _ = proxy.Process.Kill() })
+	defer func() {
+		if !deadline.Stop() && err != nil {
+			err = fmt.Errorf("codex app-server proxy: no reply within %s: %w", setupWait, err)
+		}
+	}()
 	a, err := newAppServer(out, in)
 	if err != nil {
 		return nil, err
@@ -299,6 +307,9 @@ func openThread(dir, prompt string, config map[string]any) (t *thread, err error
 	input := []map[string]string{{"type": "text", "text": prompt}}
 	if err := a.call("turn/start", map[string]any{"threadId": started.Thread.ID, "input": input}, &turn); err != nil {
 		return nil, err
+	}
+	if !deadline.Stop() {
+		return nil, errors.New("the reply to turn/start came after the proxy's deadline")
 	}
 	t = &thread{id: started.Thread.ID, proxy: proxy, in: in, enc: a.enc, next: a.next, running: turn.Turn.ID, replies: make(chan int, 16), done: make(chan struct{})}
 	go t.read(a.dec)
