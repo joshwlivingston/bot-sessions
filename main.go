@@ -124,6 +124,9 @@ type env struct {
 	// reviewerArgs holds the words of this run's --reviewer-args, which the
 	// roborev review that the run queues gets.
 	reviewerArgs []string
+	// reviewerSet is set when the run has --reviewer-agent or
+	// --reviewer-args, which replace each branch reviewer's default.
+	reviewerSet bool
 	// stdin is the input that commands read, such as the answers to
 	// cleanup's questions and the approval hook's input.
 	stdin io.Reader
