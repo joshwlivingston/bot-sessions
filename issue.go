@@ -297,13 +297,18 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	return code
 }
 
-// markFiled records that the draft session in the folder that bot-sessions
-// started in filed an issue, which bot-sessions wait reads. When here is
-// set, it records the issue's number too, which bot-sessions N reads.
-// That folder comes before any -C option. A failure only warns, because the
-// issue already exists.
+// markFiled records that the draft session filed an issue, which
+// bot-sessions wait reads. When here is set, it records the issue's number
+// too, which bot-sessions N reads. The session is the one whose worktree
+// the broker reports, whichever folder the run tool's dir or -C names.
+// Without a live session, it is the session in the folder that bot-sessions
+// started in, before any -C option. A failure only warns, because the issue
+// already exists.
 func (e *env) markFiled(stderr io.Writer, number string, here bool) {
 	dir := e.callerDir
+	if e.liveWorktree != "" {
+		dir = e.liveWorktree
+	}
 	found, err := e.updateRecord(dir, func(r *session.Session) {
 		n, _ := strconv.Atoi(number)
 		session.Draft{Session: r}.MarkFiled(n, here)
