@@ -542,6 +542,9 @@ func TestFilesMatchGit(t *testing.T) {
 		dir := filepath.Join(root, "work")
 		mustGit(t, root, "init", "-q", "--separate-git-dir", filepath.Join(root, "store.git"), dir)
 		checkFiles(t, dir)
+		if f, err := OpenFiles(dir); err != nil || !f.Holds(dir) {
+			t.Errorf("Holds(%s) = false, %v, want true", dir, err)
+		}
 	})
 	t.Run("bare flag as a number", func(t *testing.T) {
 		t.Parallel()
@@ -561,6 +564,10 @@ func TestFilesMatchGit(t *testing.T) {
 			t.Skip(err)
 		}
 		checkFiles(t, link)
+		f, err := OpenFiles(dir)
+		if err != nil || !f.Holds(link) {
+			t.Errorf("Holds(%s) = false, %v, want true", link, err)
+		}
 	})
 	t.Run("outside", func(t *testing.T) {
 		t.Parallel()

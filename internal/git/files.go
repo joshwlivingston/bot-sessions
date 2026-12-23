@@ -198,23 +198,24 @@ func (f *Files) mainOf() string {
 }
 
 // Holds reports whether dir is the top folder of one of the repository's
-// worktrees. It reads dir's .git only.
+// worktrees. It reads dir's .git and the commondir file that it names, and
+// resolves symbolic links only when the paths differ without them.
 func (f *Files) Holds(dir string) bool {
-	dotGit := filepath.Join(dir, ".git")
-	info, err := os.Stat(dotGit)
-	if err != nil {
+	common, ok, err := commonDirAt(filepath.Clean(dir))
+	if !ok || err != nil {
 		return false
 	}
-	common := dotGit
-	if !info.IsDir() {
-		// A linked worktree's gitdir is <common>/worktrees/<id>.
-		gitDir, err := readPointer(dotGit, "gitdir: ")
-		if err != nil || filepath.Base(filepath.Dir(gitDir)) != "worktrees" {
-			return false
-		}
-		common = filepath.Dir(filepath.Dir(gitDir))
+	if equalPaths(common, f.Common) {
+		return true
 	}
-	a, b := filepath.Clean(common), filepath.Clean(filepath.FromSlash(f.Common))
+	real, err := filepath.EvalSymlinks(common)
+	return err == nil && equalPaths(real, f.Common)
+}
+
+// equalPaths reports whether a and b name the same path, ignoring case on
+// Windows.
+func equalPaths(a, b string) bool {
+	a, b = filepath.Clean(filepath.FromSlash(a)), filepath.Clean(filepath.FromSlash(b))
 	return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b)
 }
 
