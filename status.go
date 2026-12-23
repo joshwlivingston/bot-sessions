@@ -530,6 +530,13 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A transcript stays after its session ends, so a record, running or
+	// not, decides for its issue.
+	for _, r := range records {
+		if r.Issue > 0 {
+			delete(sessions, r.Issue)
+		}
+	}
 	failed := map[int]bool{}
 	for _, r := range records {
 		if r.Known() && r.HasIssue() && r.Error != "" {
@@ -577,7 +584,8 @@ func addSession(sessions map[int]string, n int, mode string) {
 
 // buildSessions finds the issues for which an agent's session started in
 // one of the worktrees with the build prompt, and maps each to the build
-// mode. A transcript that fails to read is skipped, because sessions only
+// mode. It counts a session started outside bot-sessions, which leaves no
+// record. A transcript that fails to read is skipped, because sessions only
 // add to what GitHub shows.
 func (e *env) buildSessions(worktrees []string) (map[int]string, error) {
 	promptRE := regexp.MustCompile(`^build (\d+)$`)

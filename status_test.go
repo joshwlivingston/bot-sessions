@@ -210,6 +210,40 @@ func TestStatusBuildSessions(t *testing.T) {
 	}
 }
 
+func TestStatusRecordOverridesBuildTranscript(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, want string
+		record     func(e *env) *session.Session
+	}{
+		{"no record", "## Building\n\n- #9 Issue 9 (PR #30)\n", func(*env) *session.Session { return nil }},
+		{"ended build", "## Ready to review\n\n- #9 Issue 9 (PR #30)\n", func(e *env) *session.Session {
+			return &session.Session{Issue: 9, Mode: "build", Worktree: e.dir, WrapperPID: 1 << 30, AgentPID: 1 << 30, Started: time.Now()}
+		}},
+		{"running plan", "## Planning\n\n- #9 Issue 9 (PR #30)\n", func(e *env) *session.Session {
+			return &session.Session{Issue: 9, Mode: "plan", Worktree: e.dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := testEnv(t, newRepo(t))
+			worktrees, err := e.git.WorktreePaths(e.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			setRepo(t, e, []gh.Issue{issue(9)}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(9, "OPEN")}}}})
+			projects := t.TempDir()
+			setProjects(t, e, projects)
+			writeTranscript(t, projects, claude.ProjectSlug(worktrees[0]), userMessage(worktrees[0], "build 9"))
+			if r := tc.record(e); r != nil {
+				addRecord(t, e, *r)
+			}
+			if md := runStatusOK(t, e, "--md"); md != tc.want {
+				t.Errorf("markdown = %q, want %q", md, tc.want)
+			}
+		})
+	}
+}
+
 // setRepo makes e's gh.GraphQL return the issues and pull requests of repository o/r.
 func setRepo(t *testing.T, e *env, issues []gh.Issue, prs []gh.PR) {
 	t.Helper()
