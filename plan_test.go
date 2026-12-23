@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
@@ -745,14 +746,14 @@ func TestPlanAll(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeStart(t, e, "windows")
 	setProjects(t, e, t.TempDir())
-	// #12 is unplanned, #14 has a session, #16 is planned, #18 is blocked,
+	// #12 is unplanned, #14 has a running plan session, #16 is planned, #18 is blocked,
 	// #20 is a parent, and #22 lacks gh.ReadyLabel.
 	e.loadRepo = func(*env, context.Context, string, string) (gh.Repo, error) {
 		return gh.Repo{Name: "o/r", Issues: []gh.Issue{issue(12), issue(14), issue(16), issue(18, blockedBy(ref(12, "OPEN"))), issue(20, func(is *gh.Issue) {
 			is.SubIssues.Nodes = []gh.IssueRef{ref(18, "OPEN")}
 		}), issue(22, unlabeled)}}, nil
 	}
-	addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: filepath.Join(t.TempDir(), "issue-14")})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()})
 	if err := os.Remove(filepath.Join(dir, "plans", "12.md")); err != nil {
 		t.Fatal(err)
 	}

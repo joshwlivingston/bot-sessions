@@ -97,40 +97,50 @@ func userMessage(cwd string, content any) map[string]any {
 	}
 }
 
-func TestStatusCodexBuild(t *testing.T) {
+func TestStatusRecordedSessions(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name, want string
-		change     func(*session.Session)
-	}{
-		{"running", "session", nil},
-		{"pull request", "PR #30", nil},
-		{"starting", "unplanned", func(r *session.Session) { r.WrapperPID = 0 }},
-		{"claimed", "unplanned", func(r *session.Session) { r.AgentPID = 0 }},
-		{"failed", "unplanned, session failed", func(r *session.Session) { r.Error = "boom" }},
-		{"stopped", "unplanned", func(r *session.Session) { r.WrapperPID = 1 << 30 }},
-		{"child exited", "unplanned", func(r *session.Session) { r.AgentPID = 1 << 30 }},
-		{"closing", "unplanned", func(r *session.Session) { r.ClosingPID, r.ClosingStarted = os.Getpid(), r.Started }},
-		{"plan", "unplanned", func(r *session.Session) { r.Mode = "plan" }},
-		{"elsewhere", "unplanned", func(r *session.Session) { r.Worktree += "-other" }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			e := testEnv(t, newRepo(t))
-			setProjects(t, e, t.TempDir())
-			var prs []gh.PR
-			if tc.name == "pull request" {
-				prs = []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(9, "OPEN")}}}}
-			}
-			setRepo(t, e, []gh.Issue{issue(9)}, prs)
-			r := session.Session{Agent: "codex", Issue: 9, Mode: "build", Worktree: e.dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()}
-			if tc.change != nil {
-				tc.change(&r)
-			}
-			addRecord(t, e, r)
-			if got, want := statusLine(t, runStatusOK(t, e), 9), "#9 "+tc.want+" Issue 9"; got != want {
-				t.Errorf("row = %q, want %q", got, want)
-			}
-		})
+	for _, agent := range []string{"", "codex"} {
+		for _, tc := range []struct {
+			name, mode, group, note string
+			change                  func(*session.Session)
+		}{
+			{"plan", "plan", "Planning", "session", nil},
+			{"build", "build", "Building", "session", nil},
+			{"review", "review", "Reviewing", "session", nil},
+			{"blocked plan", "plan", "Planning", "session, blocked by #4", nil},
+			{"pull request", "build", "Building", "PR #30", nil},
+			{"starting", "plan", "Ready to plan", "unplanned", func(r *session.Session) { r.WrapperPID = 0 }},
+			{"claimed", "plan", "Ready to plan", "unplanned", func(r *session.Session) { r.AgentPID = 0 }},
+			{"failed", "plan", "Ready to plan", "unplanned, session failed", func(r *session.Session) { r.Error = "boom" }},
+			{"stopped", "plan", "Ready to plan", "unplanned", func(r *session.Session) { r.WrapperPID = 1 << 30 }},
+			{"child exited", "plan", "Ready to plan", "unplanned", func(r *session.Session) { r.AgentPID = 1 << 30 }},
+			{"closing", "plan", "Ready to plan", "unplanned", func(r *session.Session) { r.ClosingPID, r.ClosingStarted = os.Getpid(), r.Started }},
+			{"elsewhere", "plan", "Ready to plan", "unplanned", func(r *session.Session) { r.Worktree += "-other" }},
+		} {
+			t.Run(recordedAgent(agent)+" "+tc.name, func(t *testing.T) {
+				e := testEnv(t, newRepo(t))
+				setProjects(t, e, t.TempDir())
+				var prs []gh.PR
+				if tc.name == "pull request" {
+					prs = []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(9, "OPEN")}}}}
+				}
+				nine := issue(9)
+				if tc.name == "blocked plan" {
+					nine = issue(9, blockedBy(ref(4, "OPEN")))
+				}
+				setRepo(t, e, []gh.Issue{nine}, prs)
+				r := session.Session{Agent: agent, Issue: 9, Mode: tc.mode, Worktree: e.dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()}
+				if tc.change != nil {
+					tc.change(&r)
+				}
+				addRecord(t, e, r)
+				md := runStatusOK(t, e, "--md")
+				want := "## " + tc.group + "\n\n- #9 Issue 9 (" + tc.note + ")\n"
+				if !strings.Contains(md, want) {
+					t.Errorf("markdown = %q, want it to hold %q", md, want)
+				}
+			})
+		}
 	}
 }
 
@@ -561,7 +571,7 @@ func setSearchRepo(t *testing.T) *env {
 		// #2 matches, and its blocker #3 doesn't.
 		issue(2, titled("prune asks first"), blockedBy(ref(3, "OPEN"))),
 		issue(3, titled("Fix the approval hook")),
-		// #6 is the only building issue, and it doesn't match.
+		// #6 is the only issue with an open pull request, and it doesn't match.
 		issue(6, titled("Other work")),
 		// The parent doesn't match, and only one of its sub-issues does.
 		issue(10, titled("Filter status"), subIssues(ref(11, "OPEN"), ref(12, "OPEN"))),
@@ -622,7 +632,7 @@ func setLabelRepo(t *testing.T) *env {
 		issue(3, labeled("feat")),
 		// A label that only contains the name doesn't match.
 		issue(4, labeled("bugfix")),
-		// #6 is the only building issue, and it doesn't match.
+		// #6 is the only issue with an open pull request, and it doesn't match.
 		issue(6, labeled("docs")),
 		// The parent doesn't match, and only one of its sub-issues does.
 		issue(10, labeled("feat"), subIssues(ref(11, "OPEN"), ref(12, "OPEN"))),
@@ -924,6 +934,7 @@ func setGroupsRepo(t *testing.T) *env {
 	e := testEnv(t, dir)
 	saved := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	planSavedAt(t, dir, 7, saved)
+	planSavedAt(t, dir, 9, saved)
 	setRepo(t, e, []gh.Issue{
 		// A chain: #1, then #2, then #3.
 		issue(1, labeled("bug", "docs")),
@@ -931,18 +942,20 @@ func setGroupsRepo(t *testing.T) *env {
 		issue(3, blockedBy(ref(2, "OPEN"))),
 		// #4 is blocked by #1, like #2.
 		issue(4, blockedBy(ref(1, "OPEN"))),
-		// #5 is blocked only by building #6.
+		// #5 is blocked only by #6, which has an open pull request.
 		issue(5, blockedBy(ref(6, "OPEN"))),
 		issue(6, labeled("bug")),
 		// #7 changed after its plan was saved.
 		issue(7, func(is *gh.Issue) { edited := saved.Add(time.Hour); is.LastEditedAt = &edited }),
-		// #8 is building and blocked by #1.
+		// #8 has an open pull request and is blocked by #1.
 		issue(8, blockedBy(ref(1, "OPEN"))),
+		// #9 has a plan saved after its last change.
+		issue(9),
 		// The parent's blocker #1 blocks both sub-issues.
 		issue(10, blockedBy(ref(1, "OPEN")), subIssues(ref(11, "OPEN"), ref(12, "OPEN"), ref(13, "CLOSED"), ref(18, "OPEN"))),
 		issue(11, parentOf(10)),
 		issue(12, parentOf(10), blockedBy(ref(11, "OPEN"))),
-		// #18 is building and gets the blocker of its parent #10.
+		// #18 has an open pull request and gets the blocker of its parent #10.
 		issue(18, parentOf(10)),
 		// #14 is blocked by the parent issue #10.
 		issue(14, blockedBy(ref(10, "OPEN"))),
@@ -969,16 +982,16 @@ func TestStatusBuildingNote(t *testing.T) {
 		it   item
 		want string
 	}{
-		{item{session: true, blockers: []string{"#4", "x/y#3"}}, "session, blocked by #4, x/y#3"},
-		{item{session: true}, "session"},
-		{item{session: true, failed: true}, "session failed"},
-		{item{session: true, failed: true, blockers: []string{"#4"}}, "session failed, blocked by #4"},
+		{item{mode: "build", blockers: []string{"#4", "x/y#3"}}, "session, blocked by #4, x/y#3"},
+		{item{mode: "build"}, "session"},
+		{item{mode: "build", failed: true}, "session failed"},
+		{item{mode: "build", failed: true, blockers: []string{"#4"}}, "session failed, blocked by #4"},
 		{item{pr: 12, failed: true}, "PR #12, session failed"},
 		{item{pr: 12, failed: true, blockers: []string{"#4"}}, "PR #12, session failed, blocked by #4"},
 		{item{state: statePlanned, failed: true}, "planned, session failed"},
 		{item{state: stateBlocked, blockers: []string{"#7"}, failed: true}, "#7, session failed"},
 		{item{state: stateBlocked, blockers: []string{"#7"}, queued: true}, "#7, queued"},
-		{item{session: true, failed: true, queued: true}, "session failed, queued"},
+		{item{mode: "build", failed: true, queued: true}, "session failed, queued"},
 	} {
 		if got := (entry{item: &tc.it}).note(); got != tc.want {
 			t.Errorf("note() = %q, want %q", got, tc.want)
@@ -1021,7 +1034,7 @@ func setNumbersRepo(t *testing.T) *env {
 		issue(1, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(2, "OPEN"))),
 		issue(2),
 		issue(3, blockedBy(ref(2, "OPEN"))),
-		// Named #6 is building, and so is #7.
+		// Named #6 has an open pull request, and so does #7.
 		issue(6, labeled("bug")),
 		issue(7),
 		// Named parent #10 has two sub-issues, and #12 has its own sub-issue.
@@ -1192,7 +1205,7 @@ func TestStatusAroundOnlyBlocks(t *testing.T) {
 	t.Parallel()
 	e := setAroundRepo(t)
 	got := runStatusOK(t, e, "--around", "4")
-	if want := "Ready now\n  #4  unplanned  Issue 4\nBlocked\n  #3  #4         Issue 3\n"; got != want {
+	if want := "Ready to plan\n  #4  unplanned  Issue 4\nBlocked\n  #3  #4         Issue 3\n"; got != want {
 		t.Errorf("output = %q, want %q", got, want)
 	}
 }
@@ -1369,13 +1382,13 @@ func TestStatusRange(t *testing.T) {
 		}
 		return e
 	}
-	if got, want := runStatusOK(t, newEnv(), "2:5"), "Ready now\n  #3  unplanned  Issue 3\n"; got != want {
+	if got, want := runStatusOK(t, newEnv(), "2:5"), "Ready to plan\n  #3  unplanned  Issue 3\n"; got != want {
 		t.Errorf("status 2:5 = %q, want %q", got, want)
 	}
 	if got, want := runStatusOK(t, newEnv(), "4:6"), "No named issue is open.\n"; got != want {
 		t.Errorf("status 4:6 = %q, want %q", got, want)
 	}
-	if got, want := runStatusOK(t, newEnv(), "7", "1:2"), "Ready now\n  #1  unplanned  Issue 1\n  #7  unplanned  Issue 7\n"; got != want {
+	if got, want := runStatusOK(t, newEnv(), "7", "1:2"), "Ready to plan\n  #1  unplanned  Issue 1\n  #7  unplanned  Issue 7\n"; got != want {
 		t.Errorf("status 7 1:2 = %q, want %q", got, want)
 	}
 }
@@ -1389,10 +1402,10 @@ func TestStatusPullRequests(t *testing.T) {
 		stdout string
 		stderr string
 	}{
-		{name: "open issue", args: []string{"30"}, stdout: "PR #30 closes #3\nReady now\n  #3  unplanned  Issue 3\n"},
-		{name: "closed issue", args: []string{"31", "1"}, stdout: "PR #31 closes #2\nReady now\n  #1  unplanned  Issue 1\n"},
+		{name: "open issue", args: []string{"30"}, stdout: "PR #30 closes #3\nReady to plan\n  #3  unplanned  Issue 3\n"},
+		{name: "closed issue", args: []string{"31", "1"}, stdout: "PR #31 closes #2\nReady to plan\n  #1  unplanned  Issue 1\n"},
 		{name: "no issue", args: []string{"32"}, code: 1, stdout: "PR #32 closes no issue in this repository\n", stderr: "bot-sessions status: found no issue to list\n"},
-		{name: "pull request range", args: []string{"--prs-only", "30:40"}, stdout: "PR #30 closes #3\nPR #31 closes #2\nPR #32 closes no issue in this repository\nReady now\n  #3  unplanned  Issue 3\n"},
+		{name: "pull request range", args: []string{"--prs-only", "30:40"}, stdout: "PR #30 closes #3\nPR #31 closes #2\nPR #32 closes no issue in this repository\nReady to plan\n  #3  unplanned  Issue 3\n"},
 		{name: "typed closed issue", args: []string{"2"}, code: 2, stderr: "bot-sessions status: #2 is not an open issue in this repository\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1418,7 +1431,7 @@ func TestStatusAll(t *testing.T) {
 		return e
 	}
 	all := runStatusOK(t, newEnv(), "--all")
-	if want := "Ready now\n  #1  unplanned  Issue 1\n  #3  unplanned  Issue 3\n"; all != want {
+	if want := "Ready to plan\n  #1  unplanned  Issue 1\n  #3  unplanned  Issue 3\n"; all != want {
 		t.Errorf("status --all = %q, want %q", all, want)
 	}
 	if bare := runStatusOK(t, newEnv()); bare != all {
@@ -1486,7 +1499,7 @@ func TestStatusArgumentErrors(t *testing.T) {
 	t.Run("--md 142", func(t *testing.T) {
 		e := testEnv(t, newRepo(t))
 		setRepo(t, e, []gh.Issue{issue(142)}, nil)
-		if got, want := runStatusOK(t, e, "--md", "142"), "## Ready now\n\n- #142 Issue 142 (unplanned)\n"; got != want {
+		if got, want := runStatusOK(t, e, "--md", "142"), "## Ready to plan\n\n- #142 Issue 142 (unplanned)\n"; got != want {
 			t.Errorf("output = %q, want %q", got, want)
 		}
 	})
@@ -1500,7 +1513,7 @@ func TestStatusArgumentErrors(t *testing.T) {
 	t.Run("--expand 10", func(t *testing.T) {
 		e := testEnv(t, newRepo(t))
 		setRepo(t, e, []gh.Issue{issue(10)}, nil)
-		if got, want := runStatusOK(t, e, "--expand", "10"), "Ready now\n  #10  unplanned  Issue 10\n"; got != want {
+		if got, want := runStatusOK(t, e, "--expand", "10"), "Ready to plan\n  #10  unplanned  Issue 10\n"; got != want {
 			t.Errorf("output = %q, want %q", got, want)
 		}
 	})
@@ -1583,7 +1596,7 @@ func TestStatusWatchPlainFailedRefresh(t *testing.T) {
 	setTerminal(t, e, false)
 	out := runStatusOK(t, e, "--watch", "--interval", "10s")
 	want := "Updated 15:04:05. Refreshes every 10s. Press Ctrl+C to stop.\n\n" +
-		"Ready now\n  #1  unplanned  Issue 1\n" +
+		"Ready to plan\n  #1  unplanned  Issue 1\n" +
 		"\nRefresh at 15:04:15 failed: gh api graphql: exit status 1: rate limited\n"
 	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
@@ -1603,7 +1616,7 @@ func TestStatusWatchPlainHidesSpinner(t *testing.T) {
 		return inner(ctx, host, repo, query, vars)
 	}
 	out := runStatusOK(t, e, "--watch")
-	want := "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\nReady now\n  #1  unplanned  Issue 1\n"
+	want := "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\nReady to plan\n  #1  unplanned  Issue 1\n"
 	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
@@ -1656,7 +1669,7 @@ func TestStatusWatchKeepsViewAfterFailedRefresh(t *testing.T) {
 	setWatchClock(t, e, 1)
 	out := runStatusOK(t, e, "--watch", "--interval", "10s")
 	frame := clearScreen + "Updated 15:04:05. Refreshes every 10s. Press Ctrl+C to stop.\n\n" +
-		"Ready now\n  #1  unplanned  Issue 1\n"
+		"Ready to plan\n  #1  unplanned  Issue 1\n"
 	want := spun + enterAltScreen + frame + "\n" + spun +
 		frame + "\nRefresh at 15:04:15 failed: gh api graphql: exit status 1: rate limited\n" + leaveAltScreen
 	if out != want {
@@ -1686,7 +1699,7 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	want := spun + enterAltScreen + clearScreen + "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\n" +
-		"Ready now\n  #1  unplanned  Issue 1\n" +
+		"Ready to plan\n  #1  unplanned  Issue 1\n" +
 		"\n" + spun + leaveAltScreen
 	if got := stdout.String(); got != want {
 		t.Errorf("output = %q, want %q", got, want)
@@ -1894,8 +1907,8 @@ func TestStatusWatchScrollRedraws(t *testing.T) {
 	}
 	header := "Updated 15:04:05. Refreshes every 30s. Scroll with the arrow keys. Press q to stop."
 	want := spun + enterAltScreen + wheelOn +
-		clearScreen + header + "\n\nReady now" +
-		clearScreen + "\nReady now\n  #1  unplanned  Issue 1" +
+		clearScreen + header + "\n\nReady to plan" +
+		clearScreen + "\nReady to plan\n  #1  unplanned  Issue 1" +
 		wheelOff + leaveAltScreen
 	if got := stdout.String(); got != want {
 		t.Errorf("output = %q, want %q", got, want)
@@ -1921,7 +1934,7 @@ func TestStatusWatchQuit(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	want := spun + enterAltScreen + wheelOn + clearScreen + "Updated 15:04:05. Refreshes every 30s. Scroll with the arrow keys. Press q to stop.\n\n" +
-		"Ready now\n  #1  unplanned  Issue 1\n" + wheelOff + leaveAltScreen
+		"Ready to plan\n  #1  unplanned  Issue 1\n" + wheelOff + leaveAltScreen
 	if got := stdout.String(); got != want {
 		t.Errorf("output = %q, want %q", got, want)
 	}
@@ -2092,9 +2105,9 @@ func TestStatusUnblockedWithFilters(t *testing.T) {
 		flags []string
 		want  string
 	}{
-		{[]string{"--label", "bug"}, "Ready now\n  #1  unplanned  bug  Prune old worktrees\n  #3  unplanned  bug  Fix the approval hook\n"},
-		{[]string{"--search", "prune"}, "Ready now\n  #1  unplanned  bug   Prune old worktrees\n  #2  unplanned  feat  Prune closed sessions\n"},
-		{[]string{"1", "3", "4"}, "Ready now\n  #1  unplanned  bug  Prune old worktrees\n  #3  unplanned  bug  Fix the approval hook\n"},
+		{[]string{"--label", "bug"}, "Ready to plan\n  #1  unplanned  bug  Prune old worktrees\n  #3  unplanned  bug  Fix the approval hook\n"},
+		{[]string{"--search", "prune"}, "Ready to plan\n  #1  unplanned  bug   Prune old worktrees\n  #2  unplanned  feat  Prune closed sessions\n"},
+		{[]string{"1", "3", "4"}, "Ready to plan\n  #1  unplanned  bug  Prune old worktrees\n  #3  unplanned  bug  Fix the approval hook\n"},
 	}
 	for _, c := range cases {
 		t.Run(strings.Join(c.flags, " "), func(t *testing.T) {

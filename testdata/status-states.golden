@@ -1,8 +1,9 @@
-Building
-  #2  PR #6      Show what is planned, building and ready next in a repository
-Ready now
-  #4  planned    Read the convention file
+Ready to plan
   #5  unplanned  Release binaries
   #7  stale      Count plans as stale
+Ready to build
+  #4  planned    Read the convention file
+Ready to review
+  #2  PR #6      Show what is planned, building and ready next in a repository
 Blocked
   #3  #4         Open sessions
