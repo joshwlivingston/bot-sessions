@@ -423,3 +423,24 @@ func TestTruncatedFeedFillsRepository(t *testing.T) {
 		t.Errorf("reads = %v, want %v", h.reads, want)
 	}
 }
+
+func TestGoneReferenceStaysUnread(t *testing.T) {
+	h := filledHub(t)
+	h.quiet(lib, false)
+	h.feed(app, EventsFeed, "e1", "", "")
+	h.feed(app, RunsFeed, "e1", "", "")
+	h.feed(app, IssuesFeed, "e1", `[{"number":2,"updated_at":"2026-01-01T00:00:00Z"}]`, "e2")
+	h.set(app, issueNode(2, "OPEN", "two", gh.Ref("o/lib", 77, "OPEN")))
+	h.pass()
+	if want := []string{"o/app:2", "o/lib:77"}; !reflect.DeepEqual(h.reads, want) {
+		t.Errorf("first pass reads = %v, want %v", h.reads, want)
+	}
+	h.reads = nil
+	h.feed(app, IssuesFeed, "e2", "", "")
+	before, _ := h.f.DB.Generation()
+	h.pass()
+	after, _ := h.f.DB.Generation()
+	if len(h.reads) != 0 || after != before {
+		t.Errorf("second pass read %v and moved the generation from %d to %d", h.reads, before, after)
+	}
+}

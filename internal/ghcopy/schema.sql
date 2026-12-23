@@ -37,6 +37,15 @@ CREATE TABLE feeds (
 	PRIMARY KEY (host, repo, feed)
 );
 
+-- gone holds each number that GitHub reported as naming nothing, so that a
+-- reference to it stays unread.
+CREATE TABLE gone (
+	host TEXT NOT NULL,
+	repo TEXT NOT NULL COLLATE NOCASE,
+	number INTEGER NOT NULL,
+	PRIMARY KEY (host, repo, number)
+);
+
 -- labels is a JSON array of names. The head fields are a pull request's.
 CREATE TABLE items (
 	host TEXT NOT NULL,

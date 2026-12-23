@@ -511,9 +511,10 @@ func (s snap) referenced(r Repo) ([]int, error) {
 }
 
 // unread lists the numbers in r that an item in another repository names
-// and that the copy lacks.
+// and that the copy lacks, leaving out each number that names nothing.
 func (s snap) unread(r Repo) ([]int, error) {
-	return s.refNumbers(r, " AND NOT EXISTS (SELECT 1 FROM items t WHERE t.host = refs.host AND t.repo = refs.ref_repo AND t.number = refs.ref_number)")
+	return s.refNumbers(r, ` AND NOT EXISTS (SELECT 1 FROM items t WHERE t.host = refs.host AND t.repo = refs.ref_repo AND t.number = refs.ref_number)
+		AND NOT EXISTS (SELECT 1 FROM gone g WHERE g.host = refs.host AND g.repo = refs.ref_repo AND g.number = refs.ref_number)`)
 }
 
 // refNumbers lists the numbers in r that an item in another repository

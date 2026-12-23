@@ -23,7 +23,7 @@ var schema string
 
 // schemaVersion is the PRAGMA user_version that schema.sql writes. Raise it
 // with each change to schema.sql.
-const schemaVersion = 1
+const schemaVersion = 2
 
 // FileName is the database's file name.
 const FileName = "bot-sessions.db"
@@ -329,6 +329,9 @@ func (d *DB) Save(r Repo, items []Item, gone []int, done *Refresh) error {
 			if err := deleteItem(tx, r, n); err != nil {
 				return err
 			}
+			if _, err := tx.Exec("INSERT OR IGNORE INTO gone (host, repo, number) VALUES (?, ?, ?)", r.Host, r.Name, n); err != nil {
+				return err
+			}
 		}
 		for _, it := range items {
 			if err := saveItem(tx, r, it); err != nil {
@@ -367,6 +370,9 @@ func deleteItem(tx *sql.Tx, r Repo, n int) error {
 
 func saveItem(tx *sql.Tx, r Repo, it Item) error {
 	if err := deleteItem(tx, r, it.Number); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM gone WHERE host = ? AND repo = ? AND number = ?", r.Host, r.Name, it.Number); err != nil {
 		return err
 	}
 	labels, err := marshalLabels(it.Labels)
