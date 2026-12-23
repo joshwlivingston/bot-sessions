@@ -255,6 +255,10 @@ type thread struct {
 // start.
 const setupWait = time.Minute
 
+// errLate is the error of a thread whose first turn started after
+// setupWait, when the proxy had already ended.
+var errLate = errors.New("codex app-server proxy: the thread started after the one-minute deadline, which ended the proxy")
+
 // openThread starts a thread in dir with config through codex app-server
 // proxy, and starts its first turn with prompt. Codex can't resume a thread
 // before its first message.
@@ -288,8 +292,8 @@ func openThread(dir, prompt string, config map[string]any) (t *thread, err error
 	// A server that never answers would hold the session before its TUI.
 	deadline := time.AfterFunc(setupWait, func() { _ = proxy.Process.Kill() })
 	defer func() {
-		if !deadline.Stop() && err != nil {
-			err = fmt.Errorf("codex app-server proxy: no reply within %s: %w", setupWait, err)
+		if !deadline.Stop() && err != nil && !errors.Is(err, errLate) {
+			err = fmt.Errorf("codex app-server proxy: no reply within a minute: %w", err)
 		}
 	}()
 	a, err := newAppServer(out, in)
@@ -309,7 +313,7 @@ func openThread(dir, prompt string, config map[string]any) (t *thread, err error
 		return nil, err
 	}
 	if !deadline.Stop() {
-		return nil, errors.New("the reply to turn/start came after the proxy's deadline")
+		return nil, errLate
 	}
 	t = &thread{id: started.Thread.ID, proxy: proxy, in: in, enc: a.enc, next: a.next, running: turn.Turn.ID, replies: make(chan int, 16), done: make(chan struct{})}
 	go t.read(a.dec)
