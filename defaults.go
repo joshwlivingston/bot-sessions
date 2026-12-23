@@ -141,13 +141,24 @@ func checkAgentEffort(name string, c choice) error {
 
 // writeDefault sets name's entry in the defaults file at path, keeps the
 // other entries, and creates the file and its folder when they are missing.
+// It checks only the new entry, so a write can replace an entry with an
+// error.
 func writeDefault(path, name string, c choice) error {
-	entries, err := readDefaults(path)
-	if err != nil {
+	if err := checkChoice(name, c); err != nil {
 		return err
 	}
+	entries := map[string]choice{}
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if text := strings.TrimSpace(withoutBOM(data)); text != "" {
+		if err := json.Unmarshal([]byte(text), &entries); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+	}
 	entries[name] = c
-	data, err := json.MarshalIndent(entries, "", "  ")
+	data, err = json.MarshalIndent(entries, "", "  ")
 	if err != nil {
 		return err
 	}

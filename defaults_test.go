@@ -118,3 +118,31 @@ func TestWriteDefault(t *testing.T) {
 		t.Errorf("file = %s, want %s", data, want)
 	}
 }
+
+func TestWriteDefaultReplacesBadEntry(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "defaults.json")
+	writeFile(t, path, `{"build": {"agent": "aider"}}`)
+	if err := writeDefault(path, "build", choice{Agent: "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readDefaults(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["build"] != (choice{Agent: "codex"}) {
+		t.Errorf("build = %+v, want codex", got["build"])
+	}
+}
+
+func TestWriteDefaultRefusesBadEntry(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "defaults.json")
+	err := writeDefault(path, "build", choice{Agent: "claude", Effort: "ultra"})
+	if err == nil || err.Error() != `build: unknown effort "ultra" for claude; use one of low, medium, high, xhigh, max` {
+		t.Errorf("writeDefault error = %v, want the unknown effort", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("file exists after a refused write: %v", err)
+	}
+}
