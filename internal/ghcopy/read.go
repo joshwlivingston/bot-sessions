@@ -29,7 +29,7 @@ func view[T any](d *DB, f func(s snap) (T, error)) (T, error) {
 	if err != nil {
 		return *new(T), err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	return f(snap{tx})
 }
 

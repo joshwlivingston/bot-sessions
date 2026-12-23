@@ -112,7 +112,7 @@ func (h *hub) graphQL(_ context.Context, _, repo, query string, _ map[string]str
 		var numbers []string
 		for _, sub := range m {
 			var n int
-			fmt.Sscan(sub[1], &n)
+			_, _ = fmt.Sscan(sub[1], &n)
 			numbers = append(numbers, sub[1])
 			if node, ok := h.nodes[name][n]; ok {
 				fields["n"+sub[1]] = node
