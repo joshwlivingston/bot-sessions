@@ -570,7 +570,7 @@ func TestPlanTmux(t *testing.T) {
 	}
 }
 
-const optInQuestion = "Cover every Claude session in this repo? This writes .claude/settings.json. [y/N] "
+const optInQuestion = "Cover every Claude session in this repo? This writes .claude/settings.json and .mcp.json. [y/N] "
 
 // planAsking runs plan for issue with the opt-in question on and input as
 // the answers.
@@ -599,7 +599,7 @@ func TestPlanOptInYesWritesSettings(t *testing.T) {
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
 	stdout := planAsking(t, e, "14", "y\n")
-	if want := optInQuestion + "wrote .claude/settings.json; review and commit it\n"; !strings.HasPrefix(stdout, want) {
+	if want := optInQuestion + claudeWrote; !strings.HasPrefix(stdout, want) {
 		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
 	}
 	if settings, declined := optInState(t, dir); !settings || declined {
