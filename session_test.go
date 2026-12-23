@@ -660,6 +660,37 @@ func TestCodexSession(t *testing.T) {
 	}
 }
 
+func TestCodexSessionPutsGhShimFirstInThread(t *testing.T) {
+	installCodexHelper(t)
+	t.Setenv(gh.GHPathEnv, "")
+	e, wt := startedSession(t)
+	bin := filepath.Join(t.TempDir(), "bin")
+	real := filepath.Join(t.TempDir(), "gh")
+	e.lookPath = func(name string) (string, error) {
+		if name == "gh" {
+			return real, nil
+		}
+		return exec.LookPath(name)
+	}
+	e.ghShim = func(*env, string) (string, error) { return ensureGhShim(bin, os.Args[0]) }
+	file := filepath.Join(t.TempDir(), "args")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	s := opening{Session: &session.Session{Agent: "codex", Mode: "build", Issue: 14, Worktree: wt}}
+	args := sessionArgs(e.dir, sessionSelf, s)
+	e.moveTo(wt)
+	var stderr strings.Builder
+	if code := e.run(args[1:], io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	_, config := codexThread(t, file)
+	policy, _ := config["shell_environment_policy"].(map[string]any)
+	shell, _ := policy["set"].(map[string]any)
+	if path := fmt.Sprint(shell["PATH"]); shell[gh.GHPathEnv] != real || !strings.HasPrefix(path, bin+string(os.PathListSeparator)) {
+		t.Errorf("thread %s = %v and PATH = %q, want %q and PATH that starts with %q", gh.GHPathEnv, shell[gh.GHPathEnv], path, real, bin)
+	}
+}
+
 func mustJSON(t *testing.T, v any) string {
 	t.Helper()
 	data, err := json.Marshal(v)

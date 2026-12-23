@@ -186,6 +186,10 @@ type Launch struct {
 	// DraftFolders lists the folders that the session writes its drafts
 	// to, such as issue bodies and plans.
 	DraftFolders []string
+	// Env lists the NAME=value entries that the agent and its shell
+	// commands get on top of the wrapper's environment, such as the gh
+	// shim's PATH.
+	Env []string
 }
 
 // Start holds how the wrapper runs a session.

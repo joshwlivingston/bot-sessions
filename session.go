@@ -213,6 +213,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 			_ = approvals.Close()
 		}
 	}()
+	shim := e.ghShimEnv(self, stderr)
 	start, err := a.Settings(agent.Launch{
 		Worktree:     worktree,
 		Root:         root,
@@ -228,6 +229,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 		RepoRules:    func() map[string]bool { return e.repoRules(worktree) },
 		Identify:     managedCalls,
 		DraftFolders: draftFolders(root, opts.Mode),
+		Env:          shim,
 	})
 	if errors.Is(err, agent.ErrAccess) {
 		keepMessage()
@@ -255,7 +257,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 	// A later value wins, so a mode or worktree inherited from an outer
 	// session is replaced.
 	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.AgentEnv+"="+approvals.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
-	cmd.Env = append(cmd.Env, e.ghShimEnv(self, stderr)...)
+	cmd.Env = append(cmd.Env, shim...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		leave()

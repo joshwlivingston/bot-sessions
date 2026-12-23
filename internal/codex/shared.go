@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,13 +24,20 @@ import (
 // commands need. A thread in Codex's shared server runs them with the
 // server's environment, so the session's flags set them.
 func sessionVars(l agent.Launch) map[string]string {
-	return map[string]string{
+	vars := map[string]string{}
+	for _, entry := range l.Env {
+		if name, value, ok := strings.Cut(entry, "="); ok {
+			vars[name] = value
+		}
+	}
+	maps.Copy(vars, map[string]string{
 		runner.AgentEnv:        l.Endpoint,
 		runner.SessionTokenEnv: l.Token,
 		runner.ModeEnv:         l.Mode,
 		runner.WorktreeEnv:     l.Worktree,
 		runner.ProgramEnv:      filepath.ToSlash(l.Self),
-	}
+	})
+	return vars
 }
 
 // approvalsReviewer is the setting that --approve-for-me adds to
