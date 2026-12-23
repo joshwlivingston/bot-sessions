@@ -33,7 +33,6 @@ type hook struct {
 type settings struct {
 	Config struct {
 		Features map[string]any
-		Reviewer string `json:"approvals_reviewer"`
 		// Permissions names the permissions profile that the session runs
 		// with, such as ":workspace".
 		Permissions string `json:"default_permissions"`
@@ -904,9 +903,6 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 	}
 	required = append(required, rulesRequired...)
 	flags, err = configure(dir, flags, state, required, inspect, func(final settings) error {
-		if err := checkReviewer(final.Config.Reviewer); err != nil {
-			return err
-		}
 		if len(permissions) > 0 && final.Config.Permissions != name {
 			return replaced(final.Layers, name)
 		}
@@ -975,16 +971,6 @@ func disableRepoApproval(s settings) (flags, state []string, err error) {
 	return flags, state, nil
 }
 
-// checkReviewer refuses a reviewer other than the maintainer. Codex reports
-// an unset approvals_reviewer as empty, and its default sends approvals to
-// the user.
-func checkReviewer(reviewer string) error {
-	if reviewer == "" || reviewer == "user" {
-		return nil
-	}
-	return fmt.Errorf("approvals_reviewer is %q, and Codex sends approvals to it; set approvals_reviewer = \"user\" in config.toml, or remove the setting, and check managed settings", reviewer)
-}
-
 // CheckHooks loads the hooks that a session in dir needs, as Settings does,
 // without the sandbox probe, the private approval server's check and a
 // thread. self is the bot-sessions program. problems explains each problem
@@ -1024,9 +1010,6 @@ func checkHooks(dir, self string, rules map[string]string, calls []string, ident
 	required = append(required, rulesRequired...)
 	// The private approval server's check needs a running session.
 	verify := func(final settings) error {
-		if err := checkReviewer(final.Config.Reviewer); err != nil {
-			return err
-		}
 		return verifyRepoHooks(final, rules, identify, missing)
 	}
 	if _, err := configure(dir, flags, state, required, read, verify); err != nil {

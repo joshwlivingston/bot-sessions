@@ -326,19 +326,6 @@ func TestMissingHookNamesField(t *testing.T) {
 	}
 }
 
-func TestReviewer(t *testing.T) {
-	t.Parallel()
-	for _, reviewer := range []string{"", "user"} {
-		if err := checkReviewer(reviewer); err != nil {
-			t.Errorf("checkReviewer(%q) = %v", reviewer, err)
-		}
-	}
-	err := checkReviewer("auto_review")
-	if err == nil || !strings.Contains(err.Error(), `"auto_review"`) || !strings.Contains(err.Error(), "config.toml") {
-		t.Fatalf("checkReviewer(auto_review) = %v", err)
-	}
-}
-
 func TestPermissionFlags(t *testing.T) {
 	t.Parallel()
 	const plans = `C:\projects\app\plans`
@@ -728,7 +715,6 @@ func TestCheckHooks(t *testing.T) {
 		name          string
 		layers        []layer
 		features      map[string]any
-		reviewer      string
 		repo          []hook
 		readErr       string
 		trust         bool
@@ -737,8 +723,6 @@ func TestCheckHooks(t *testing.T) {
 	}{
 		{name: "control", layers: []layer{userLayer}, repo: []hook{{Key: repoHook.Key, Source: "project", SourcePath: repoHook.SourcePath, EventName: "sessionStart", HandlerType: "command", Command: "bot-sessions rules tests", Enabled: true, CurrentHash: "repo", TrustStatus: "trusted"}}, trust: true},
 		{name: "hooks on over off", layers: []layer{on, off}, features: map[string]any{"hooks": true}, trust: true},
-		{name: "reviewer", layers: []layer{userLayer}, reviewer: "auto_review", trust: true,
-			wantProblems: []string{`approvals_reviewer is "auto_review", and Codex sends approvals to it; set approvals_reviewer = "user" in config.toml, or remove the setting, and check managed settings`}},
 		{name: "hooks off elsewhere", layers: []layer{on}, features: map[string]any{"hooks": false}, readErr: "enable features.hooks to start a Codex session", trust: true,
 			wantProblems: []string{"features.hooks = false in a config layer turns off the hooks that bot-sessions needs; remove the setting or set it to true"}},
 		{name: "hooks off", layers: []layer{skippedOff, off}, features: map[string]any{"hooks": false}, readErr: "enable features.hooks to start a Codex session", trust: true,
@@ -756,7 +740,7 @@ func TestCheckHooks(t *testing.T) {
 			read := func(_ string, args []string) (settings, error) {
 				flags := strings.Join(args, " ")
 				s := settings{Layers: tt.layers, Hooks: slices.Clone(tt.repo)}
-				s.Config.Features, s.Config.Reviewer = tt.features, tt.reviewer
+				s.Config.Features = tt.features
 				if strings.Contains(flags, "hooks.") {
 					for i, r := range required {
 						h := hook{Key: fmt.Sprintf("flags:%d", i), Source: "sessionFlags", SourcePath: "flags", EventName: r.Event, CurrentHash: "hash", HandlerType: r.handlerType(), Command: r.Command, Server: r.Server, Tool: r.Tool, Matcher: r.Matcher, StatusMessage: r.Status, Enabled: true, AdditionalContextLimit: r.ContextLimit}

@@ -435,12 +435,9 @@ func fakeCodexConfig(args []string) {
 		trust = "trusted"
 	}
 	problem := os.Getenv("BOT_SESSIONS_HOOK_FAILURE")
-	var reviewer any
 	switch problem {
 	case "trust":
 		trust = "untrusted"
-	case "reviewer":
-		reviewer = "auto_review"
 	case "permissions":
 		// Managed settings replace the session's default_permissions.
 		defaultPermissions = ":read-only"
@@ -490,7 +487,7 @@ func fakeCodexConfig(args []string) {
 		case "initialized":
 			continue
 		case "config/read":
-			result["config"] = map[string]any{"approvals_reviewer": reviewer, "mcp_servers": servers, "default_permissions": defaultPermissions, "permissions": permissions}
+			result["config"] = map[string]any{"mcp_servers": servers, "default_permissions": defaultPermissions, "permissions": permissions}
 			user := map[string]any{"projects": map[string]any{req.Params.Cwd: map[string]string{"trust_level": "trusted"}}, "windows": map[string]string{"sandbox": "elevated"}}
 			if v := os.Getenv("BOT_SESSIONS_FAKE_CODEX_USER"); v != "" {
 				user = nil

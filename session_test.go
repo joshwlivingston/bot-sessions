@@ -563,7 +563,7 @@ func TestCodexSession(t *testing.T) {
 func TestCodexSessionRejectsUnsafeSettings(t *testing.T) {
 	installCodexHelper(t)
 	for _, tt := range []struct{ problem, want string }{
-		{"trust", "trust"}, {"reviewer", "approvals_reviewer"}, {"optional", "private approval server"}, {"prompting", "private approval server"},
+		{"trust", "trust"}, {"optional", "private approval server"}, {"prompting", "private approval server"},
 	} {
 		t.Run(tt.problem, func(t *testing.T) {
 			e, wt := startedSession(t)
