@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/issueprompt"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
@@ -36,7 +37,7 @@ func Describe(dir string, args []string, mode string, commands Commands, resolve
 	if len(args) == 0 || !commands[name].Protected(name, args, mode, name == "review-gate" && hasFlag(args[1:], "--skip")) {
 		return Action{}, fmt.Errorf("bot-sessions %s runs without approval; run it in the shell", strings.Join(args, " "))
 	}
-	if name == "issue" {
+	if name == "issue" || name == "gh" && gh.ParseWrite(args[1:], os.Getenv("GH_REPO")).Command == "issue create" {
 		if denial := session.DenyIssueCreate(mode); denial != "" {
 			return Action{}, errors.New(denial)
 		}
@@ -81,7 +82,7 @@ func describe(dir string, args []string, mode string, commands Commands, resolve
 	if resolve != nil {
 		t, err := resolve(dir, args)
 		switch {
-		case name == "issue" || name == "draft" || name == "review-gate":
+		case name == "issue" || name == "draft" || name == "review-gate" || name == "gh":
 			// These commands select no issues, so only whether they run
 			// without a prompt counts.
 			targets = Targets{Auto: err == nil && t.Auto, AutoProblem: t.AutoProblem}
@@ -102,6 +103,8 @@ func describe(dir string, args []string, mode string, commands Commands, resolve
 		text = nextPrompt(dir, args, mode, commands)
 	case "issue":
 		text, drafts = issuePrompt(dir, rest, &targets)
+	case "gh":
+		text, drafts = ghPrompt(dir, rest, &targets)
 	case "review-gate":
 		text = reviewGatePrompt(dir, rest)
 	case "draft":
@@ -195,6 +198,83 @@ func issuePrompt(dir string, args []string, targets *Targets) (string, []chatche
 		return prompt, nil
 	}
 	return prompt, []chatcheck.Draft{*draft}
+}
+
+// ghPrompt describes bot-sessions gh: the gh command line, each issue and
+// pull request that it touches, and each title, body and file that it
+// sends. It records the file's bytes in targets. gh reads only one standard
+// input, so a write that reads more than one file gets an unknown body.
+func ghPrompt(dir string, args []string, targets *Targets) (string, []chatcheck.Draft) {
+	w := gh.ParseWrite(args, os.Getenv("GH_REPO"))
+	repo := w.Repo
+	if repo == "" {
+		repo = upstreamRepo(dir)
+	}
+	p := &promptLines{}
+	p.add("Action", "bot-sessions gh")
+	p.add("Repository", repo)
+	p.add("Command", "gh "+quoteArgs(args))
+	var touched []string
+	for _, n := range w.Numbers {
+		touched = append(touched, "#"+n)
+	}
+	switch {
+	case w.Created && w.Command == "issue create":
+		touched = append(touched, "a new issue")
+	case w.Created:
+		touched = append(touched, "a new pull request")
+	case w.CurrentPR:
+		touched = append(touched, "the current branch's pull request")
+	case w.PRBranch != "":
+		touched = append(touched, "the pull request of the branch "+w.PRBranch)
+	}
+	var details []string
+	if len(touched) > 0 {
+		details = append(details, "Touches: "+strings.Join(touched, ", "))
+		p.add("Touches", strings.Join(touched, ", "))
+	}
+	draft := chatcheck.Draft{Action: "bot-sessions gh", Repo: repo, Details: details}
+	for _, t := range w.Titles {
+		p.add("Title", t)
+		draft.Titles = append(draft.Titles, chatcheck.Text{Text: t, Known: true})
+	}
+	for _, b := range w.Bodies {
+		p.addText("Body", b)
+		draft.Bodies = append(draft.Bodies, chatcheck.Text{Text: b, Known: true})
+	}
+	several := len(w.Files) > 1
+	for _, f := range w.Files {
+		text, path, known := fileBody(dir, f.Path)
+		body := chatcheck.Text{Text: text, Known: known && !several}
+		if several {
+			body.Source = "comes from one of several files, and gh reads only one standard input"
+		}
+		p.addText("Body (from "+f.Path+")", text)
+		draft.Bodies = append(draft.Bodies, body)
+		if known && !several {
+			targets.Files = map[string]string{path: text}
+		}
+	}
+	if several {
+		p.add("Problem", "the command reads more than one file, and gh reads only one standard input, so the run tool refuses it")
+	}
+	if len(draft.Titles)+len(draft.Bodies) == 0 {
+		return p.String(), nil
+	}
+	return p.String(), []chatcheck.Draft{draft}
+}
+
+// quoteArgs joins args with spaces, and quotes each argument that holds a
+// space, a quote or nothing, so the line reads as the command's arguments.
+func quoteArgs(args []string) string {
+	quoted := make([]string, len(args))
+	for i, a := range args {
+		quoted[i] = a
+		if a == "" || strings.ContainsAny(a, " \t\n\"'") {
+			quoted[i] = strconv.Quote(a)
+		}
+	}
+	return strings.Join(quoted, " ")
 }
 
 // findJob is a variable so tests can supply a fixed job.

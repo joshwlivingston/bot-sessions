@@ -152,10 +152,11 @@ func IssueID(out []byte) string {
 	return strings.TrimSpace(string(out))
 }
 
-var createdURL = regexp.MustCompile(`https?://\S+/issues/(\d+)\s*$`)
+var createdURL = regexp.MustCompile(`https?://\S+/(?:issues|pull)/(\d+)\s*$`)
 
 // CreatedIssue reads the number and URL of the issue that gh issue create
-// printed. ok is false when the output ends without an issue URL.
+// printed, or of the pull request that gh pr create printed. ok is false
+// when the output ends without an issue or pull request URL.
 func CreatedIssue(out []byte) (number, url string, ok bool) {
 	m := createdURL.FindStringSubmatch(strings.TrimSpace(string(out)))
 	if m == nil {

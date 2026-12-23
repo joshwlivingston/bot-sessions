@@ -7,6 +7,7 @@ package broker
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,19 +49,27 @@ type ticket struct {
 	helper runner.Process
 }
 
+// ErrBroken is the error of a session whose shared broker closed, because a
+// second process asked to register as the session's approval helper.
+var ErrBroken = errors.New("the session's approval broker closed, because a second process asked to register as the session's approval helper")
+
 // Broker listens for the session's approval helper, runners and protected
 // commands. owner is the process that runs the broker. A direct broker
-// lacks a wrapper.
+// lacks a wrapper. A shared broker trusts an agent server that other
+// sessions share, and each request carries token.
 type Broker struct {
 	net.Listener
-	owner, wrapper, agentProc runner.Process
-	agent                     agent.Agent
-	mode, self, worktree      string
-	commands                  approval.Commands
-	mu                        sync.Mutex
-	helper                    net.Conn
-	issued                    bool
-	tickets                   map[string]*ticket
+	owner, wrapper, agentProc   runner.Process
+	agent                       agent.Agent
+	mode, self, worktree, token string
+	shared                      bool
+	commands                    approval.Commands
+	mu                          sync.Mutex
+	helper                      net.Conn
+	issued                      bool
+	tickets                     map[string]*ticket
+	broken                      chan struct{}
+	breakOnce                   sync.Once
 }
 
 // NewBroker starts listening for a's session in mode, whose worktree is
@@ -75,8 +84,15 @@ func NewBroker(a agent.Agent, mode, worktree, self string, commands approval.Com
 	if err != nil {
 		return nil, err
 	}
-	return &Broker{Listener: l, owner: p, wrapper: p, agent: a, mode: mode, worktree: worktree, self: self, commands: commands, tickets: map[string]*ticket{}}, nil
+	return &Broker{Listener: l, owner: p, wrapper: p, agent: a, mode: mode, worktree: worktree, self: self, token: rand.Text(), commands: commands, tickets: map[string]*ticket{}, broken: make(chan struct{})}, nil
 }
+
+// Token is the token that a shared broker requires in each request.
+func (b *Broker) Token() string { return b.token }
+
+// Broken closes when a shared broker closes because a second process asked
+// to register as the session's approval helper.
+func (b *Broker) Broken() <-chan struct{} { return b.broken }
 
 // DirectKey is the endpoint of the direct broker that serves the agent
 // process p.
@@ -122,6 +138,19 @@ func (b *Broker) Start(pid int) error {
 	return nil
 }
 
+// StartShared serves a session that runs in the agent server whose process
+// is pid, which other sessions share and the wrapper didn't start. Each
+// request must carry the broker's token.
+func (b *Broker) StartShared(pid int) error {
+	chain, err := runner.Ancestry(pid)
+	if len(chain) == 0 {
+		return fmt.Errorf("couldn't identify the agent's server: %v", err)
+	}
+	b.agentProc, b.shared = chain[0], true
+	go b.serve()
+	return nil
+}
+
 func (b *Broker) serve() {
 	for {
 		c, err := b.Accept()
@@ -145,11 +174,11 @@ func (b *Broker) Close() error {
 }
 
 // Request is a message to the broker. Role names the sender: helper or
-// invoke.
+// invoke. Token is the session's token, which a shared broker requires.
 type Request struct {
-	Role, Dir string
-	Args      []string
-	Skip      bool
+	Role, Dir, Token string
+	Args             []string
+	Skip             bool
 }
 
 // Response is the broker's answer to a request. Self is the installed
@@ -178,13 +207,16 @@ func (b *Broker) handle(c net.Conn) {
 	chain, _ := runner.Ancestry(peer.PID)
 	i := slices.Index(chain, b.agentProc)
 	direct := b.wrapper == runner.Process{}
-	if i < 1 || chain[0] != peer || !direct && (i+1 >= len(chain) || chain[i+1] != b.wrapper) {
+	if i < 1 || chain[0] != peer || !direct && !b.shared && (i+1 >= len(chain) || chain[i+1] != b.wrapper) {
 		return
 	}
 	enc, dec := json.NewEncoder(c), json.NewDecoder(c)
 	var r Request
 	// A direct broker runs in the approval server, which needs no helper.
 	if dec.Decode(&r) != nil || !same && r.Role != "invoke" || direct && r.Role == "helper" {
+		return
+	}
+	if b.shared && subtle.ConstantTimeCompare([]byte(r.Token), []byte(b.token)) != 1 {
 		return
 	}
 	if r.Role == "helper" {
@@ -194,6 +226,12 @@ func (b *Broker) handle(c net.Conn) {
 		b.mu.Lock()
 		if b.issued {
 			b.mu.Unlock()
+			// In a shared server, only an impostor that holds the token sends a
+			// second helper request, so no ticket can be trusted after it.
+			if b.shared {
+				_ = b.Close()
+				b.breakOnce.Do(func() { close(b.broken) })
+			}
 			return
 		}
 		b.helper = c
@@ -317,9 +355,20 @@ func sameDir(a, b string) bool {
 // r's command is such a command. A bot-sessions process above that agent is
 // a wrapper that Dial couldn't reach, such as the wrapper of a session that
 // runs a branch build with runner.AgentEnv cleared, so the request still
-// fails. agents lists every agent.
+// fails. A process with the token in runner.SessionTokenEnv runs in a
+// shared agent server, outside its wrapper's tree. Dial sends its request
+// with the token to the broker at the endpoint in runner.AgentEnv first,
+// because another session's wrapper can be an ancestor of that server.
+// agents lists every agent.
 func Dial(agents []agent.Agent, r Request, key string, unprotected bool) (net.Conn, Response, error) {
 	agentEndpoint := os.Getenv(runner.AgentEnv)
+	if token := os.Getenv(runner.SessionTokenEnv); token != "" && agentEndpoint != "" && (key == "" || key == agentEndpoint) {
+		shared := r
+		shared.Token = token
+		if c, reply, err := dialShared(agentEndpoint, shared); !errors.Is(err, errNoDirect) {
+			return c, reply, err
+		}
+	}
 	chain, err := runner.Ancestry(os.Getpid())
 	if len(chain) == 0 {
 		return nil, Response{}, err
@@ -407,6 +456,27 @@ func dialDirect(agents []agent.Agent, chain []runner.Process, r Request) (net.Co
 }
 
 var errNoDirect = errors.New("no direct broker listens")
+
+// dialShared sends r to the broker at endpoint. Any process can listen at a key, so the listener must run a
+// program named bot-sessions whose key is endpoint. The error is
+// errNoDirect when nothing listens at endpoint, and ErrApproval when the
+// listener refuses r.
+func dialShared(endpoint string, r Request) (net.Conn, Response, error) {
+	c, peer, err := runner.Dial(endpoint)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
+		return nil, Response{}, errNoDirect
+	}
+	if err != nil {
+		return nil, Response{}, ErrApproval
+	}
+	var reply Response
+	if peer.Key() == endpoint && peer.Program() == "bot-sessions" &&
+		json.NewEncoder(c).Encode(r) == nil && json.NewDecoder(c).Decode(&reply) == nil && reply.OK {
+		return c, reply, nil
+	}
+	c.Close()
+	return nil, Response{}, ErrApproval
+}
 
 // nearestHelped is the index in chain of the nearest agent above chain[0]
 // that approves through a helper, or -1.

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,6 +66,34 @@ func stubGh(env ...string) GH {
 var missingGh = GH{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, "gh-does-not-exist", args...)
 }}
+
+func TestCommandUsesGHPathEnv(t *testing.T) {
+	t.Setenv(GHPathEnv, "")
+	if got := (GH{}).command(context.Background(), "", "issue", "view").Args; !slices.Equal(got, []string{"gh", "issue", "view"}) {
+		t.Errorf("without %s, args = %q, want gh issue view", GHPathEnv, got)
+	}
+	t.Setenv(GHPathEnv, os.Args[0])
+	t.Setenv("GH_TEST_HELPER", "1")
+	t.Setenv("GH_REPO", "")
+	out, err := (GH{}).Output("", nil, "issue", "view")
+	if want := "issue view GH_REPO="; err != nil || string(out) != want {
+		t.Errorf("with %s, Output = %q, %v, want %q", GHPathEnv, out, err, want)
+	}
+}
+
+func TestPass(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr strings.Builder
+	err := stubGh("GH_TOKEN=session").Pass("", strings.NewReader(""), &stdout, &stderr, "tokens")
+	if want := "GH_TOKEN=session GH_ENTERPRISE_TOKEN="; err != nil || stdout.String() != want {
+		t.Errorf("Pass = %q, %v, want %q without bot-sessions' token", stdout.String(), err, want)
+	}
+	err = stubGh().Pass("", nil, &stdout, &stderr, "fail")
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || stderr.String() != "HTTP 404: Not Found\n" {
+		t.Errorf("failing Pass = %v, stderr %q, want exit status 1 and gh's stderr", err, stderr.String())
+	}
+}
 
 func TestQuery(t *testing.T) {
 	t.Parallel()
@@ -388,6 +418,9 @@ func TestCreatedIssue(t *testing.T) {
 	if !ok || number != "42" || url != "https://github.com/o/r/issues/42" {
 		t.Errorf("CreatedIssue = %q, %q, %v, want 42 and its URL", number, url, ok)
 	}
+	if number, _, ok := CreatedIssue([]byte("https://github.com/o/r/pull/43\n")); !ok || number != "43" {
+		t.Errorf("CreatedIssue on a pull request URL = %q, %v, want 43", number, ok)
+	}
 	if number, url, ok := CreatedIssue([]byte("could not create the issue\n")); ok || number != "" || url != "" {
 		t.Errorf("CreatedIssue without a URL = %q, %q, %v, want nothing", number, url, ok)
 	}
@@ -524,5 +557,26 @@ func TestProbeTokens(t *testing.T) {
 		if got := slices.Contains(cmd.Env, "GH_TOKEN=bot"); got != tc.want {
 			t.Errorf("session %v: environment holds GH_TOKEN=bot = %v, want %v", tc.session, got, tc.want)
 		}
+	}
+}
+
+func TestLookPathOutsideSkipsShim(t *testing.T) {
+	shim, real := t.TempDir(), t.TempDir()
+	name := "gh"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	for _, dir := range []string{shim, real} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+real)
+	if got, err := LookPathOutside(shim); err != nil || got != filepath.Join(real, name) {
+		t.Errorf("LookPathOutside = %q, %v, want the gh in %s", got, err, real)
+	}
+	t.Setenv("PATH", shim)
+	if _, err := LookPathOutside(shim); !errors.Is(err, ErrNotInstalled) {
+		t.Errorf("LookPathOutside with only the shim = %v, want %v", err, ErrNotInstalled)
 	}
 }

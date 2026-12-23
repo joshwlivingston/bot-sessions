@@ -287,25 +287,24 @@ func TestIssueDraftInsideFiledDraftSessionOpensAtOnce(t *testing.T) {
 	}
 }
 
-func TestIssueDraftKeepsSetupAgent(t *testing.T) {
+func TestIssueDraftUsesDraftDefault(t *testing.T) {
 	for _, tt := range []struct {
-		name, recorded, want, unwanted string
-		elsewhere                      bool
+		name, defaults, want, unwanted string
 	}{
-		{"codex", "codex", "codex", "claude", false},
-		{"claude", "", "claude", "codex", false},
-		{"codex elsewhere", "codex", "claude", "codex", true},
+		{"built-in", "", "claude", "codex"},
+		{"repository", `{"draft": {"agent": "codex", "model": "gpt-5"}}`, "codex", "claude"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := testEnv(t, newStartRepo(t))
 			argvs := fakeStart(t, e, "windows")
 			e.lookPath = missingTool(tt.unwanted)
+			// A setup session's agent leaves the draft's default as it is.
 			folder := t.TempDir()
-			addRecord(t, e, session.Session{Mode: session.SetupMode, Worktree: folder, Agent: tt.recorded})
-			if tt.elsewhere {
-				folder = t.TempDir()
-			}
+			addRecord(t, e, session.Session{Mode: session.SetupMode, Worktree: folder, Agent: tt.unwanted})
 			t.Setenv(worktreeEnv, folder)
+			if tt.defaults != "" {
+				writeDefaultsFile(t, repoDefaultsFile(e.dir), tt.defaults)
+			}
 			if code, _, stderr := runDraftCode(e, "x"); code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}

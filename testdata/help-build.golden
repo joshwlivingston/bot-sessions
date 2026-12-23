@@ -14,8 +14,8 @@ Usage:
   bot-sessions build (--all | N...)
 
 Flags:
-      --agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
-      --agent-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
+      --agent string        choose claude or codex. Without it, the step's default from bot-sessions defaults applies. Codex CLI 0.176.0 or later requires trusted session hooks and human approval. Every Codex session except setup runs in Codex's background server with remote control on, and "codex remote-control pair" pairs a phone once. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
+      --agent-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus", in place of the step's default model and effort
   -a, --all                 approve and continue every recorded plan session
       --auto string         write plans/N.auto for each issue: the comma-separated commands that run without a prompt for the issue, such as "submit,review,merge,end"; "" makes every command ask
   -h, --help                help for build

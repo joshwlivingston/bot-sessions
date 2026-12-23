@@ -310,13 +310,15 @@ func TestDoctorCodexSandbox(t *testing.T) {
 		name, user, failure string
 		code                int
 		// prefix and suffix are the start and end of the codex sandbox
-		// lines, and golden names their snapshot instead.
-		prefix, suffix, golden string
+		// lines.
+		prefix, suffix string
 	}{
-		{"trusted", "", "", 0, "ok   codex sandbox: sessions can save their drafts in ", "\n", ""},
-		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", 1, "", "", "doctor-codex-sandbox-untrusted"},
-		{"managed", "", "permissions", 1, "fail codex sandbox: A device policy replaces the session's permissions profile.\n     -> Fix:    Ask the administrator who manages it.\n", "", ""},
-		{"denied", "", "denied", 1, "fail codex sandbox: Codex's sandbox refused a test file in ", ".\n     -> File:   " + config + "\n     -> Fix:    " + fix + "\n     -> Output: Access is denied.\n", ""},
+		{"trusted", "", "", 0, "ok   codex sandbox: sessions can save their drafts in ", "\n"},
+		// Each session starts with --approve-for-me, whose sandbox_mode wins
+		// over the project's trust_level.
+		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", 0, "ok   codex sandbox: sessions can save their drafts in ", "\n"},
+		{"managed", "", "permissions", 1, "fail codex sandbox: A device policy replaces the session's permissions profile.\n     -> Fix:    Ask the administrator who manages it.\n", ""},
+		{"denied", "", "denied", 1, "fail codex sandbox: Codex's sandbox refused a test file in ", ".\n     -> File:   " + config + "\n     -> Fix:    " + fix + "\n     -> Output: Access is denied.\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newRepo(t)
@@ -348,10 +350,7 @@ func TestDoctorCodexSandbox(t *testing.T) {
 				end += strings.Index(lines[end:], "\n") + 1
 			}
 			lines = lines[:end]
-			if tt.golden != "" {
-				lines = strings.ReplaceAll(lines, config, "<codex-home>/config.toml")
-				assertGolden(t, tt.golden, withoutRepo(t, e, lines))
-			} else if !strings.HasPrefix(lines, tt.prefix) || !strings.HasSuffix(lines, tt.suffix) {
+			if !strings.HasPrefix(lines, tt.prefix) || !strings.HasSuffix(lines, tt.suffix) {
 				t.Errorf("codex sandbox lines = %q, want %q and %q", lines, tt.prefix, tt.suffix)
 			}
 			if code != tt.code {
@@ -869,6 +868,58 @@ func TestDoctorAutoFiles(t *testing.T) {
 	t.Run("missing", func(t *testing.T) {
 		code, stdout, _, _ := doctor(t, nil)
 		if want := "\nok   auto: no auto file exists\n"; code != 0 || !strings.Contains(stdout, want) {
+			t.Errorf("exit code = %d, stdout = %q, want 0 and %q", code, stdout, want)
+		}
+	})
+}
+
+func TestDoctorDefaultsFiles(t *testing.T) {
+	t.Parallel()
+	doctor := func(t *testing.T, repoText, accountText string) (int, string, string, string) {
+		t.Helper()
+		dir := newRepo(t)
+		e := testEnv(t, dir)
+		if _, err := writeOptIn(dir, claude.Claude{}); err != nil {
+			t.Fatal(err)
+		}
+		account := filepath.Join(t.TempDir(), "defaults.json")
+		e.userDefaultsFile = func() (string, error) { return account, nil }
+		root, err := e.startRoot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo := repoDefaultsFile(root)
+		for path, text := range map[string]string{repo: repoText, account: accountText} {
+			if text != "" {
+				writeDefaultsFile(t, path, text)
+			}
+		}
+		fakeStart(t, e, "linux")
+		e.toolVersion = fakeVersions
+		code, stdout, stderr := runDoctorCode(t, e)
+		if stderr != "" {
+			t.Fatalf("stderr = %q, want empty", stderr)
+		}
+		return code, stdout, repo, account
+	}
+	t.Run("errors", func(t *testing.T) {
+		code, stdout, repo, account := doctor(t, `{"deploy": {"agent": "aider"}}`, `{"build": {"agent": "codex", "effort": "turbo"}}`)
+		for _, want := range []string{
+			"\nfail defaults: " + repo + ":\n  unknown step or reviewer \"deploy\"",
+			"\nfail defaults: " + account + ":\n  build: unknown effort \"turbo\" for codex",
+		} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+			}
+		}
+		if code != 1 || strings.Count(stdout, "fail defaults:") != 2 {
+			t.Errorf("exit code = %d, stdout = %q, want 1 and two failed defaults checks", code, stdout)
+		}
+	})
+	t.Run("valid", func(t *testing.T) {
+		code, stdout, repo, account := doctor(t, `{"build": {"agent": "codex"}}`, `{"plan": {"model": "opus"}}`)
+		want := "\nok   defaults: " + repo + " and " + account + " name only known steps, reviewers, agents and efforts\n"
+		if code != 0 || !strings.Contains(stdout, want) {
 			t.Errorf("exit code = %d, stdout = %q, want 0 and %q", code, stdout, want)
 		}
 	})

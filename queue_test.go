@@ -201,11 +201,11 @@ func TestQueueAllAsksAtOnceInsideFiledDraftSession(t *testing.T) {
 	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}))
 	t.Setenv(worktreeEnv, wt)
 	setStdin(e, "y\n")
-	if code, stdout, stderr := runQueueCode(e, "--all"); code != 0 || !strings.Contains(stdout, "Queue 2 issues? [y/N] ") || stderr != "" {
+	if code, stdout, stderr := runQueueCode(e, "--all"); code != 0 || !strings.Contains(stdout, "Queue 3 issues? [y/N] ") || stderr != "" {
 		t.Fatalf("--all: exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
-	if got := queuedIssues(t, e); !slices.Equal(got, []int{40, 41}) {
-		t.Errorf("queue = %v, want [40 41]", got)
+	if got := queuedIssues(t, e); !slices.Equal(got, []int{40, 41, 52}) {
+		t.Errorf("queue = %v, want [40 41 52]", got)
 	}
 	code, stdout, stderr := runQueueCode(e, "--all", "--yes")
 	if want := "the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions queue --all --yes runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
@@ -1042,7 +1042,7 @@ func TestQueueAgentsAfterRestart(t *testing.T) {
 			t.Fatalf("%q: %s", args, stderr)
 		}
 	}
-	if q := loadQueue(t, e); len(q.Agents) != 3 || q.Agents[61] != "codex" || q.Agents[40] != "codex" || q.Agents[41] != "claude" {
+	if q := loadQueue(t, e); len(q.Agents) != 2 || q.Agents[40] != "codex" || q.Agents[41] != "claude" {
 		t.Fatalf("queue = %+v", q)
 	}
 	if err := e.dropRecord(draft.Worktree); err != nil {
@@ -1055,7 +1055,7 @@ func TestQueueAgentsAfterRestart(t *testing.T) {
 	if code, _, stderr := runPoll(t, fresh, 1); code != 0 || len(*tabs) != 3 {
 		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
 	}
-	if !slices.Contains((*tabs)[0], "codex") || !slices.Contains((*tabs)[1], "claude") || !slices.Contains((*tabs)[2], "codex") {
+	if !slices.Contains((*tabs)[0], "codex") || !slices.Contains((*tabs)[1], "claude") || !slices.Contains((*tabs)[2], "claude") {
 		t.Errorf("tabs = %q", *tabs)
 	}
 	if q := loadQueue(t, fresh); len(q.Issues)+len(q.Agents) != 0 {

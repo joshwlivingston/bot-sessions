@@ -111,7 +111,7 @@ func (e *env) runTest(opts testOptions, stdout, stderr io.Writer) int {
 		if !e.checkTools("test", e.toolsFor("draft"), stderr) {
 			return 1
 		}
-		if err := e.requireAgents(e.selectedAgent(0)); err != nil {
+		if err := e.requireDefaultAgent("draft"); err != nil {
 			return fail(err)
 		}
 		return e.draftTests(opts, stdout, stderr)

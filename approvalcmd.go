@@ -97,6 +97,17 @@ func (e env) approvalTargets(dir string, args []string) (approval.Targets, error
 	}
 	if name == "" {
 		t.Auto = len(t.Steps) > 0 && !slices.ContainsFunc(t.Steps, func(a approval.Action) bool { return !a.Targets.Auto })
+		// An automatic run keeps each issue's last agent, so its step lines
+		// name that agent. The approved lines must match the run's.
+		if t.Auto && !e.autoRun {
+			e.autoRun = true
+			again, _, _, err := e.resolveTargets(dir, args)
+			if err != nil {
+				return t, err
+			}
+			again.Auto = true
+			t = again
+		}
 	} else {
 		e.dir = dir
 		if root, err := e.startRoot(); err == nil {
@@ -376,11 +387,17 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 	// A session never opens inside another one, whatever its declaration says.
 	unprotected := name != "session" && !approvalCommands()[name].Protected(name, e.runArgs, "", skip)
 	r, live, err := broker.Invoke(agentList(e.claude), e.dir, e.runArgs, skip, unprotected)
+	if name == "gh" && errors.Is(err, broker.ErrApproval) {
+		// The shim on a session's PATH runs a plain gh write as bot-sessions
+		// gh, so the agent learns which command to call.
+		return fmt.Errorf("%w; run bot-sessions %s with the run tool of the bot-sessions MCP server", err, quoteWords(e.runArgs))
+	}
 	if err != nil {
 		return err
 	}
 	a, mode := r.Action, r.Mode
 	e.liveSession, e.liveMode, e.liveWorktree, e.approved = live, mode, r.Worktree, a
+	e.autoRun = a != nil && a.Targets.Auto
 	if a == nil {
 		return nil
 	}

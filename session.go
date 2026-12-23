@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
@@ -43,6 +46,8 @@ func newSessionCmd(e *env) *cobra.Command {
 	flags.StringVar(&opts.promptFile, "prompt-file", "", "the file that holds the first prompt, which draft mode needs")
 	flags.BoolVar(&opts.replace, "replace", false, "end the session recorded in this worktree before the agent starts")
 	flags.StringVar(&opts.fresh, "fresh", "", "with --replace, recreate the worktree at this commit and delete the issue's plan files")
+	flags.StringVar(&opts.Model, "model", "", "the agent's model, which the session's record keeps")
+	flags.StringVar(&opts.Effort, "effort", "", "the agent's effort, which the session's record keeps")
 	return cmd
 }
 
@@ -179,6 +184,8 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 	}
 	rec := session.Session{
 		Agent:      opts.Agent,
+		Model:      opts.Model,
+		Effort:     opts.Effort,
 		Issue:      opts.Issue,
 		Mode:       opts.Mode,
 		WrapperPID: os.Getpid(),
@@ -210,11 +217,14 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 			_ = approvals.Close()
 		}
 	}()
-	argv, err = a.Settings(agent.Launch{
+	shim := e.ghShimEnv(self, stderr)
+	start, err := a.Settings(agent.Launch{
 		Worktree:     worktree,
 		Root:         root,
 		Self:         self,
 		Endpoint:     approvals.Endpoint(),
+		Token:        approvals.Token(),
+		Mode:         opts.Mode,
 		Argv:         argv,
 		Step:         opts.Step(),
 		InPlace:      opts.InPlace(),
@@ -223,6 +233,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 		RepoRules:    func() map[string]bool { return e.repoRules(worktree) },
 		Identify:     managedCalls,
 		DraftFolders: draftFolders(root, opts.Mode),
+		Env:          shim,
 	})
 	if errors.Is(err, agent.ErrAccess) {
 		keepMessage()
@@ -233,20 +244,36 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 	if err != nil {
 		return err
 	}
+	argv = start.Argv
+	leave := func() {}
+	if start.ServerPID != 0 {
+		// The approval helper and the shell commands descend from the shared
+		// server, and the broker tells the session's own apart by its token.
+		if err := approvals.StartShared(start.ServerPID); err != nil {
+			return err
+		}
+		if argv, leave, err = start.Open(); err != nil {
+			return fmt.Errorf("starting the %s thread: %w", a.Name(), err)
+		}
+	}
 	cmd := e.sessionCommand(argv)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
 	// session is replaced.
 	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.AgentEnv+"="+approvals.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
+	cmd.Env = append(cmd.Env, shim...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
+		leave()
 		return err
 	}
 	rec.AgentPID = cmd.Process.Pid
-	if err := approvals.Start(rec.AgentPID); err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return err
+	if start.ServerPID == 0 {
+		if err := approvals.Start(rec.AgentPID); err != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			return err
+		}
 	}
 	// On Windows, the PID checks treat a process created after Started as a
 	// reused PID, so Started follows the agent's creation.
@@ -254,6 +281,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 	if err := e.register(rec); err != nil {
 		killErr := cmd.Process.Kill()
 		_ = cmd.Wait()
+		leave()
 		return errors.Join(err, killErr)
 	}
 	started = true
@@ -265,12 +293,28 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 		e.watchHandOff(rec, exited, stderr)
 		close(watched)
 	}()
+	// A broken broker drops the session's approvals, so the session ends.
+	broken := make(chan struct{})
+	go func() {
+		select {
+		case <-approvals.Broken():
+			close(broken)
+			_ = cmd.Process.Kill()
+		case <-exited:
+		}
+	}()
 	_ = cmd.Wait()
+	leave()
 	// A hand-off runs after the agent exits and must not inherit its approvals.
 	_ = approvals.Close()
 	close(exited)
 	// A late Ctrl+C from endAgent would reach the next command.
 	<-watched
+	select {
+	case <-broken:
+		return broker.ErrBroken
+	default:
+	}
 	// A session without a mode, or a setup session, runs in a folder that
 	// bot-sessions didn't create, and has no next step.
 	if opts.InPlace() {
@@ -553,6 +597,132 @@ func (e *env) startOver(root string, n int, mode, chosenAgent, worktree, base st
 	return nil
 }
 
+// ghShimEnv returns the environment entries that put the gh shim first on
+// a session's PATH, and name the real gh in gh.GHPathEnv. In the session, a
+// plain gh write then fails and names bot-sessions gh. A failure warns, and
+// the session starts without the shim.
+func (e *env) ghShimEnv(self string, stderr io.Writer) []string {
+	bin, err := e.ghShim(e, self)
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions session: warning: the session starts without the gh shim, so plain gh writes run: %v\n", err)
+		return nil
+	}
+	if bin == "" {
+		return nil
+	}
+	// An outer session's PATH starts with its shim, and its gh.GHPathEnv
+	// names the real gh.
+	real := os.Getenv(gh.GHPathEnv)
+	if real == "" {
+		if real, err = e.lookPath("gh"); err != nil {
+			// Without gh, a plain gh write fails anyway.
+			return nil
+		}
+	}
+	if sameFile(filepath.Dir(real), bin) {
+		if real, err = gh.LookPathOutside(bin); err != nil {
+			return nil
+		}
+	}
+	return []string{gh.GHPathEnv + "=" + real, pathName(os.Environ(), runtime.GOOS) + "=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+}
+
+// pathName returns the name that environ gives the PATH variable. Windows
+// matches variable names in any case, and a shared Codex server that holds
+// both Path and PATH can pass either one to a shell command.
+func pathName(environ []string, goos string) string {
+	if goos == "windows" {
+		for _, entry := range environ {
+			if name, _, _ := strings.Cut(entry, "="); strings.EqualFold(name, "PATH") {
+				return name
+			}
+		}
+	}
+	return "PATH"
+}
+
+// defaultGhShim makes the gh shim in the bin folder of the folder that
+// holds the session records.
+func defaultGhShim(e *env, self string) (string, error) {
+	dir, err := e.sessionsDir(e)
+	if err != nil {
+		return "", err
+	}
+	return ensureGhShim(filepath.Join(dir, "bin"), self)
+}
+
+// ensureGhShim makes gh in bin, or gh.exe on Windows, a hard link to self,
+// or a copy when linking fails, and returns bin. It keeps a gh that is
+// self, or that holds self's bytes.
+func ensureGhShim(bin, self string) (string, error) {
+	name := "gh"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := filepath.Join(bin, name)
+	selfInfo, err := os.Stat(self)
+	if err != nil {
+		return "", err
+	}
+	if info, err := os.Stat(path); err == nil {
+		if os.SameFile(info, selfInfo) || sameBytes(path, self) {
+			return bin, nil
+		}
+		// Windows refuses to delete a running program, but renames it.
+		old := path + ".old-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+		if err := os.Rename(path, old); err != nil {
+			return "", err
+		}
+	}
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		return "", err
+	}
+	// An old shim that still runs stays until a later start removes it.
+	if olds, _ := filepath.Glob(path + ".old-*"); len(olds) > 0 {
+		for _, old := range olds {
+			_ = os.Remove(old)
+		}
+	}
+	if err := os.Link(self, path); err == nil {
+		return bin, nil
+	}
+	// Another session can link the shim first.
+	if info, err := os.Stat(path); err == nil && (os.SameFile(info, selfInfo) || sameBytes(path, self)) {
+		return bin, nil
+	}
+	data, err := os.ReadFile(self)
+	if err != nil {
+		return "", err
+	}
+	// A rename never truncates a running shim.
+	tmp, err := os.CreateTemp(bin, name+".new-*")
+	if err != nil {
+		return "", err
+	}
+	_, err = tmp.Write(data)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp.Name(), 0o755)
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	return bin, nil
+}
+
+// sameBytes reports whether the files a and b hold the same bytes.
+func sameBytes(a, b string) bool {
+	ad, aErr := os.ReadFile(a)
+	bd, bErr := os.ReadFile(b)
+	return aErr == nil && bErr == nil && bytes.Equal(ad, bd)
+}
+
 // sessionCommand builds the command that runs argv through its agent.
 // Tests put a fake Claude Code in argv[0].
 func (e *env) sessionCommand(argv []string) *exec.Cmd {
@@ -657,7 +827,7 @@ func (e *env) handOff(stdout io.Writer) (bool, error) {
 		return false, nil
 	}
 	rec := records[i]
-	next := rec.Step().NextCommand(e.runArgs)
+	next := e.withKeepAgent(rec.Step().NextCommand(e.runArgs))
 	recorded := false
 	if _, err := e.updateRecord(wt, func(r *session.Session) {
 		// Another command may have recorded its own since the check.

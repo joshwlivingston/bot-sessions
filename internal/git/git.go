@@ -1,4 +1,5 @@
-// Package git runs git. Every git command starts through a Git value.
+// Package git runs git or reads its files. Every git command starts through
+// a Git value.
 package git
 
 import (

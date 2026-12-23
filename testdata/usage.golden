@@ -41,9 +41,11 @@ Available Commands:
   approve       approve the plan that each named issue's plan session showed last, or every plan session's plan with --all
   build         approve the plan and open the build session for each named issue, or for every plan session with --all
   completion    Generate the autocompletion script for the specified shell
+  defaults      print the agent, model and effort that each step and reviewer uses, or set one
   doctor        check the tools that bot-sessions needs, and how to fix them
   draft         open a session that drafts an issue, or a set of linked issues, from a message and files them
   end           close each issue's sessions and remove their worktrees
+  gh            run gh, and update the local copy with each issue and pull request that a write touched
   help          Help about any command
   issue         file an issue with its labels, blockers and parent
   merge         squash-merge each pull request, or the open pull request that closes each issue
@@ -68,8 +70,8 @@ Available Commands:
 
 Flags:
   -C DIR                    run as if bot-sessions started in DIR
-      --agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
-      --agent-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
+      --agent string        choose claude or codex. Without it, the step's default from bot-sessions defaults applies. Codex CLI 0.176.0 or later requires trusted session hooks and human approval. Every Codex session except setup runs in Codex's background server with remote control on, and "codex remote-control pair" pairs a phone once. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
+      --agent-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus", in place of the step's default model and effort
   -a, --all                 run the next step for every open issue, every issue with a recorded session and every ready draft session
       --auto string         write plans/N.auto for each issue: the comma-separated commands that run without a prompt for the issue, such as "submit,review,merge,end"; "" makes every command ask
   -n, --dry-run             print the commands that bot-sessions would run, and run none of them

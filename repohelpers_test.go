@@ -158,6 +158,7 @@ func testEnv(t *testing.T, dir string) *env {
 	// The developer's own rules would change what rules prints.
 	e.userRulesDir = func() (string, error) { return "", errors.New("tests have no user level") }
 	e.userAutoFile = func() (string, error) { return "", errors.New("tests have no user level") }
+	e.userDefaultsFile = func() (string, error) { return "", errors.New("tests have no account defaults") }
 	e.machineRulesDir = func() string { return filepath.Join(os.TempDir(), "bot-sessions-tests-lack-a-machine-level") }
 	// A test that reads a token's access sets its own answers.
 	e.probe = func(*env, bool, string, string, string) (int, string, error) {
@@ -181,6 +182,8 @@ func testEnv(t *testing.T, dir string) *env {
 		return 0, time.Time{}, errors.New("tests start no background refresh")
 	}
 	e.killProcess = func(int) error { return errors.New("tests end no process") }
+	// A session starts without the gh shim, unless a test sets its own.
+	e.ghShim = func(*env, string) (string, error) { return "", nil }
 	e.notices = io.Discard
 	// A write leaves the copy as it is, unless a test sets its own update.
 	e.updateCopy = func(*env, string, []copyTarget) error { return nil }

@@ -100,3 +100,19 @@ func TestHookProgramRunsInHookShell(t *testing.T) {
 		})
 	}
 }
+
+func TestTurnHook(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ goos, want string }{
+		{"windows", `& 'C:\bin\bot-sessions.exe' session-hook --codex --worktree 'C:\work\it''s here'`},
+		{"linux", `'/bin/bot-sessions' session-hook --codex --worktree '/work/it'\''s here'`},
+	} {
+		self, worktree := "/bin/bot-sessions", "/work/it's here"
+		if tc.goos == "windows" {
+			self, worktree = `C:\bin\bot-sessions.exe`, `C:\work\it's here`
+		}
+		if got := turnHook(tc.goos, self, worktree); got != tc.want {
+			t.Errorf("%s: turnHook = %s, want %s", tc.goos, got, tc.want)
+		}
+	}
+}

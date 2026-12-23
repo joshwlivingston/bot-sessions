@@ -18,8 +18,12 @@ import (
 // through its methods.
 type Session struct {
 	Agent string
-	Issue int
-	Mode  string
+	// Model and Effort are the agent's model and effort, or "" when the
+	// session left the agent's own setting in place.
+	Model  string
+	Effort string
+	Issue  int
+	Mode   string
 	// WrapperPID is the bot-sessions session process that runs the agent
 	// in the session's tab. It stays 0 until the wrapper starts.
 	WrapperPID int
@@ -72,6 +76,8 @@ type Session struct {
 // match what earlier releases wrote.
 type record struct {
 	Agent          string    `json:"provider,omitempty"`
+	Model          string    `json:"model,omitempty"`
+	Effort         string    `json:"effort,omitempty"`
 	Issue          int       `json:"issue"`
 	Mode           string    `json:"mode"`
 	WrapperPID     int       `json:"wrapperPid"`
@@ -96,6 +102,8 @@ type record struct {
 func (s Session) MarshalJSON() ([]byte, error) {
 	return json.Marshal(record{
 		Agent:          s.Agent,
+		Model:          s.Model,
+		Effort:         s.Effort,
 		Issue:          s.Issue,
 		Mode:           s.Mode,
 		WrapperPID:     s.WrapperPID,
@@ -124,6 +132,8 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 	}
 	*s = Session{
 		Agent:          r.Agent,
+		Model:          r.Model,
+		Effort:         r.Effort,
 		Issue:          r.Issue,
 		Mode:           r.Mode,
 		WrapperPID:     r.WrapperPID,

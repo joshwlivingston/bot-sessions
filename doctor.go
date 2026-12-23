@@ -102,6 +102,9 @@ func (e *env) runDoctor(name string, args []string, stdout, stderr io.Writer) in
 	for _, c := range e.autoChecks() {
 		report(c)
 	}
+	for _, c := range e.defaultsChecks() {
+		report(c)
+	}
 	for _, c := range e.copyChecks() {
 		report(c)
 	}
@@ -597,6 +600,53 @@ func (e *env) optInCheck(a agent.Agent) (doctorCheck, bool) {
 	return doctorCheck{mark: markOK, name: name, text: where + " is current"}, true
 }
 
+// defaultsChecks fails once for each defaults file with an error, naming
+// the file and each unknown step, reviewer, agent or effort, and passes once
+// when every file that exists is valid.
+func (e *env) defaultsChecks() []doctorCheck {
+	root := ""
+	if _, err := e.lookPath("git"); err == nil {
+		root = e.defaultsRoot()
+	}
+	return fileChecks("defaults", e.defaultsFiles(root), func(path string, data []byte) error {
+		_, err := parseDefaults(path, data)
+		return err
+	}, "no defaults file exists", "names only known steps, reviewers, agents and efforts", "name only known steps, reviewers, agents and efforts")
+}
+
+// fileChecks fails once for each file in paths that parse rejects, and
+// passes once when every file that exists parses. none is the passing text
+// when no file exists. The passing text otherwise names the files, followed
+// by one for a single file or many for several, such as "lists only ..."
+// and "list only ...".
+func fileChecks(name string, paths []string, parse func(path string, data []byte) error, none, one, many string) []doctorCheck {
+	var failures []doctorCheck
+	var found []string
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			err = parse(path, data)
+		}
+		if err != nil {
+			failures = append(failures, doctorCheck{mark: markFail, name: name, text: err.Error()})
+			continue
+		}
+		found = append(found, path)
+	}
+	switch {
+	case len(failures) > 0:
+		return failures
+	case len(found) == 0:
+		return []doctorCheck{{mark: markOK, name: name, text: none}}
+	case len(found) == 1:
+		return []doctorCheck{{mark: markOK, name: name, text: found[0] + " " + one}}
+	}
+	return []doctorCheck{{mark: markOK, name: name, text: joinList(found, "and") + " " + many}}
+}
+
 // autoChecks fails once for each auto file with an error, and passes once
 // when every auto file parses or none exists. A file with an error makes
 // every command ask without saying why. It checks the user level, and inside
@@ -619,31 +669,10 @@ func (e *env) autoChecks() []doctorCheck {
 			}
 		}
 	}
-	var failures []doctorCheck
-	var found []string
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err == nil {
-			_, err = parseAuto(path, data)
-		}
-		if err != nil {
-			failures = append(failures, doctorCheck{mark: markFail, name: name, text: err.Error()})
-			continue
-		}
-		found = append(found, path)
-	}
-	switch {
-	case len(failures) > 0:
-		return failures
-	case len(found) == 0:
-		return []doctorCheck{{mark: markOK, name: name, text: "no auto file exists"}}
-	case len(found) == 1:
-		return []doctorCheck{{mark: markOK, name: name, text: found[0] + " lists only commands that approval asks about"}}
-	}
-	return []doctorCheck{{mark: markOK, name: name, text: joinList(found, "and") + " list only commands that approval asks about"}}
+	return fileChecks(name, paths, func(path string, data []byte) error {
+		_, err := parseAuto(path, data)
+		return err
+	}, "no auto file exists", "lists only commands that approval asks about", "list only commands that approval asks about")
 }
 
 // binariesCheck warns when PATH holds several bot-sessions binaries and names

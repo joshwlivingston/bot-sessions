@@ -1,0 +1,204 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
+)
+
+// stubGhCommand makes e's gh print out and exit with gh's code 0, or fail
+// with code 1 when fail is set. It returns the argument lists that gh got.
+func stubGhCommand(e *env, out string, fail bool) *[][]string {
+	var calls [][]string
+	e.gh.Command = func(_ context.Context, _ string, args ...string) *exec.Cmd {
+		calls = append(calls, args)
+		if fail {
+			return helperCommand("stderr", "HTTP 502")
+		}
+		return helperCommand("stdout", out)
+	}
+	return &calls
+}
+
+// recordUpdateCalls makes e record the numbers of each update of the local
+// copy, one list per update, in order. save runs before each update.
+func recordUpdateCalls(e *env, save func(call int)) *[][]int {
+	var calls [][]int
+	e.updateCopy = func(_ *env, _ string, targets []copyTarget) error {
+		if save != nil {
+			save(len(calls))
+		}
+		var numbers []int
+		for _, t := range targets {
+			numbers = append(numbers, t.numbers...)
+		}
+		calls = append(calls, numbers)
+		return nil
+	}
+	return &calls
+}
+
+func runGhArgs(e *env, line string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := e.run(append([]string{"gh"}, strings.Fields(line)...), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+func TestGhUpdatesCopyAfterWrite(t *testing.T) {
+	t.Parallel()
+	for _, fail := range []bool{false, true} {
+		e := testEnv(t, t.TempDir())
+		calls := stubGhCommand(e, "done", fail)
+		updates := recordUpdateCalls(e, nil)
+		line := "issue comment 12 --body x"
+		if fail {
+			line = "issue close 12"
+		}
+		code, stdout, stderr := runGhArgs(e, line)
+		if want := map[bool]int{false: 0, true: 1}[fail]; code != want {
+			t.Errorf("%s: exit code = %d, stderr = %q, want %d", line, code, stderr, want)
+		}
+		if !fail && stdout != "done\n" {
+			t.Errorf("%s: stdout = %q, want gh's output", line, stdout)
+		}
+		if fail && stderr != "HTTP 502\n" {
+			t.Errorf("%s: stderr = %q, want gh's error", line, stderr)
+		}
+		if len(*calls) != 1 || strings.Join((*calls)[0], " ") != line {
+			t.Errorf("%s: gh got %q, want the same arguments once", line, *calls)
+		}
+		if !slices.EqualFunc(*updates, [][]int{{12}}, slices.Equal) {
+			t.Errorf("%s: updates = %v, want [[12]]", line, *updates)
+		}
+	}
+}
+
+func TestGhUpdatesLinkedIssues(t *testing.T) {
+	t.Parallel()
+	r := ghcopy.Repo{Host: "github.com", Name: "o/r"}
+	for _, tt := range []struct {
+		name, line string
+		// saveAt is the update that saves #5's links, or -1 to save them
+		// before the write.
+		saveAt int
+		item   ghcopy.Item
+		want   []int
+	}{
+		{"new blocker", "api --method POST repos/o/r/issues/5/dependencies/blocked_by -F issue_id=1009", 0,
+			ghcopy.Item{Number: 5, State: "OPEN", BlockedBy: []ghcopy.Ref{gh.Ref("o/r", 9, "OPEN")}}, []int{9}},
+		{"removed sub-issue", "api --method DELETE repos/o/r/issues/5/sub_issue -F sub_issue_id=1007", -1,
+			ghcopy.Item{Number: 5, State: "OPEN", SubIssues: []ghcopy.Ref{gh.Ref("o/r", 7, "OPEN")}}, []int{7}},
+	} {
+		e := testEnv(t, t.TempDir())
+		stubGhCommand(e, "{}", false)
+		db := openTestCopy(t, e)
+		save := func() {
+			if err := db.Save(r, []ghcopy.Item{tt.item}, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if tt.saveAt < 0 {
+			save()
+		}
+		updates := recordUpdateCalls(e, func(call int) {
+			if call == tt.saveAt {
+				save()
+			}
+		})
+		if code, _, stderr := runGhArgs(e, tt.line); code != 0 || stderr != "" {
+			t.Errorf("%s: exit code = %d, stderr = %q", tt.name, code, stderr)
+		}
+		if want := [][]int{{5}, tt.want}; !slices.EqualFunc(*updates, want, slices.Equal) {
+			t.Errorf("%s: updates = %v, want %v", tt.name, *updates, want)
+		}
+	}
+}
+
+func TestGhUpdatesCreatedAndCurrentNumbers(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		line, out string
+		want      int
+	}{
+		{"issue create --title T --body B", "https://github.com/o/r/issues/40", 40},
+		{"pr create --title T --body B", "https://github.com/o/r/pull/41", 41},
+		{"pr edit --title T", "https://github.com/o/r/pull/33", 33},
+	} {
+		e := testEnv(t, t.TempDir())
+		views := fakeGh(t, e, map[string]string{"pr view --json number --jq .number": "33\n"}, nil)
+		stubGhCommand(e, tt.out, false)
+		updates := recordUpdateCalls(e, nil)
+		code, stdout, stderr := runGhArgs(e, tt.line)
+		if code != 0 || stderr != "" || stdout != tt.out+"\n" {
+			t.Errorf("%s: exit code = %d, stdout = %q, stderr = %q, want 0 and gh's output", tt.line, code, stdout, stderr)
+		}
+		if !slices.EqualFunc(*updates, [][]int{{tt.want}}, slices.Equal) {
+			t.Errorf("%s: updates = %v, want [[%d]]", tt.line, *updates, tt.want)
+		}
+		if wantViews := tt.want == 33; (len(*views) == 1) != wantViews {
+			t.Errorf("%s: gh pr view calls = %q", tt.line, *views)
+		}
+	}
+}
+
+func TestGhReadRunsGhOnly(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	calls := stubGhCommand(e, "#12", false)
+	updates := recordUpdateCalls(e, nil)
+	code, stdout, _ := runGhArgs(e, "issue view 12 --json title")
+	if code != 0 || stdout != "#12\n" {
+		t.Errorf("exit code = %d, stdout = %q, want 0 and gh's output", code, stdout)
+	}
+	if len(*calls) != 1 || strings.Join((*calls)[0], " ") != "issue view 12 --json title" {
+		t.Errorf("gh got %q, want the same arguments once", *calls)
+	}
+	if len(*updates) != 0 {
+		t.Errorf("updates = %v, want none", *updates)
+	}
+}
+
+func TestGhSendsApprovedFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	e := testEnv(t, dir)
+	recordUpdateCalls(e, nil)
+	body := filepath.Join(dir, "c.md")
+	writeFile(t, body, "first")
+	args := []string{"issue", "comment", "12", "--repo", "o/r", "--body-file", "c.md"}
+	a, err := approval.Describe(dir, append([]string{"gh"}, args...), "build", approvalCommands(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.approved = &a
+	writeFile(t, body, "changed")
+	calls := stubGhCommand(e, "done", false)
+	var stderr bytes.Buffer
+	if code := e.runGhCommand(args, io.Discard, &stderr); code != 1 || stderr.String() != broker.ErrChanged.Error()+"\n" || len(*calls) != 0 {
+		t.Errorf("changed file: exit code = %d, stderr = %q, gh calls %q, want ErrChanged without a gh run", code, stderr.String(), *calls)
+	}
+	writeFile(t, body, "first")
+	var got []string
+	e.gh.Command = func(_ context.Context, _ string, args ...string) *exec.Cmd {
+		got = args
+		// The helper fails unless standard input holds the approved bytes.
+		return helperCommand("issue-stdin", "first")
+	}
+	stderr.Reset()
+	if code := e.runGhCommand(args, io.Discard, &stderr); code != 0 {
+		t.Errorf("unchanged file: exit code = %d, stderr = %q, want 0", code, stderr.String())
+	}
+	if want := "issue comment 12 --repo o/r --body-file -"; strings.Join(got, " ") != want {
+		t.Errorf("unchanged file: gh got %q, want %q", got, want)
+	}
+}

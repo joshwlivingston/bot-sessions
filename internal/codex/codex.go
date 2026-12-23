@@ -61,12 +61,6 @@ func (Codex) WriteDecision(w io.Writer, _ agent.ToolUse, d agent.Decision) int {
 	return 0
 }
 
-// FirstPrompts reports false, because bot-sessions doesn't look up a
-// worktree's Codex rollouts.
-func (Codex) FirstPrompts([]string) ([]agent.Prompt, bool, error) {
-	return nil, false, nil
-}
-
 // installers are the standalone installers that
 // https://developers.openai.com/codex/cli/ names. Each one installs Codex
 // CLI and updates an installed copy.
@@ -113,16 +107,52 @@ func (Codex) Args(name, prompt string, extra []string) []string {
 	return argv
 }
 
+// ModelArgs returns -m for the model, and sets model_reasoning_effort with
+// -c for the effort, because Codex CLI lacks an effort flag.
+func (Codex) ModelArgs(model, effort string) []string {
+	var argv []string
+	if model != "" {
+		argv = append(argv, "-m", model)
+	}
+	if effort != "" {
+		argv = append(argv, "-c", "model_reasoning_effort="+effort)
+	}
+	return argv
+}
+
+// Efforts lists the levels of model_reasoning_effort that Codex CLI's config
+// reference names. Each model accepts some of them.
+func (Codex) Efforts() []string {
+	return []string{"low", "medium", "high", "xhigh", "max", "ultra"}
+}
+
 // HookProgram is self, quoted for the shell that runs a Codex hook's
 // command: PowerShell on Windows and sh -lc elsewhere. PowerShell reads a
 // quoted path as a string unless the call operator & comes first, and
 // single quotes keep it from expanding $ in the path. PowerShell reads
 // each typographic single quote as ' too.
-func HookProgram(self string) string {
-	if runtime.GOOS == "windows" {
-		return "& '" + powershellQuotes.Replace(self) + "'"
+func HookProgram(self string) string { return hookProgram(runtime.GOOS, self) }
+
+func hookProgram(goos, self string) string {
+	if goos == "windows" {
+		return "& " + hookWord(goos, self)
 	}
-	return "'" + strings.ReplaceAll(self, "'", `'\''`) + "'"
+	return hookWord(goos, self)
+}
+
+// hookWord is word, quoted as one literal word for the shell that runs a
+// Codex hook's command on goos.
+func hookWord(goos, word string) string {
+	if goos == "windows" {
+		return "'" + powershellQuotes.Replace(word) + "'"
+	}
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+}
+
+// turnHook is the command of the hook that records a session's turns in
+// worktree, on goos.
+func turnHook(goos, self, worktree string) string {
+	return hookProgram(goos, self) + " session-hook --codex --worktree " + hookWord(goos, worktree)
 }
 
 var powershellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")

@@ -2,12 +2,15 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha1"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -20,6 +23,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/gittest"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
@@ -27,9 +32,9 @@ import (
 )
 
 // TestMain lets tests run the test binary as a helper process, chosen by
-// BOT_SESSIONS_HELPER. The tests unset a developer's own gh.TokenEnv, and
-// run git without the developer's Git configuration, so neither can change
-// them.
+// BOT_SESSIONS_HELPER. The tests unset a developer's own gh.TokenEnv and
+// GH_REPO, and run git without the developer's Git configuration, so none
+// can change them.
 func TestMain(m *testing.M) {
 	if strings.HasPrefix(filepath.Base(os.Args[0]), "codex") {
 		logCodexArgs(os.Args[1:])
@@ -41,9 +46,16 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "sandbox" {
 		os.Exit(fakeCodexSandbox(os.Args[2:]))
 	}
+	if slices.Equal(os.Args[1:], []string{"remote-control", "start"}) {
+		os.Exit(fakeRemoteControl())
+	}
+	if slices.Equal(os.Args[1:], []string{"app-server", "proxy"}) {
+		os.Exit(fakeCodexProxy())
+	}
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
 		os.Unsetenv(gh.TokenEnv)
+		os.Unsetenv("GH_REPO")
 		if err := listableTemp(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -179,9 +191,30 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+		ghVars := os.Getenv(gh.GHPathEnv) + "\n" + os.Getenv("PATH")
+		if err := os.WriteFile(file+".gh", []byte(ghVars), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		tokens := "GH_TOKEN=" + os.Getenv("GH_TOKEN") + " GH_ENTERPRISE_TOKEN=" + os.Getenv("GH_ENTERPRISE_TOKEN")
 		if err := os.WriteFile(file+".tokens", []byte(tokens), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if os.Getenv("BOT_SESSIONS_SECOND_HELPER") != "" {
+			os.Exit(fakeSecondHelper(file))
+		}
+	case "second-helper":
+		// Two approval helpers register with the session's broker. The
+		// first stays connected until the process exits.
+		first, _, err := broker.Dial(agentList(claude.Claude{}), broker.Request{Role: "helper"}, os.Getenv(runner.AgentEnv), false)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "first helper:", err)
+			os.Exit(1)
+		}
+		defer first.Close()
+		if _, _, err := broker.Dial(agentList(claude.Claude{}), broker.Request{Role: "helper"}, os.Getenv(runner.AgentEnv), false); err != broker.ErrApproval {
+			fmt.Fprintln(os.Stderr, "second helper:", err)
 			os.Exit(1)
 		}
 	case "mark":
@@ -445,6 +478,159 @@ func fakeCodexSandbox(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// fakeSecondHelper runs, below the stand-in TUI, a process that registers
+// two approval helpers with the session's broker, with the token from the
+// session's thread settings, which the file that file names plus .rpc
+// holds. Then it waits for the wrapper to end the TUI. A failure goes to
+// that name plus .helper.
+func fakeSecondHelper(file string) int {
+	fail := func(err error) int {
+		_ = os.WriteFile(file+".helper", []byte(err.Error()), 0o644)
+		return 1
+	}
+	data, err := os.ReadFile(file + ".rpc")
+	if err != nil {
+		return fail(err)
+	}
+	token := ""
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var call struct {
+			Method string
+			Params struct {
+				Config struct {
+					MCPServers map[string]struct{ Env map[string]string } `json:"mcp_servers"`
+				}
+			}
+		}
+		if json.Unmarshal([]byte(line), &call) != nil || call.Method != "thread/start" {
+			continue
+		}
+		for _, server := range call.Params.Config.MCPServers {
+			if t := server.Env[runner.SessionTokenEnv]; t != "" {
+				token = t
+			}
+		}
+	}
+	if token == "" {
+		return fail(errors.New("thread/start lacks the session token"))
+	}
+	helper := exec.Command(os.Getenv("BOT_SESSIONS_TEST_BINARY"))
+	helper.Env = append(os.Environ(), "BOT_SESSIONS_HELPER=second-helper", runner.SessionTokenEnv+"="+token)
+	if out, err := helper.CombinedOutput(); err != nil {
+		return fail(fmt.Errorf("%v: %s", err, out))
+	}
+	time.Sleep(time.Minute)
+	return 0
+}
+
+// fakeRemoteControl writes the record of Codex's background server, which
+// names the test process, into CODEX_HOME.
+func fakeRemoteControl() int {
+	folder := filepath.Join(os.Getenv("CODEX_HOME"), "app-server-daemon")
+	record := fmt.Sprintf(`{"pid":%d,"processStartTime":"1"}`, os.Getppid())
+	if err := os.MkdirAll(folder, 0o755); err != nil || os.WriteFile(filepath.Join(folder, "daemon.pid"), []byte(record), 0o644) != nil {
+		fmt.Fprintln(os.Stderr, "can't write the server's record")
+		return 1
+	}
+	fmt.Println("remote control is on")
+	return 0
+}
+
+// fakeCodexProxy answers the calls that a session sends through codex
+// app-server proxy, which relays a WebSocket, and appends each call to the
+// file that BOT_SESSIONS_ARGS names plus .rpc. With
+// BOT_SESSIONS_HOOK_FAILURE set to thread, thread/start fails.
+func fakeCodexProxy() int {
+	in := bufio.NewReader(os.Stdin)
+	req, err := http.ReadRequest(in)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	sum := sha1.Sum([]byte(req.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	fmt.Printf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", base64.StdEncoding.EncodeToString(sum[:]))
+	for {
+		message, err := readClientFrame(in)
+		if err != nil {
+			return 0
+		}
+		if file := os.Getenv("BOT_SESSIONS_ARGS"); file != "" {
+			f, err := os.OpenFile(file+".rpc", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+			if err == nil {
+				_, err = f.Write(append(message, '\n'))
+				f.Close()
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+		}
+		var call struct {
+			ID     *int
+			Method string
+		}
+		if err := json.Unmarshal(message, &call); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if call.ID == nil {
+			continue
+		}
+		reply := map[string]any{"id": *call.ID, "result": map[string]any{}}
+		switch call.Method {
+		case "thread/start":
+			if os.Getenv("BOT_SESSIONS_HOOK_FAILURE") == "thread" {
+				reply = map[string]any{"id": *call.ID, "error": map[string]any{"code": -32600, "message": "the thread can't start"}}
+			} else {
+				reply["result"] = map[string]any{"thread": map[string]string{"id": "thread-1"}}
+			}
+		case "turn/start":
+			reply["result"] = map[string]any{"turn": map[string]string{"id": "turn-1"}}
+		}
+		data, _ := json.Marshal(reply)
+		// A server sends each message unmasked, with a 16-bit length.
+		frame := append([]byte{0x81, 126, byte(len(data) >> 8), byte(len(data))}, data...)
+		if _, err := os.Stdout.Write(frame); err != nil {
+			return 1
+		}
+	}
+}
+
+// readClientFrame reads one masked frame that a WebSocket client sends.
+func readClientFrame(r *bufio.Reader) ([]byte, error) {
+	head := make([]byte, 2)
+	if _, err := io.ReadFull(r, head); err != nil {
+		return nil, err
+	}
+	n := int(head[1] & 0x7f)
+	switch n {
+	case 126:
+		ext := make([]byte, 2)
+		if _, err := io.ReadFull(r, ext); err != nil {
+			return nil, err
+		}
+		n = int(ext[0])<<8 | int(ext[1])
+	case 127:
+		ext := make([]byte, 8)
+		if _, err := io.ReadFull(r, ext); err != nil {
+			return nil, err
+		}
+		n = int(ext[4])<<24 | int(ext[5])<<16 | int(ext[6])<<8 | int(ext[7])
+	}
+	mask := make([]byte, 4)
+	payload := make([]byte, n)
+	if _, err := io.ReadFull(r, mask); err != nil {
+		return nil, err
+	}
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return nil, err
+	}
+	for i := range payload {
+		payload[i] ^= mask[i%4]
+	}
+	return payload, nil
 }
 
 // The stand-in exposes the effective definitions through the same two

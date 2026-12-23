@@ -169,16 +169,23 @@ func TestMergeUpdatesCopy(t *testing.T) {
 			failing = []int{20}
 		}
 		e, _ := setMerge(t, map[int]gh.MergeTarget{12: {OpenPRs: []int{20}}, 20: {IsPR: true, State: "OPEN"}}, failing...)
+		// The selection asks whether #12 names a pull request, and the copy
+		// update asks which issues #20 closes.
+		askedClosings := false
 		e.fetchNumbers = func(_ *env, _, _ string, numbers []int) (map[int][]int, error) {
-			if !slices.Equal(numbers, []int{20}) {
-				t.Errorf("closings asked for %v, want [20]", numbers)
+			if slices.Equal(numbers, []int{20}) {
+				askedClosings = true
+				return map[int][]int{20: {12, 13}}, nil
 			}
-			return map[int][]int{20: {12, 13}}, nil
+			return nil, nil
 		}
 		updates := recordUpdates(e)
 		code, _, _ := runMergeCode(e, "12")
 		if want := map[bool]int{false: 0, true: 1}[fails]; code != want {
 			t.Errorf("merge fails %v: exit code = %d, want %d", fails, code, want)
+		}
+		if !askedClosings {
+			t.Errorf("merge fails %v: closings of [20] stayed unasked", fails)
 		}
 		if got := updates(); !slices.Equal(got, []int{12, 13, 20}) {
 			t.Errorf("merge fails %v: updates = %v, want [12 13 20]", fails, got)

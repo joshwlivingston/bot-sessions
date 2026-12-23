@@ -72,7 +72,7 @@ func TestReplanAgent(t *testing.T) {
 	for _, tc := range []struct {
 		flags []string
 		want  string
-	}{{nil, "codex"}, {[]string{"--agent", "claude"}, "claude"}} {
+	}{{nil, "claude"}, {[]string{"--keep-agent"}, "codex"}, {[]string{"--agent", "claude"}, "claude"}} {
 		*tabs = nil
 		if code, _, stderr := runReplanCode(e, append([]string{"14"}, tc.flags...)...); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], tc.want) {
 			t.Fatalf("tabs %q, stderr %q", *tabs, stderr)

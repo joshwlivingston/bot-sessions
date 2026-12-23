@@ -42,33 +42,42 @@ func newSetupCmd(e *env) *cobra.Command {
 // bot-sessions runs in. Its preflight leaves gh out, because the session's
 // bot-sessions doctor check reports a gh problem with its fix.
 func (e *env) runSetup(stdout, stderr io.Writer) int {
-	if err := e.requireAgents(e.selectedAgent(0)); err != nil {
+	c, _, err := e.sessionChoice(0, session.SetupMode)
+	if err == nil {
+		err = e.requireAgents(c.Agent)
+	}
+	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions setup: %v\n", err)
 		return 1
 	}
 	if !e.preflight("setup", stderr) {
 		return 1
 	}
-	a, err := e.agentNamed(e.selectedAgent(0))
+	a, err := e.agentNamed(c.Agent)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions setup: %v\n", err)
 		return 1
 	}
-	if err := e.wrapSetupSession(a.Args("", setupText(a.Name()), e.extra), stdout, stderr); err != nil {
+	extra, used := e.modelArgs(c)
+	if !used {
+		c.Model, c.Effort = "", ""
+	}
+	if err := e.wrapSetupSession(c, a.Args("", setupText(a.Name()), extra), stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions setup: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-// wrapSetupSession runs a setup session with argv. wrapSession moves the
-// process to the main worktree. The process returns to its folder
-// afterward, so a caller in the same process, such as a test, keeps its
-// folder.
-func (e *env) wrapSetupSession(argv []string, stdout, stderr io.Writer) error {
+// wrapSetupSession runs a setup session with argv. Its record keeps c's
+// model and effort, because each issue that the session files takes its
+// last choice from that record. wrapSession moves the process to the main
+// worktree. The process returns to its folder afterward, so a caller in the
+// same process, such as a test, keeps its folder.
+func (e *env) wrapSetupSession(c choice, argv []string, stdout, stderr io.Writer) error {
 	if prev, err := os.Getwd(); err == nil {
 		defer func() { _ = os.Chdir(prev) }()
 	}
-	opts := opening{Session: &session.Session{Mode: session.SetupMode}}
+	opts := opening{Session: &session.Session{Mode: session.SetupMode, Model: c.Model, Effort: c.Effort}}
 	return e.wrapSession(&opts, argv, stdout, stderr)
 }

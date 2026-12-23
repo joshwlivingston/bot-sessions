@@ -138,7 +138,7 @@ func (e *env) planSessions(issues []int, ask bool, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := e.resolveAgents(records, issues); err != nil {
+	if err := e.resolveAgents(records, issues, "plan"); err != nil {
 		return err
 	}
 	sessions := make([]opening, len(issues))

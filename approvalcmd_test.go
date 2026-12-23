@@ -120,6 +120,7 @@ func TestApprovalDeclarations(t *testing.T) {
 		"completion":    {NoApproval: true},
 		"doctor":        {NoApproval: true},
 		"draft":         {NoApproval: true},
+		"gh":            {NoApproval: true},
 		"help":          {NoApproval: true},
 		"interrupt":     {NoApproval: true},
 		"opt-in":        {NoApproval: true},
@@ -143,6 +144,7 @@ func TestApprovalDeclarations(t *testing.T) {
 		"replan":        {HandOff: true},
 		"review":        {HandOff: true},
 		"approve":       {},
+		"defaults":      {},
 		"issue":         {},
 		"merge":         {},
 		"prune":         {},
@@ -238,7 +240,9 @@ func TestAutoListNeedsRunTool(t *testing.T) {
 		{[]string{"test", "--draft", "--draft-auto", "merge"}, broker.ErrApproval},
 		{[]string{"test", "--draft"}, nil},
 		{[]string{"draft", "--auto=merge", "x"}, broker.ErrApproval},
-		{[]string{"draft", "x"}, nil},
+		// draft is protected in a setup session, and only a reachable broker
+		// reports the session's mode.
+		{[]string{"draft", "x"}, broker.ErrApproval},
 	} {
 		cmd, rest, err := newRootCmd(e, io.Discard, io.Discard).Find(tc.args)
 		if err != nil {
@@ -251,6 +255,28 @@ func TestAutoListNeedsRunTool(t *testing.T) {
 		if err := e.checkApproval(cmd); !errors.Is(err, tc.want) {
 			t.Errorf("%v: error %v, want %v", tc.args, err, tc.want)
 		}
+	}
+}
+
+func TestGhWriteNeedsRunTool(t *testing.T) {
+	// A session's endpoint without a reachable broker refuses each command
+	// that asks.
+	t.Setenv(runner.AgentEnv, "missing")
+	e := testEnv(t, t.TempDir())
+	calls := stubGhCommand(e, "done", false)
+	code, _, stderr := runGhArgs(e, "issue close 12")
+	if want := "run bot-sessions gh issue close 12 with the run tool of the bot-sessions MCP server"; code == 0 || !strings.Contains(stderr, broker.ErrApproval.Error()) || !strings.Contains(stderr, want) {
+		t.Errorf("gh issue close 12: exit code = %d, stderr = %q, want a refusal that names %q", code, stderr, want)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("gh issue close 12: gh ran %q, want no run", *calls)
+	}
+	var stderr2 bytes.Buffer
+	if code := e.run([]string{"gh", "issue", "comment", "12", "--body", "two words"}, io.Discard, &stderr2); code == 0 || !strings.Contains(stderr2.String(), "run bot-sessions gh issue comment 12 --body \"two words\" with the run tool") {
+		t.Errorf("gh issue comment with a quoted body: exit code = %d, stderr = %q, want the command line quoted", code, stderr2.String())
+	}
+	if code, stdout, stderr := runGhArgs(e, "issue view 12"); code != 0 || stdout != "done\n" || len(*calls) != 1 {
+		t.Errorf("gh issue view 12: exit code = %d, stdout = %q, stderr = %q, want gh's output", code, stdout, stderr)
 	}
 }
 
@@ -688,6 +714,27 @@ func TestApprovalTargetsAutoNextStep(t *testing.T) {
 		if err != nil || len(a.Targets.Steps) != 1 || a.Targets.Auto != tt.want {
 			t.Errorf("bot-sessions 14 with %q: %+v, %v, want Auto %v", tt.names, a, err, tt.want)
 		}
+	}
+}
+
+func TestAutomaticNextStepKeepsTheLastAgent(t *testing.T) {
+	t.Parallel()
+	e, _, _, tabs := buildPlans(t, []int{14}, []int{14})
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	if _, err := e.updateRecord(worktreeOf(t, e, 14), func(r *session.Session) {
+		r.Agent, r.Started = "codex", time.Now().Add(-time.Hour)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writeAuto(t, filepath.Join(e.dir, ".bot-sessions", "auto"), "build")
+	a, err := approval.Describe(e.dir, []string{"14"}, "build", approvalCommands(), e.approvalTargets)
+	if err != nil || !a.Targets.Auto || len(a.Targets.Steps) != 1 || !strings.Contains(a.Targets.Steps[0].Prompt, "--agent codex") {
+		t.Fatalf("bot-sessions 14: %+v, %v, want an automatic build step with codex", a, err)
+	}
+	e.approved, e.autoRun = &a, true
+	var stdout, stderr bytes.Buffer
+	if code := e.run([]string{"14"}, &stdout, &stderr); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], "codex") {
+		t.Fatalf("exit code = %d, tabs %q, stderr:\n%s", code, *tabs, stderr.String())
 	}
 }
 

@@ -258,8 +258,13 @@ func TestReviewBranchReviewerArgs(t *testing.T) {
 	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{9}}}}
 	f.install(t, e)
-	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 || len(f.runs) != 2 || len(f.runs[0].reviewerArgs)+len(f.runs[1].reviewerArgs) != 0 {
+	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 || len(f.runs) != 2 {
 		t.Fatalf("without the flag: exit code = %d, runs = %v, stderr:\n%s", code, f.runs, stderr)
+	}
+	for _, r := range f.runs {
+		if want := []string{"--agent", "claude-code"}; !slices.Equal(r.reviewerArgs, want) {
+			t.Errorf("without the flag: %s flags = %q, want the built-in default %q", r.label, r.reviewerArgs, want)
+		}
 	}
 	f.runs = nil
 	if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-args", "--agent codex"); code != 0 || len(f.runs) != 2 {
@@ -307,6 +312,33 @@ func TestReviewerAgent(t *testing.T) {
 			if !slices.Equal(r.reviewerArgs, []string{"--agent", name, "--model", "test"}) {
 				t.Errorf("%s flags = %q", r.label, r.reviewerArgs)
 			}
+		}
+	}
+}
+
+func TestReviewBranchReviewerDefaults(t *testing.T) {
+	t.Parallel()
+	e, dir, _ := branchReviewRepo(t)
+	writeDefaultsFile(t, repoDefaultsFile(dir), `{"diff-review": {"agent": "codex", "model": "gpt-5", "effort": "high"}, "pr-review": {"agent": "claude", "model": "opus"}}`)
+	commitAll(t, dir, "chore: set the reviewers' defaults")
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{9}}}}
+	f.install(t, e)
+	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 || len(f.runs) != 2 {
+		t.Fatalf("exit code = %d, runs = %v, stderr:\n%s", code, f.runs, stderr)
+	}
+	if got, want := f.run(t, "branch-review").reviewerArgs, []string{"--agent", "codex", "--model", "gpt-5", "--reasoning", "high"}; !slices.Equal(got, want) {
+		t.Errorf("diff review flags = %q, want %q", got, want)
+	}
+	if got, want := f.run(t, "pr-review").reviewerArgs, []string{"--agent", "claude-code", "--model", "opus"}; !slices.Equal(got, want) {
+		t.Errorf("PR review flags = %q, want %q", got, want)
+	}
+	f.runs = nil
+	if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-agent", "codex"); code != 0 || len(f.runs) != 2 {
+		t.Fatalf("exit code = %d, runs = %v, stderr:\n%s", code, f.runs, stderr)
+	}
+	for _, r := range f.runs {
+		if want := []string{"--agent", "codex"}; !slices.Equal(r.reviewerArgs, want) {
+			t.Errorf("--reviewer-agent codex: %s flags = %q, want %q", r.label, r.reviewerArgs, want)
 		}
 	}
 }

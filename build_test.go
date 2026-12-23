@@ -847,7 +847,7 @@ func TestBuildValidatesAgentsBeforeApproval(t *testing.T) {
 	if code, _, stderr := runBuildCode(e, "--all", "--agent-args", "--model 'opus"); code == 0 || !strings.Contains(stderr, "--agent-args has an unclosed") || len(*tabs) != 0 || planFiles(t, dir) != "14.draft.md, 16.draft.md" {
 		t.Fatalf("stderr %q, tabs %q, plans %s", stderr, *tabs, planFiles(t, dir))
 	}
-	if code, _, stderr := runBuildCode(e, "--all"); code != 0 || len(*tabs) != 2 || !slices.Contains((*tabs)[0], "claude") || !slices.Contains((*tabs)[1], "codex") {
+	if code, _, stderr := runBuildCode(e, "--all", "--keep-agent"); code != 0 || len(*tabs) != 2 || !slices.Contains((*tabs)[0], "claude") || !slices.Contains((*tabs)[1], "codex") {
 		t.Fatalf("stderr %q, tabs %q", stderr, *tabs)
 	}
 }
@@ -884,9 +884,10 @@ func TestCodexBuildHandOff(t *testing.T) {
 			if next, err := e.takeNext(wt); err != nil || next != nil || !wrapper.running() {
 				t.Fatalf("premature handoff %v: %v", next, err)
 			}
-			args := []string{"14"}
+			// An automatic run's hand-off keeps the issue's last agent.
+			args := []string{"14", "--keep-agent"}
 			if tc.to != tc.from {
-				args = append(args, "--agent", tc.to)
+				args = []string{"14", "--agent", tc.to}
 			}
 			if code, _, diag := runBuildCode(e, args...); code != 0 {
 				t.Fatal(diag)

@@ -99,3 +99,143 @@ func TestDraftFolders(t *testing.T) {
 		}
 	}
 }
+
+// agentArgv is argv from the agent's program on, and the wrapper's flags
+// before it.
+func agentArgv(t *testing.T, argv []string, program string) (wrapper, agent []string) {
+	t.Helper()
+	i := slices.Index(argv, "--")
+	if i < 0 || i+1 >= len(argv) || argv[i+1] != program {
+		t.Fatalf("argv = %q, want %s after --", argv, program)
+	}
+	return argv[:i], argv[i+1:]
+}
+
+func TestBuildOpensTheStepDefault(t *testing.T) {
+	t.Parallel()
+	e, dir, _, tabs := buildPlans(t, []int{14}, nil)
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
+	writeDefaultsFile(t, repoDefaultsFile(dir), `{"build": {"agent": "codex", "model": "gpt-5", "effort": "high"}}`)
+	if code, _, stderr := runBuildCode(e, "14"); code != 0 || len(*tabs) != 1 {
+		t.Fatalf("exit code = %d, tabs %q, stderr:\n%s", code, *tabs, stderr)
+	}
+	wrapper, argv := agentArgv(t, (*tabs)[0], "codex")
+	if want := []string{"codex", "--approve-for-me", "-c", "tui.terminal_title=[]", "-m", "gpt-5", "-c", "model_reasoning_effort=high", "build 14"}; !slices.Equal(argv, want) {
+		t.Errorf("agent = %q, want %q", argv, want)
+	}
+	if !slices.Contains(wrapper, "gpt-5") || !slices.Contains(wrapper, "high") {
+		t.Errorf("wrapper = %q, want --model gpt-5 and --effort high", wrapper)
+	}
+}
+
+// planDefaults returns an env whose repository's file sets build, and
+// whose account's file sets plan to Claude Code with opus and medium.
+func planDefaults(t *testing.T) (*env, *[][]string) {
+	t.Helper()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeStart(t, e, "windows")
+	account := filepath.Join(t.TempDir(), "defaults.json")
+	e.userDefaultsFile = func() (string, error) { return account, nil }
+	writeDefaultsFile(t, account, `{"plan": {"agent": "claude", "model": "opus", "effort": "medium"}}`)
+	writeDefaultsFile(t, repoDefaultsFile(e.dir), `{"build": {"agent": "codex"}}`)
+	return e, tabs
+}
+
+func TestPlanOpensTheAccountDefault(t *testing.T) {
+	t.Parallel()
+	e, tabs := planDefaults(t)
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 || len(*tabs) != 1 {
+		t.Fatalf("exit code = %d, tabs %q, stderr:\n%s", code, *tabs, stderr)
+	}
+	if got, want := claudeFlags((*tabs)[0]), "--permission-mode auto --model opus --effort medium"; got != want {
+		t.Errorf("flags = %q, want %q", got, want)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 || records[0].Model != "opus" || records[0].Effort != "medium" {
+		t.Errorf("records = %+v, %v, want #14's plan session with opus and medium", records, err)
+	}
+}
+
+func TestAgentFlagsWinOverTheDefault(t *testing.T) {
+	t.Parallel()
+	e, tabs := planDefaults(t)
+	writeDefaultsFile(t, repoDefaultsFile(e.dir), `{"plan": {"agent": "codex", "model": "gpt-5", "effort": "high"}}`)
+	if code, _, stderr := runPlanCode(e, "14", "--agent", "claude"); code != 0 || len(*tabs) != 1 {
+		t.Fatalf("exit code = %d, tabs %q, stderr:\n%s", code, *tabs, stderr)
+	}
+	if got, want := claudeFlags((*tabs)[0]), "--permission-mode auto"; got != want {
+		t.Errorf("--agent claude: flags = %q, want %q", got, want)
+	}
+	*tabs = nil
+	if code, _, stderr := runPlanCode(e, "16", "--agent-args", "--model other"); code != 0 || len(*tabs) != 1 {
+		t.Fatalf("exit code = %d, tabs %q, stderr:\n%s", code, *tabs, stderr)
+	}
+	if _, argv := agentArgv(t, (*tabs)[0], "codex"); !slices.Equal(argv, []string{"codex", "--approve-for-me", "-c", "tui.terminal_title=[]", "--model", "other", "plan 16"}) {
+		t.Errorf("--agent-args: agent = %q, want the default's agent with --model other alone", argv)
+	}
+}
+
+func TestAutomaticRunKeepsTheLastChoice(t *testing.T) {
+	t.Parallel()
+	e, tabs := planDefaults(t)
+	draft := session.New(e.dir, 1, "draft")
+	draft.Agent, draft.Model, draft.Effort = "codex", "gpt-5", "high"
+	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{14, 16}}))
+	if code, _, stderr := runPlanCode(e, "14", "--keep-agent"); code != 0 || len(*tabs) != 1 {
+		t.Fatalf("exit code = %d, tabs %q, stderr:\n%s", code, *tabs, stderr)
+	}
+	if _, argv := agentArgv(t, (*tabs)[0], "codex"); !slices.Equal(argv, []string{"codex", "--approve-for-me", "-c", "tui.terminal_title=[]", "-m", "gpt-5", "-c", "model_reasoning_effort=high", "plan 14"}) {
+		t.Errorf("automatic: agent = %q, want codex with gpt-5 and high", argv)
+	}
+	*tabs = nil
+	if code, _, stderr := runPlanCode(e, "16"); code != 0 || len(*tabs) != 1 {
+		t.Fatalf("exit code = %d, tabs %q, stderr:\n%s", code, *tabs, stderr)
+	}
+	if got, want := claudeFlags((*tabs)[0]), "--permission-mode auto --model opus --effort medium"; got != want {
+		t.Errorf("prompted: flags = %q, want %q", got, want)
+	}
+}
+
+func TestSessionChoiceOrder(t *testing.T) {
+	t.Parallel()
+	e, _ := defaultsRepo(t, `{"build": {"agent": "claude", "model": "opus"}}`, "")
+	e.last = map[int]choice{14: {"codex", "gpt-5", "high"}}
+	for _, tc := range []struct {
+		name    string
+		set     func(e *env)
+		want    choice
+		flagged bool
+	}{
+		{"default", func(*env) {}, choice{Agent: "claude", Model: "opus"}, false},
+		{"approved without a prompt", func(e *env) { e.autoRun = true }, choice{"codex", "gpt-5", "high"}, false},
+		{"hand-off of an automatic run", func(e *env) { e.keepAgent = true }, choice{"codex", "gpt-5", "high"}, false},
+		{"--agent", func(e *env) { e.autoRun, e.agent = true, "claude" }, choice{Agent: "claude"}, true},
+		{"queued", func(e *env) { e.queued = map[int]string{14: "codex"} }, choice{Agent: "codex"}, true},
+	} {
+		run := *e
+		tc.set(&run)
+		got, flagged, err := run.sessionChoice(14, "build")
+		if err != nil || got != tc.want || flagged != tc.flagged {
+			t.Errorf("%s: sessionChoice = %+v, %v, %v, want %+v, %v", tc.name, got, flagged, err, tc.want, tc.flagged)
+		}
+	}
+}
+
+func TestWithKeepAgent(t *testing.T) {
+	t.Parallel()
+	e := &env{}
+	if got := e.withKeepAgent([]string{"build", "14"}); !slices.Equal(got, []string{"build", "14"}) {
+		t.Errorf("prompted run: %q, want it unchanged", got)
+	}
+	e.autoRun = true
+	for _, tc := range []struct{ args, want []string }{
+		{[]string{"build", "14"}, []string{"build", "14", "--keep-agent"}},
+		{[]string{"14", "16"}, []string{"14", "16", "--keep-agent"}},
+		{[]string{"build", "14", "--keep-agent"}, []string{"build", "14", "--keep-agent"}},
+		{[]string{"merge", "14"}, []string{"merge", "14"}},
+	} {
+		if got := e.withKeepAgent(tc.args); !slices.Equal(got, tc.want) {
+			t.Errorf("withKeepAgent(%q) = %q, want %q", tc.args, got, tc.want)
+		}
+	}
+}

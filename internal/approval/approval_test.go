@@ -72,6 +72,7 @@ var testCommands = Commands{
 	"completion":    {NoApproval: true},
 	"doctor":        {NoApproval: true},
 	"draft":         {NoApproval: true},
+	"gh":            {NoApproval: true},
 	"help":          {NoApproval: true},
 	"interrupt":     {NoApproval: true},
 	"opt-in":        {NoApproval: true},

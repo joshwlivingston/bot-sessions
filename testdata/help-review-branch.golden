@@ -7,7 +7,7 @@ Usage:
 
 Flags:
   -h, --help                    help for review-branch
-      --reviewer-agent string   choose claude or codex for both roborev reviews (default from roborev)
+      --reviewer-agent string   choose claude or codex for both roborev reviews, in place of the diff-review and pr-review defaults from bot-sessions defaults
       --reviewer-args string    pass these flags to roborev run, such as "--model gpt-5", as one quoted argument
 
 Global Flags:

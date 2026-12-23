@@ -6,10 +6,12 @@ Usage:
   bot-sessions session [--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH] -- claude|codex ARGS...
 
 Flags:
+      --effort string        the agent's effort, which the session's record keeps
       --fresh string         with --replace, recreate the worktree at this commit and delete the issue's plan files
   -h, --help                 help for session
       --issue int            the session's issue
       --mode string          the session's mode: plan, build, review or draft; without it, the session lacks an issue and a step
+      --model string         the agent's model, which the session's record keeps
       --prompt-file string   the file that holds the first prompt, which draft mode needs
       --replace              end the session recorded in this worktree before the agent starts
 
