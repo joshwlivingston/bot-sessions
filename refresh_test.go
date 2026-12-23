@@ -280,3 +280,24 @@ func TestRefreshLog(t *testing.T) {
 		t.Errorf("refresh --log = %d, %q", code, stdout.String())
 	}
 }
+
+func TestRefreshStopSkipsDeadRecord(t *testing.T) {
+	for _, alive := range []bool{false, true} {
+		e := testEnv(t, t.TempDir())
+		pid := holdRefreshLock(t, e)
+		if err := openTestCopy(t, e).SetRefresher(pid, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		e.processAlive = func(int, time.Time) bool { return alive }
+		killed := 0
+		e.killProcess = func(int) error { killed++; return nil }
+		var stdout, stderr bytes.Buffer
+		code := e.run([]string{"refresh", "--stop"}, &stdout, &stderr)
+		if !alive && (code != 1 || stderr.String() != "bot-sessions refresh: the background refresh is starting; run refresh --stop again\n" || killed != 0) {
+			t.Errorf("dead record: refresh --stop = %d, %q, killed %d times, want 1, the starting error and no kill", code, stderr.String(), killed)
+		}
+		if alive && (code != 0 || killed != 1) {
+			t.Errorf("live record: refresh --stop = %d, %q, killed %d times, want 0 and one kill", code, stderr.String(), killed)
+		}
+	}
+}
