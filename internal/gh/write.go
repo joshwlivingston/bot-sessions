@@ -73,10 +73,10 @@ var valueFlags = []string{
 // value in others.
 var switches = map[string][]string{
 	"issue develop": {"-c", "-l"},
-	"pr create": {"-d", "-f"},
-	"pr merge":  {"-d", "-m", "-r", "-s"},
-	"pr close":  {"-d"},
-	"pr review": {"-a", "-r", "-c", "--comment"},
+	"pr create":     {"-d", "-f"},
+	"pr merge":      {"-d", "-m", "-r", "-s"},
+	"pr close":      {"-d"},
+	"pr review":     {"-a", "-r", "-c", "--comment"},
 }
 
 // numbered lists the issue and pr subcommands that take numbers.
