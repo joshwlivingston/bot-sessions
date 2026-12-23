@@ -233,7 +233,7 @@ func TestReviewHandOffKeepsAgentArgs(t *testing.T) {
 	if code := e.run(next, &out, &errOut); code != 0 {
 		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
 	}
-	if len(*argvs) != 1 || claudeFlags((*argvs)[0]) != "--model opus" {
+	if len(*argvs) != 1 || claudeFlags((*argvs)[0]) != "--permission-mode auto --model opus" {
 		t.Errorf("commands = %q, want one review tab with --model opus", *argvs)
 	}
 }

@@ -12,6 +12,8 @@ session
 plan
 --
 claude
+--permission-mode
+auto
 --remote-control=001/12 (plan)
 --name
 001/12 (plan)
@@ -31,6 +33,8 @@ session
 plan
 --
 claude
+--permission-mode
+auto
 --remote-control=001/14 (plan)
 --name
 001/14 (plan)

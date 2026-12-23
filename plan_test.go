@@ -794,11 +794,11 @@ func TestPlanAgentArgs(t *testing.T) {
 	if len(*argvs) != 2 {
 		t.Fatalf("commands = %q, want two", *argvs)
 	}
-	if got, want := claudeFlags((*argvs)[0]), "--model opus"; got != want {
+	if got, want := claudeFlags((*argvs)[0]), "--permission-mode auto --model opus"; got != want {
 		t.Errorf("flags for plan 14 = %q, want %q", got, want)
 	}
-	if got := claudeFlags((*argvs)[1]); got != "" {
-		t.Errorf("flags for the later plan 12 = %q, want none", got)
+	if got, want := claudeFlags((*argvs)[1]), "--permission-mode auto"; got != want {
+		t.Errorf("flags for the later plan 12 = %q, want %q", got, want)
 	}
 }
 
