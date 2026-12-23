@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -215,10 +216,16 @@ func (e *env) moveTo(dir string) {
 }
 
 // resolvedTempDir returns a new temp folder, spelled the way git prints
-// it: through /private on macOS, and with long names on Windows.
+// it: through /private on macOS, and with long names on Windows. A temp
+// folder that the user can't list, such as C:\WINDOWS\TEMP, keeps its
+// spelling: filepath.EvalSymlinks reads each parent folder.
 func resolvedTempDir(t *testing.T) string {
 	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
+	tmp := t.TempDir()
+	dir, err := filepath.EvalSymlinks(tmp)
+	if errors.Is(err, fs.ErrPermission) {
+		return tmp
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
