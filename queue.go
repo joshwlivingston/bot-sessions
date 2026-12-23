@@ -69,7 +69,7 @@ With --stop, queue stops the poller, and the queue stays as it is. Only queue N.
 
 With --log, queue prints the poller's log.
 
-Inside a session whose step is done and that waits for no other command, queue N... and queue --all wait for the session's turn to end, close the session, and then run in the session's tab. Otherwise they run at once.`
+Inside a session whose step is done and that waits for no other command, queue N... and queue --all --yes wait for the session's turn to end, close the session, and then run in the session's tab. Otherwise they run at once.`
 
 const queueSynopsis = "bot-sessions queue [[N... | --all [--yes]] [--interval DURATION] | --remove (N... | --all) | --refresh | --stop | --log]"
 
@@ -200,13 +200,15 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 		return code
 	}
 	// Inside a ready session, the session's tab runs the command after the
-	// session's turn ends.
-	if ok, err := e.handOff(stdout); ok || err != nil {
-		if err != nil {
+	// session's turn ends. --all without --yes asks, and nobody may be at
+	// the tab to answer.
+	if !opts.all || opts.yes {
+		if ok, err := e.handOff(stdout); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
 			return 1
+		} else if ok {
+			return 0
 		}
-		return 0
 	}
 	// The interval is saved before the poller starts, so that its first wait
 	// uses it.
