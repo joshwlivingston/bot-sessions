@@ -337,7 +337,13 @@ type options struct {
 // approveForMe lists the overrides that Codex CLI expands --approve-for-me
 // into, besides approvals_reviewer, which Codex deprecates as a -c
 // override. The app server lacks the flag, and reads the session's sandbox
-// from these overrides instead.
+// from these overrides instead. Codex adds them to the -c overrides, as
+// SharedCliOptions.take_auto_review_config_overrides in
+// codex-rs/utils/cli/src/shared_options.rs shows, so the session's
+// default_permissions still wins over their sandbox_mode, as it does over
+// any sandbox_mode. Codex adds them after the command line's own -c
+// options, so a -c option for either key would read differently here than
+// in the session, and configFlags refuses it.
 var approveForMe = []string{"-c", `sandbox_mode="workspace-write"`, "-c", `approval_policy="on-request"`}
 
 // configFlags returns the options in args that change Codex's settings. The
@@ -380,6 +386,8 @@ func configFlags(args []string) (o options, err error) {
 				switch strings.TrimSpace(strings.Split(field, ".")[0]) {
 				case "hooks", "approvals_reviewer", "mcp_servers", "shell_environment_policy":
 					return options{}, fmt.Errorf("the Codex setting %s conflicts with session approval", field)
+				case "sandbox_mode", "approval_policy":
+					return options{}, fmt.Errorf("the Codex setting %s conflicts with --approve-for-me, which every bot-sessions Codex session starts with", field)
 				}
 			}
 		}

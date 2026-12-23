@@ -657,6 +657,12 @@ func TestConfigFlagsApproveForMe(t *testing.T) {
 			t.Errorf("%q: %v, want %q", c.args, err, want)
 		}
 	}
+	for _, key := range []string{"sandbox_mode", "approval_policy"} {
+		_, err := configFlags([]string{"--approve-for-me", "-c", key + `="never"`})
+		if want := "the Codex setting " + key + " conflicts with --approve-for-me, which every bot-sessions Codex session starts with"; err == nil || err.Error() != want {
+			t.Errorf("-c %s: %v, want %q", key, err, want)
+		}
+	}
 	if o, err := configFlags([]string{"--", "-s", "read-only"}); err != nil || o.flags != nil {
 		t.Errorf("after --: %+v, %v", o, err)
 	}
