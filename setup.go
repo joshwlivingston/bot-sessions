@@ -59,21 +59,22 @@ func (e *env) runSetup(stdout, stderr io.Writer) int {
 		return 1
 	}
 	extra, _ := e.modelArgs(c)
-	if err := e.wrapSetupSession(a.Args("", setupText(a.Name()), extra), stdout, stderr); err != nil {
+	if err := e.wrapSetupSession(c, a.Args("", setupText(a.Name()), extra), stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions setup: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-// wrapSetupSession runs a setup session with argv. wrapSession moves the
-// process to the main worktree. The process returns to its folder
-// afterward, so a caller in the same process, such as a test, keeps its
-// folder.
-func (e *env) wrapSetupSession(argv []string, stdout, stderr io.Writer) error {
+// wrapSetupSession runs a setup session with argv. Its record keeps c's
+// model and effort, because each issue that the session files takes its
+// last choice from that record. wrapSession moves the process to the main
+// worktree. The process returns to its folder afterward, so a caller in the
+// same process, such as a test, keeps its folder.
+func (e *env) wrapSetupSession(c choice, argv []string, stdout, stderr io.Writer) error {
 	if prev, err := os.Getwd(); err == nil {
 		defer func() { _ = os.Chdir(prev) }()
 	}
-	opts := opening{Session: &session.Session{Mode: session.SetupMode}}
+	opts := opening{Session: &session.Session{Mode: session.SetupMode, Model: c.Model, Effort: c.Effort}}
 	return e.wrapSession(&opts, argv, stdout, stderr)
 }
