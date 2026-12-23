@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
@@ -683,6 +684,30 @@ func TestCodexSessionThreadFails(t *testing.T) {
 	}
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Fatalf("the TUI started: %v", err)
+	}
+}
+
+func TestCodexSessionEndsOnBrokenBroker(t *testing.T) {
+	installCodexHelper(t)
+	e, wt := startedSession(t)
+	file := filepath.Join(t.TempDir(), "args")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	t.Setenv("BOT_SESSIONS_SECOND_HELPER", "1")
+	t.Setenv("BOT_SESSIONS_TEST_BINARY", os.Args[0])
+	e.moveTo(wt)
+	var stderr strings.Builder
+	begun := time.Now()
+	e.run([]string{"session", "--issue", "14", "--mode", "build", "--", "codex", "build 14"}, io.Discard, &stderr)
+	if want := "bot-sessions session: " + broker.ErrBroken.Error() + "\n"; stderr.String() != want {
+		t.Fatalf("stderr %q, want %q", stderr.String(), want)
+	}
+	if took := time.Since(begun); took > 50*time.Second {
+		t.Errorf("the session took %s, want the TUI ended before its minute", took)
+	}
+	calls := codexCalls(t, file)
+	if last := calls[len(calls)-1].Method; last != "thread/unsubscribe" {
+		t.Errorf("last call %s, want thread/unsubscribe", last)
 	}
 }
 

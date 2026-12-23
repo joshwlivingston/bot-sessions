@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/gittest"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
@@ -182,6 +184,22 @@ func TestMain(m *testing.M) {
 		tokens := "GH_TOKEN=" + os.Getenv("GH_TOKEN") + " GH_ENTERPRISE_TOKEN=" + os.Getenv("GH_ENTERPRISE_TOKEN")
 		if err := os.WriteFile(file+".tokens", []byte(tokens), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if os.Getenv("BOT_SESSIONS_SECOND_HELPER") != "" {
+			os.Exit(fakeSecondHelper(file))
+		}
+	case "second-helper":
+		// Two approval helpers register with the session's broker. The
+		// first stays connected until the process exits.
+		first, _, err := broker.Dial(agentList(claude.Claude{}), broker.Request{Role: "helper"}, os.Getenv(runner.AgentEnv), false)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "first helper:", err)
+			os.Exit(1)
+		}
+		defer first.Close()
+		if _, _, err := broker.Dial(agentList(claude.Claude{}), broker.Request{Role: "helper"}, os.Getenv(runner.AgentEnv), false); err != broker.ErrApproval {
+			fmt.Fprintln(os.Stderr, "second helper:", err)
 			os.Exit(1)
 		}
 	case "mark":
@@ -417,6 +435,45 @@ func fakeCodexSandbox(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	return 0
+}
+
+// fakeSecondHelper runs, below the stand-in TUI, a process that registers
+// two approval helpers with the session's broker, with the token from the
+// session's thread settings, which the file that file names plus .rpc
+// holds. Then it waits for the wrapper to end the TUI.
+func fakeSecondHelper(file string) int {
+	data, err := os.ReadFile(file + ".rpc")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	token := ""
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var call struct {
+			Method string
+			Params struct {
+				Config struct {
+					MCPServers map[string]struct{ Env map[string]string } `json:"mcp_servers"`
+				}
+			}
+		}
+		if json.Unmarshal([]byte(line), &call) != nil || call.Method != "thread/start" {
+			continue
+		}
+		for _, server := range call.Params.Config.MCPServers {
+			if t := server.Env[runner.SessionTokenEnv]; t != "" {
+				token = t
+			}
+		}
+	}
+	helper := exec.Command(os.Getenv("BOT_SESSIONS_TEST_BINARY"))
+	helper.Env = append(os.Environ(), "BOT_SESSIONS_HELPER=second-helper", runner.SessionTokenEnv+"="+token)
+	if out, err := helper.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "%v: %s", err, out)
+		return 1
+	}
+	time.Sleep(time.Minute)
 	return 0
 }
 
