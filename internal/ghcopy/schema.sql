@@ -124,3 +124,13 @@ CREATE TABLE checks (
 	url TEXT NOT NULL,
 	PRIMARY KEY (host, repo, number, position)
 );
+
+-- logs holds the log of the failed steps of each failed CI run on an open
+-- pull request's head, as gh run view --log-failed prints it.
+CREATE TABLE logs (
+	host TEXT NOT NULL,
+	repo TEXT NOT NULL COLLATE NOCASE,
+	run TEXT NOT NULL,
+	log TEXT NOT NULL,
+	PRIMARY KEY (host, repo, run)
+);

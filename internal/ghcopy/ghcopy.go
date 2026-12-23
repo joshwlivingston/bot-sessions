@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,7 +25,7 @@ var schema string
 
 // schemaVersion is the PRAGMA user_version that schema.sql writes. Raise it
 // with each change to schema.sql.
-const schemaVersion = 3
+const schemaVersion = 4
 
 // FileName is the database's file name.
 const FileName = "bot-sessions.db"
@@ -459,4 +460,56 @@ func timePtr(s string) *time.Time {
 func (d *DB) Checked(r Repo, at time.Time) error {
 	_, err := d.db.Exec("UPDATE repos SET refreshed = ?, error = '' WHERE host = ? AND repo = ?", formatTime(&at), r.Host, r.Name)
 	return err
+}
+
+// SaveLog saves the failed steps' log of run in r, and raises the
+// generation.
+func (d *DB) SaveLog(r Repo, run string, log []byte) error {
+	return d.write(func(tx *sql.Tx) error {
+		if _, err := tx.Exec("INSERT OR REPLACE INTO logs (host, repo, run, log) VALUES (?, ?, ?, ?)", r.Host, r.Name, run, string(log)); err != nil {
+			return err
+		}
+		return bump(tx)
+	})
+}
+
+// Log reads the failed steps' log of run in r. ok is false when the copy
+// lacks it.
+func (d *DB) Log(r Repo, run string) (log string, ok bool, err error) {
+	err = d.db.QueryRow("SELECT log FROM logs WHERE host = ? AND repo = ? AND run = ?", r.Host, r.Name, run).Scan(&log)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return log, err == nil, err
+}
+
+// PruneLogs deletes each of r's logs whose run is missing from keep.
+func (d *DB) PruneLogs(r Repo, keep []string) error {
+	return d.write(func(tx *sql.Tx) error {
+		rows, err := tx.Query("SELECT run FROM logs WHERE host = ? AND repo = ?", r.Host, r.Name)
+		if err != nil {
+			return err
+		}
+		var drop []string
+		for rows.Next() {
+			var run string
+			if err := rows.Scan(&run); err != nil {
+				rows.Close()
+				return err
+			}
+			if !slices.Contains(keep, run) {
+				drop = append(drop, run)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil || len(drop) == 0 {
+			return err
+		}
+		for _, run := range drop {
+			if _, err := tx.Exec("DELETE FROM logs WHERE host = ? AND repo = ? AND run = ?", r.Host, r.Name, run); err != nil {
+				return err
+			}
+		}
+		return bump(tx)
+	})
 }

@@ -117,11 +117,68 @@ type changes struct {
 	truncated bool
 }
 
+// refresh reads r's changed items, and then, for a tracked repository, the
+// logs of the failed CI runs on its open pull requests' heads.
 func (f Refresher) refresh(ctx context.Context, r Repo) error {
 	s, _, err := f.DB.State(r)
 	if err != nil {
 		return err
 	}
+	if err := f.items(ctx, r, s); err != nil {
+		return err
+	}
+	if !s.Tracked {
+		return nil
+	}
+	return f.logs(ctx, r)
+}
+
+// logs saves the failed steps' log of each failed run on an open pull
+// request's head that the copy lacks, and deletes the logs of runs that no
+// open pull request's head has. A run with a check still running is left
+// for a later pass, because gh run view --log-failed refuses a run in
+// progress.
+func (f Refresher) logs(ctx context.Context, r Repo) error {
+	prs, err := f.DB.OpenPRs(r)
+	if err != nil {
+		return err
+	}
+	var keep []string
+	for _, pr := range prs {
+		running := map[string]bool{}
+		for _, c := range pr.Head.Checks {
+			if c.Status != "" && c.Status != "COMPLETED" {
+				running[c.RunID()] = true
+			}
+		}
+		_, failed := pr.Head.CI()
+		for _, c := range failed {
+			run := c.RunID()
+			if run == "" || running[run] || slices.Contains(keep, run) {
+				continue
+			}
+			keep = append(keep, run)
+			if _, ok, err := f.DB.Log(r, run); err != nil || ok {
+				if err != nil {
+					return err
+				}
+				continue
+			}
+			log, err := f.GH.FailedLog(ctx, r.Host, r.String(), run)
+			if err != nil {
+				return err
+			}
+			if err := f.DB.SaveLog(r, run, log); err != nil {
+				return err
+			}
+		}
+	}
+	return f.DB.PruneLogs(r, keep)
+}
+
+// items reads r's changed items from the feeds, and fills r when the copy
+// lacks it.
+func (f Refresher) items(ctx context.Context, r Repo, s RepoState) error {
 	old, err := f.DB.Feeds(r)
 	if err != nil {
 		return err

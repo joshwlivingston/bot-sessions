@@ -512,3 +512,48 @@ func TestRunsFeedReadsPageAfterOldEntry(t *testing.T) {
 		t.Errorf("reads = %v, want %v", h.reads, want)
 	}
 }
+
+func checkRun(name, conclusion, run string) map[string]any {
+	return map[string]any{"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": conclusion,
+		"detailsUrl": "https://github.com/o/app/actions/runs/" + run + "/job/1",
+		"checkSuite": map[string]any{"workflowRun": map[string]any{"workflow": map[string]any{"name": "ci"}}}}
+}
+
+func TestRefreshSavesFailedRunLogs(t *testing.T) {
+	t.Parallel()
+	h := filledHub(t)
+	h.quiet(lib, false)
+	h.feed(app, IssuesFeed, "e1", "", "")
+	h.feed(app, EventsFeed, "e1", "", "")
+	node := prNode(6, "OPEN", "sha6", "MERGEABLE")
+	node["commits"] = map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"statusCheckRollup": map[string]any{
+		"contexts": map[string]any{"nodes": []any{checkRun("test", "FAILURE", "77"), checkRun("lint", "SUCCESS", "78")}}}}}}}
+	h.set(app, node)
+	h.answers["77|"] = "test\tRun go test\tFAIL TestX\n"
+	h.feed(app, RunsFeed, "e1", `{"workflow_runs":[{"head_sha":"sha6","updated_at":"2026-01-01T00:05:00Z"}]}`, "e2")
+	h.pass()
+	if got := slices.DeleteFunc(h.requests(), func(r string) bool { return strings.HasPrefix(r, "repos/") }); !reflect.DeepEqual(got, []string{"77|"}) {
+		t.Errorf("log requests = %v, want [77|]", got)
+	}
+	if log, ok, err := h.f.DB.Log(app, "77"); err != nil || !ok || log != "test\tRun go test\tFAIL TestX\n" {
+		t.Errorf("Log(77) = %q, %v, %v", log, ok, err)
+	}
+	if _, ok, err := h.f.DB.Log(app, "78"); err != nil || ok {
+		t.Errorf("Log(78) = %v, %v, want none for a passed run", ok, err)
+	}
+
+	os.Remove(h.file + ".log")
+	h.quiet(app, false)
+	h.feed(app, RunsFeed, "e2", "", "")
+	h.pass()
+	if got := slices.DeleteFunc(h.requests(), func(r string) bool { return strings.HasPrefix(r, "repos/") }); len(got) != 0 {
+		t.Errorf("second pass log requests = %v, want none", got)
+	}
+
+	h.set(app, prNode(6, "CLOSED", "sha6", "MERGEABLE"))
+	h.feed(app, EventsFeed, "e1", `[{"id":9,"event":"closed","issue":{"number":6}}]`, "e2")
+	h.pass()
+	if _, ok, err := h.f.DB.Log(app, "77"); err != nil || ok {
+		t.Errorf("Log(77) after the pull request closed = %v, %v, want pruned", ok, err)
+	}
+}
