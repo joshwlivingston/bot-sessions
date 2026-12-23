@@ -163,6 +163,12 @@ func TestBranchWorktree(t *testing.T) {
 			t.Errorf("BranchWorktree(%s) = %q, want %q", tc.branch, got, tc.want)
 		}
 	}
+	if err := os.RemoveAll(linked); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := g.BranchWorktree(dir, "feat/x"); err != nil || got != "" {
+		t.Errorf("BranchWorktree(feat/x) after its folder is gone = %q, %v, want \"\"", got, err)
+	}
 }
 
 func TestPruneWorktrees(t *testing.T) {
