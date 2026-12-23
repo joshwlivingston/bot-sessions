@@ -229,7 +229,7 @@ func TestQueuePollerSkipsBroker(t *testing.T) {
 // lacks the bot-sessions MCP server.
 func TestDraftWithoutMCPServer(t *testing.T) {
 	// A bot-sessions process above the test would count as a session's wrapper.
-	if chain, _ := runner.Ancestry(os.Getpid()); slices.ContainsFunc(chain[1:], func(p runner.Process) bool { return p.Program() == "bot-sessions" }) {
+	if chain, _ := runner.Ancestry(os.Getpid()); slices.ContainsFunc(chain, func(p runner.Process) bool { return p.Program() == "bot-sessions" }) {
 		t.Skip("a bot-sessions process runs above the test")
 	}
 	t.Setenv(runner.AgentEnv, "")

@@ -224,7 +224,6 @@ func TestMain(m *testing.M) {
 	os.Exit(0)
 }
 
-// runWithFixtures runs the tests with the fixtures built once in a temporary folder.
 // relayShell runs the first copy of the test binary in paths with args,
 // and that copy runs the next one, as Claude Code runs a command from its
 // shell and bot-sessions test --draft runs bot-sessions draft. The last
@@ -259,6 +258,7 @@ func relayShell(paths, args []string) int {
 	return 0
 }
 
+// runWithFixtures runs the tests with the fixtures built once in a temporary folder.
 func runWithFixtures(m *testing.M) int {
 	dir, err := os.MkdirTemp("", "bot-sessions-fixtures-")
 	if err != nil {
