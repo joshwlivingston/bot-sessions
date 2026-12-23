@@ -500,20 +500,12 @@ func (e *env) addToQueue(issues []int) error {
 
 // loadQueue reads queue.json. A missing file means an empty queue. It takes
 // the records' lock, as loadSessions does.
-func (e *env) loadQueue() (queueState, error) {
-	dir, err := e.sessionsDir(e)
-	if err != nil {
-		return queueState{}, err
-	}
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		return queueState{}, nil
-	}
-	unlock, err := e.lockSessions(dir)
-	if err != nil {
-		return queueState{}, err
-	}
-	defer unlock()
-	return readQueue(dir)
+func (e *env) loadQueue() (q queueState, err error) {
+	err = e.withSessionsLock(func(dir string) error {
+		q, err = readQueue(dir)
+		return err
+	})
+	return q, err
 }
 
 // updateQueue loads queue.json, passes it to change and saves it, under the

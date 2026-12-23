@@ -107,42 +107,42 @@ func (e *env) updateSessions(change func([]session.Session) ([]session.Session, 
 // loadSessions returns the records. A missing file means there are none.
 // It takes the lock too, because Windows refuses to rename a file over one
 // that another process has open.
-func (e *env) loadSessions() ([]session.Session, error) {
+func (e *env) loadSessions() (records []session.Session, err error) {
+	err = e.withSessionsLock(func(dir string) error {
+		records, err = readSessions(dir)
+		return err
+	})
+	return records, err
+}
+
+// withSessionsLock runs read on the records' folder under the records'
+// lock. A missing folder skips read.
+func (e *env) withSessionsLock(read func(dir string) error) error {
 	dir, err := e.sessionsDir(e)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil
 	}
 	unlock, err := e.lockSessions(dir)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer unlock()
-	return readSessions(dir)
+	return read(dir)
 }
 
 // loadSessionsAndQueue returns the records and the queue, as loadSessions
 // and loadQueue do, under one lock.
-func (e *env) loadSessionsAndQueue() ([]session.Session, queueState, error) {
-	dir, err := e.sessionsDir(e)
-	if err != nil {
-		return nil, queueState{}, err
-	}
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		return nil, queueState{}, nil
-	}
-	unlock, err := e.lockSessions(dir)
-	if err != nil {
-		return nil, queueState{}, err
-	}
-	defer unlock()
-	records, err := readSessions(dir)
-	if err != nil {
-		return nil, queueState{}, err
-	}
-	q, err := readQueue(dir)
+func (e *env) loadSessionsAndQueue() (records []session.Session, q queueState, err error) {
+	err = e.withSessionsLock(func(dir string) error {
+		if records, err = readSessions(dir); err != nil {
+			return err
+		}
+		q, err = readQueue(dir)
+		return err
+	})
 	return records, q, err
 }
 
