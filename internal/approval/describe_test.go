@@ -232,6 +232,8 @@ func TestDescribeSetupDraft(t *testing.T) {
 		{"file", []string{"draft", "--file", file}, head + "File: " + file + "\nMessage:\nAdd the bug label."},
 		{"codex args", []string{"draft", "--agent", "codex", "--agent-args", "--model gpt-5", "Add the bug label."}, head + "Agent: codex\nAgent flags: --model gpt-5\nMessage:\nAdd the bug label."},
 		{"claude args", []string{"draft", "--agent-args", "--model opus", "Add the bug label."}, head + "Agent flags: --model opus\nMessage:\nAdd the bug label."},
+		{"auto", []string{"draft", "--auto", "merge, end", "Add the bug label."}, head + "Auto list: merge, end; written to plans/N.auto for each issue that the session files\nMessage:\nAdd the bug label."},
+		{"empty auto", []string{"draft", "--auto=", "Add the bug label."}, head + "Auto list: empty; written to plans/N.auto for each issue that the session files\nMessage:\nAdd the bug label."},
 		{"two messages", []string{"draft", "Add", "label"}, head + "Problem: the command gives 2 messages, and bot-sessions draft takes one"},
 		{"message and file", []string{"draft", "--file", file, "x"}, head + "Problem: the command gives a message and --file, and bot-sessions draft refuses both"},
 		{"nothing", []string{"draft"}, head + "Problem: the command lacks a message and --file, and bot-sessions draft refuses it"},
@@ -247,6 +249,10 @@ func TestDescribeSetupDraft(t *testing.T) {
 	}
 	_ = refused(t, repo, session.SetupMode, "draft", "-h")
 	_ = refused(t, repo, "build", "draft", "Add the bug label.")
+	want := head + "Auto list: merge; written to plans/N.auto for each issue that the session files\nMessage:\nAdd the bug label."
+	if got := describeArgs(t, repo, "build", "draft", "--auto", "merge", "Add the bug label.").Prompt; got != want {
+		t.Errorf("draft --auto in a build session: prompt = %q, want %q", got, want)
+	}
 }
 
 func TestDescribeSubmit(t *testing.T) {

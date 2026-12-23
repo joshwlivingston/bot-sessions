@@ -8,20 +8,21 @@ test prints the commit it tested and the result. It exits 0 when the tests pass,
 
 With --watch, test fetches REF every --interval and tests its newest commit when that commit has no result yet. The results stay in memory until test exits. A failed fetch prints the error, and the next poll tries again. When REF names neither a branch nor a commit hash before its first test, test exits 1. Ctrl+C stops the watch, and test exits 0.
 
-With --draft, test opens one bot-sessions draft session and leaves the tests to it. The session runs the bot-sessions test command with the same --repo and --ref, and drafts an issue for each failure in its output. When the tests pass, the session files nothing. Without --repo, the draft session opens in the repository in the current folder. With --repo, the draft session opens in a new clone in a temporary folder, which is removed after the last session in it ends. --draft can't be used with --watch.
+With --draft, test opens one bot-sessions draft session and leaves the tests to it. The session runs the bot-sessions test command with the same --repo and --ref, and drafts an issue for each failure in its output. When the tests pass, the session files nothing. Without --repo, the draft session opens in the repository in the current folder. With --repo, the draft session opens in a new clone in a temporary folder, which is removed after the last session in it ends. --draft-agent chooses the draft session's agent, and --draft-agent-args passes flags to it. --draft-auto gives each issue that the draft session files a plans/N.auto with LIST, as bot-sessions draft --auto does. --draft can't be used with --watch.
 
 Usage:
-  bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION] | --draft [--agent NAME] [--agent-args ARGS]]
+  bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION] | --draft [--draft-agent NAME] [--draft-agent-args ARGS] [--draft-auto LIST]]
 
 Flags:
-      --agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
-      --agent-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
-      --draft               open a bot-sessions draft session that runs the tests and drafts an issue for each failure
-  -h, --help                help for test
-      --interval DURATION   wait DURATION between fetches with --watch (default 30m0s)
-      --ref REF             test REF, a branch on the remote or a commit hash (default "main")
-      --repo OWNER/REPO     clone OWNER/REPO from GitHub and test it
-      --watch               keep testing each new commit on REF until Ctrl+C
+      --draft                     open a bot-sessions draft session that runs the tests and drafts an issue for each failure
+      --draft-agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
+      --draft-agent-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
+      --draft-auto string         write plans/N.auto for each issue that the draft session files: the comma-separated commands that run without a prompt for the issue, such as "submit,review,merge,end"; "" makes every command ask
+  -h, --help                      help for test
+      --interval DURATION         wait DURATION between fetches with --watch (default 30m0s)
+      --ref REF                   test REF, a branch on the remote or a commit hash (default "main")
+      --repo OWNER/REPO           clone OWNER/REPO from GitHub and test it
+      --watch                     keep testing each new commit on REF until Ctrl+C
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

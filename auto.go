@@ -187,30 +187,39 @@ func checkAutoName(name string) error {
 	return nil
 }
 
-// addAutoFlag adds --auto to a command that opens an issue's sessions. Add it
+// issueAutoHelp is --auto's help on a command that opens an issue's
+// sessions.
+const issueAutoHelp = "write plans/N.auto for each issue"
+
+// addAutoFlag adds --auto with help before the list's description. Add it
 // after addAgentFlags, whose PreRunE it wraps.
-func addAutoFlag(cmd *cobra.Command, e *env) {
+func addAutoFlag(cmd *cobra.Command, e *env, help string) {
+	addNamedAutoFlag(cmd, e, "auto", help)
+}
+
+// addNamedAutoFlag is addAutoFlag with the flag called name.
+func addNamedAutoFlag(cmd *cobra.Command, e *env, name, help string) {
 	f := cmd.Flags()
-	list := f.String("auto", "", `write plans/N.auto for each issue: the comma-separated commands that run without a prompt for the issue, such as "submit,review,merge,end"; "" makes every command ask`)
+	list := f.String(name, "", help+`: the comma-separated commands that run without a prompt for the issue, such as "submit,review,merge,end"; "" makes every command ask`)
 	agentPreRun := cmd.PreRunE
 	cmd.PreRunE = func(c *cobra.Command, args []string) error {
 		if err := agentPreRun(c, args); err != nil {
 			return err
 		}
-		e.autoSet = f.Changed("auto")
+		e.autoSet = f.Changed(name)
 		e.autoList = nil
 		if !e.autoSet {
 			return nil
 		}
-		for _, name := range strings.Split(*list, ",") {
-			name = strings.TrimSpace(name)
-			if name == "" {
+		for _, command := range strings.Split(*list, ",") {
+			command = strings.TrimSpace(command)
+			if command == "" {
 				continue
 			}
-			if err := checkAutoName(name); err != nil {
-				return fmt.Errorf("--auto: %w", err)
+			if err := checkAutoName(command); err != nil {
+				return fmt.Errorf("--%s: %w", name, err)
 			}
-			e.autoList = append(e.autoList, name)
+			e.autoList = append(e.autoList, command)
 		}
 		return nil
 	}
@@ -226,8 +235,14 @@ func (e *env) writeAutoFiles(issues []int) error {
 	if err != nil {
 		return err
 	}
+	return writeAutoList(root, e.autoList, issues)
+}
+
+// writeAutoList writes list to plans/N.auto in the main worktree root for
+// each issue in issues.
+func writeAutoList(root string, list []string, issues []int) error {
 	text := ""
-	for _, name := range e.autoList {
+	for _, name := range list {
 		text += name + "\n"
 	}
 	for _, n := range issues {

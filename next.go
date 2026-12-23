@@ -56,7 +56,7 @@ func addNextFlags(root *cobra.Command, e *env) {
 	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that bot-sessions would run, and run none of them")
 	addKindFlags(flags, &opts.kinds)
 	addAgentFlags(root, e)
-	addAutoFlag(root, e)
+	addAutoFlag(root, e, issueAutoHelp)
 }
 
 const nextHelp = selectionArgsHelp + " " + prClosesHelp + ` N may also be a draft session's label, such as draft-1. A hand-off command is the command that a session records to run in its tab after its turn ends. For each issue, bot-sessions N uses the first rule that matches:

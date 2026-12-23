@@ -494,3 +494,20 @@ func TestRemindHandOff(t *testing.T) {
 		t.Error("RemindHandOff reminded a session with a next command")
 	}
 }
+
+func TestAutoRecord(t *testing.T) {
+	t.Parallel()
+	for _, auto := range [][]string{nil, {}, {"plan", "merge"}} {
+		data, err := json.Marshal(Session{Auto: auto})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s Session
+		if err := json.Unmarshal(data, &s); err != nil {
+			t.Fatal(err)
+		}
+		if (s.Auto == nil) != (auto == nil) || !slices.Equal(s.Auto, auto) {
+			t.Errorf("auto %#v came back as %#v from %s", auto, s.Auto, data)
+		}
+	}
+}

@@ -36,6 +36,10 @@ type Session struct {
 	// Error is why the session failed to start. A record with an error
 	// blocks no command, and the next wrapper's claim clears it.
 	Error string
+	// Auto is the auto list that a draft session writes to plans/N.auto
+	// for each issue it files. nil leaves the issues without a file, and
+	// an empty list writes an empty file.
+	Auto []string
 
 	// ready is true while the session has finished its step's work and
 	// waits for the maintainer. prompted is when the maintainer last sent
@@ -85,6 +89,8 @@ type record struct {
 	Reminded       bool      `json:"handOffReminded,omitempty"`
 	Restarted      bool      `json:"restarted,omitempty"`
 	Error          string    `json:"error,omitempty"`
+	// Auto is a pointer, so an empty list survives as [].
+	Auto *[]string `json:"auto,omitempty"`
 }
 
 func (s Session) MarshalJSON() ([]byte, error) {
@@ -107,6 +113,7 @@ func (s Session) MarshalJSON() ([]byte, error) {
 		Reminded:       s.reminded,
 		Restarted:      s.restarted,
 		Error:          s.Error,
+		Auto:           autoList(s.Auto),
 	})
 }
 
@@ -135,7 +142,17 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 		filed:          r.Filed,
 		filedIssues:    r.FiledIssues,
 	}
+	if r.Auto != nil {
+		s.Auto = append([]string{}, *r.Auto...)
+	}
 	return nil
+}
+
+func autoList(list []string) *[]string {
+	if list == nil {
+		return nil
+	}
+	return &list
 }
 
 // nextWithoutContinue drops a leading continue from a recorded hand-off

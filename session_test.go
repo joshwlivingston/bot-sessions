@@ -2359,3 +2359,18 @@ func TestHandOff(t *testing.T) {
 		})
 	}
 }
+
+func TestClaimKeepsDraftAutoList(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setSessionsDir(t, e)
+	wt := filepath.Join(t.TempDir(), "draft-1")
+	addRecord(t, e, session.Session{Mode: "draft", Worktree: wt, Auto: []string{"plan"}})
+	if err := e.claim(session.Session{Mode: "draft", Worktree: wt, WrapperPID: os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 || !slices.Equal(records[0].Auto, []string{"plan"}) || records[0].WrapperPID != os.Getpid() {
+		t.Errorf("records = %+v, %v, want the claimed draft record with auto [plan]", records, err)
+	}
+}

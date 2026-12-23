@@ -69,5 +69,12 @@ func (c Command) Protected(name string, args []string, mode string, skip bool) b
 	if name == ShowCommand && len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
 		return false
 	}
-	return !c.NoApproval || name == "review-gate" && skip || name == "draft" && mode == session.SetupMode
+	var rest []string
+	if len(args) > 0 {
+		rest = args[1:]
+	}
+	// An auto list on a draft's issues would let a session give them
+	// unprompted commands, such as merge.
+	autoList := name == "draft" && hasFlag(rest, "--auto") || name == "test" && hasFlag(rest, "--draft-auto")
+	return !c.NoApproval || name == "review-gate" && skip || name == "draft" && mode == session.SetupMode || autoList
 }

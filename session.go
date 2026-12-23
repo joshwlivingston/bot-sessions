@@ -593,6 +593,11 @@ func (e *env) claim(rec session.Session) error {
 			if rec.InPlace() && !r.InPlace() {
 				return nil, fmt.Errorf("%s holds the record of the %s session for %s", r.Worktree, r.Mode, r.Label())
 			}
+			// The wrapper's record lacks the auto list that the opening
+			// command recorded.
+			if rec.Auto == nil && rec.Mode == r.Mode && rec.Issue == r.Issue {
+				rec.Auto = r.Auto
+			}
 			records[i] = rec
 			return records, nil
 		}

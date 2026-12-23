@@ -34,7 +34,7 @@ func newRestartCmd(e *env) *cobra.Command {
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "restart every recorded plan, build and review session")
 	addKindFlags(cmd.Flags(), &kinds)
 	addAgentFlags(cmd, e)
-	addAutoFlag(cmd, e)
+	addAutoFlag(cmd, e, issueAutoHelp)
 	return cmd
 }
 

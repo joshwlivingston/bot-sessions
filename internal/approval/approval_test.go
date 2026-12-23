@@ -128,6 +128,20 @@ func TestProtected(t *testing.T) {
 			t.Errorf("Protected(%q) = %v, want %v", tc.args, got, tc.want)
 		}
 	}
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"draft", "--auto", "plan", "m"}, true},
+		{[]string{"draft", "--auto=plan", "m"}, true},
+		{[]string{"draft", "m"}, false},
+		{[]string{"test", "--draft", "--draft-auto", "plan"}, true},
+		{[]string{"test", "--draft"}, false},
+	} {
+		if got := (Command{NoApproval: true}).Protected(tc.args[0], tc.args, "build", false); got != tc.want {
+			t.Errorf("Protected(%q) = %v, want %v", tc.args, got, tc.want)
+		}
+	}
 	for args, want := range map[string]bool{"show -h": false, "show --help": false, "show submit 3": true, "show submit -h": true} {
 		if got := (Command{}).Protected(ShowCommand, strings.Fields(args), "build", false); got != want {
 			t.Errorf("Protected(%q) = %v, want %v", args, got, want)

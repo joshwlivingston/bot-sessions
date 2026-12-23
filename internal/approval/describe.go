@@ -320,8 +320,9 @@ func addHandOff(p *promptLines, sub, mode string, commands Commands) {
 	p.add("Session", "when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
 }
 
-// draftPrompt describes bot-sessions draft in a setup session: the
-// repository and the message, or the file and its text. A setup session
+// draftPrompt describes bot-sessions draft in a setup session, or with
+// --auto: the repository, the auto list, and the message, or the file and
+// its text. A setup session
 // proposes a draft session for each change, and the maintainer picks which
 // ones open. It returns "" for --help, which opens nothing.
 func draftPrompt(dir string, args []string, targets *Targets) string {
@@ -331,6 +332,7 @@ func draftPrompt(dir string, args []string, targets *Targets) string {
 	file := flags.String("file", "", "")
 	agentName := flags.String("agent", "", "")
 	agentArgs := flags.String("agent-args", "", "")
+	auto := flags.String("auto", "", "")
 	help := flags.BoolP("help", "h", false, "")
 	err := flags.Parse(args)
 	if err == nil && *help {
@@ -345,6 +347,19 @@ func draftPrompt(dir string, args []string, targets *Targets) string {
 	}
 	if *agentArgs != "" {
 		p.add("Agent flags", *agentArgs)
+	}
+	if flags.Changed("auto") {
+		var names []string
+		for _, name := range strings.Split(*auto, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				names = append(names, name)
+			}
+		}
+		list := strings.Join(names, ", ")
+		if list == "" {
+			list = "empty"
+		}
+		p.add("Auto list", list+"; written to plans/N.auto for each issue that the session files")
 	}
 	// runDraft refuses the same arguments.
 	switch {
