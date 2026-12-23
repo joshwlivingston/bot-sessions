@@ -468,8 +468,13 @@ func rulesHooks(server string, calls []string, missing map[string]string) ([]Req
 
 // Settings adds the session's hooks, rules and approval server to l.Argv,
 // and the permissions profile that lets the session write to
-// l.DraftFolders.
+// l.DraftFolders. A session with a step turns on remote control first,
+// because the run tool's form reaches a paired device only through Codex's
+// background server.
 func (Codex) Settings(l agent.Launch) ([]string, error) {
+	if l.Step != nil {
+		startRemoteControl(runCodex, os.Stderr)
+	}
 	turn := ""
 	if l.Step != nil && !l.InPlace {
 		turn = HookProgram(l.Self) + " session-hook --codex"
