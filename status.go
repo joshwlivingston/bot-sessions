@@ -57,7 +57,7 @@ func newStatusCmd(e *env) *cobra.Command {
 const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [--all | N...]"
 
 // statusHelp explains the numbers that status accepts.
-const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready to plan and Ready to build list only issues with the " + gh.ReadyLabel + " label. Not ready lists the open issues without it that lack a running session, an open pull request and blockers."
+const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready to plan and Ready to build list only issues with the " + gh.ReadyLabel + " label. Not ready lists the open issues without it that lack a running session, an open pull request and blockers. A running session whose issue has closed shows under its step, with a note that names bot-sessions end N."
 
 type statusOptions struct {
 	md, watch bool
@@ -538,6 +538,9 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 		}
 	}
 	failed := map[int]bool{}
+	// running holds the recorded sessions only, because a build-prompt
+	// transcript stays after its session ends.
+	running := map[int]string{}
 	for _, r := range records {
 		if r.Known() && r.HasIssue() && r.Error != "" {
 			failed[r.Issue] = true
@@ -546,9 +549,15 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 			r.WrapperPID > 0 && r.AgentPID > 0 && inWorktree(r.Worktree, worktrees) &&
 			!r.Closing() && e.sessionRunning(r) && e.newRunner(e).Running(r.AgentPID, r.Started) {
 			addSession(sessions, r.Issue, r.Mode)
+			addSession(running, r.Issue, r.Mode)
 		}
 	}
 	items := classify(repo, planSaved, sessions)
+	closed, err := e.closedSessions(ctx, root, repo, running)
+	if err != nil {
+		return nil, err
+	}
+	items = append(items, closed...)
 	q, err := e.loadQueue()
 	if err != nil {
 		return nil, err
@@ -556,6 +565,36 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 	for _, it := range items {
 		it.failed = failed[it.Number]
 		it.queued = slices.Contains(q.Issues, it.Number)
+	}
+	return items, nil
+}
+
+// closedSessions lists each issue in running that is missing from the open
+// issues and has closed, with its session's step. A session can outlive its
+// issue, for example after its pull request merges.
+func (e *env) closedSessions(ctx context.Context, root string, repo gh.Repo, running map[int]string) ([]*item, error) {
+	var numbers []int
+	for n := range running {
+		if !slices.ContainsFunc(repo.Issues, func(is gh.Issue) bool { return is.Number == n }) {
+			numbers = append(numbers, n)
+		}
+	}
+	if len(numbers) == 0 {
+		return nil, nil
+	}
+	sort.Ints(numbers)
+	host, name, err := e.ghRepo(e, root, e.upstreamRemote(root))
+	if err != nil {
+		return nil, err
+	}
+	issues, err := e.gh.ClosedIssues(ctx, host, name, numbers)
+	if err != nil {
+		return nil, err
+	}
+	var items []*item
+	for _, is := range issues {
+		mode := running[is.Number]
+		items = append(items, &item{Issue: is, mode: mode, state: modeState(mode), closed: true, labeled: is.HasLabel(gh.ReadyLabel)})
 	}
 	return items, nil
 }
@@ -664,6 +703,22 @@ type item struct {
 	hiddenSubs int
 	// labeled is whether the issue has gh.ReadyLabel.
 	labeled bool
+	// closed is set when the issue has closed while its session runs.
+	closed bool
+}
+
+// modeState is the state of an issue whose session runs in mode, or empty
+// without a session.
+func modeState(mode string) string {
+	switch mode {
+	case "plan":
+		return statePlanning
+	case "build":
+		return stateBuilding
+	case "review":
+		return stateReviewing
+	}
+	return ""
 }
 
 // classify sorts the issues into states. planSaved returns when the issue's
@@ -704,12 +759,8 @@ func classify(repo gh.Repo, planSaved func(int) (time.Time, bool), sessions map[
 		it.parent = len(it.subs) > 0
 		saved, planned := planSaved(is.Number)
 		switch {
-		case it.mode == "plan":
-			it.state = statePlanning
-		case it.mode == "build":
-			it.state = stateBuilding
-		case it.mode == "review":
-			it.state = stateReviewing
+		case it.mode != "":
+			it.state = modeState(it.mode)
 		case it.pr != 0:
 			it.state = stateReview
 		case len(it.blockers) > 0 || it.parent:
@@ -1103,6 +1154,8 @@ func (e entry) stateNote() string {
 	switch {
 	case e.heading:
 		return ""
+	case e.closed:
+		return fmt.Sprintf("issue closed, run bot-sessions end %d", e.Number)
 	case e.pr != 0 || e.mode != "":
 		label := "session"
 		switch {
