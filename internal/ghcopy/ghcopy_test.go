@@ -27,6 +27,15 @@ func openTest(t *testing.T) *DB {
 	return d
 }
 
+func TestOpenMapsTheDatabase(t *testing.T) {
+	t.Parallel()
+	d := openTest(t)
+	var size int
+	if err := d.db.QueryRow("PRAGMA mmap_size").Scan(&size); err != nil || size != mmapSize {
+		t.Errorf("mmap_size = %d, %v, want %d", size, err, mmapSize)
+	}
+}
+
 func save(t *testing.T, d *DB, r Repo, items ...Item) {
 	t.Helper()
 	if err := d.Save(r, items, nil, &Refresh{At: t0}); err != nil {
@@ -203,6 +212,34 @@ func TestReads(t *testing.T) {
 	}
 	if want := []int{5}; !reflect.DeepEqual(prs, want) {
 		t.Errorf("PullRequestNumbers = %v, want %v", prs, want)
+	}
+}
+
+func TestOpenWorkMatchesItems(t *testing.T) {
+	t.Parallel()
+	d := filled(t)
+	save(t, d, app, Item{Number: 7, State: "OPEN", Title: "two comments", Comments: []gh.ItemComment{
+		{Author: "ann", Body: "a", URL: "c2", CreatedAt: *at(4)},
+		{Author: "bob", Body: "b", URL: "c3", CreatedAt: *at(6), LastEditedAt: at(8)},
+	}})
+	work, err := d.OpenWork(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := gh.Repo{Name: app.Name}
+	for _, n := range []int{1, 2, 3, 5, 7} {
+		it, ok, err := d.Item(app, n)
+		if err != nil || !ok {
+			t.Fatalf("Item(%d) = %v, %v", n, ok, err)
+		}
+		if it.IsPR {
+			want.PRs = append(want.PRs, gh.PR{Number: n, ClosingIssuesReferences: gh.RefList{Nodes: it.Closes}})
+		} else {
+			want.Issues = append(want.Issues, workIssue(it))
+		}
+	}
+	if !reflect.DeepEqual(work, want) {
+		t.Errorf("OpenWork =\n%+v\nwant the items as Item reads them:\n%+v", work, want)
 	}
 }
 

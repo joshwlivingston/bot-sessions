@@ -13,6 +13,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -293,7 +294,19 @@ func (e *env) branchGate(dir string, jobs []roborev.Job, skipped map[int]bool, n
 }
 
 // mainWorktree is the main worktree's path for the repository that holds dir.
+// Under localOnly it reads git's files instead of running git.
 func (e *env) mainWorktree(dir string) (string, error) {
+	if e.localOnly {
+		f, err := e.files()
+		if dir != e.dir {
+			f, err = git.OpenFiles(dir)
+		}
+		if err != nil {
+			return "", err
+		}
+		root, err := f.MainWorktree()
+		return filepath.FromSlash(root), err
+	}
 	worktrees, err := e.git.WorktreePaths(dir)
 	if err != nil {
 		return "", err

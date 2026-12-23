@@ -8,18 +8,20 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
+	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
 // fakeStatusTools makes every tool look installed and gh signed in.
@@ -48,7 +50,6 @@ func setPages(t *testing.T, e *env, pages ...[]byte) {
 		r := resp.Data.Repository
 		return gh.Repo{Name: r.NameWithOwner, Issues: r.Issues.Nodes, PRs: r.PullRequests.Nodes}, nil
 	}
-	setProjects(t, e, t.TempDir())
 }
 
 // stubGhRepo makes every remote name github.com/o/r, because a test remote
@@ -78,33 +79,6 @@ type repoResponse struct {
 	} `json:"data"`
 }
 
-func setProjects(t *testing.T, e *env, dir string) {
-	t.Helper()
-	e.claude.ProjectsDir = func() string { return dir }
-}
-
-// writeTranscript writes a Claude Code transcript with one line per message.
-func writeTranscript(t *testing.T, projects, folder string, messages ...map[string]any) {
-	t.Helper()
-	var lines []string
-	for _, m := range messages {
-		b, err := json.Marshal(m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lines = append(lines, string(b))
-	}
-	writeNested(t, filepath.Join(projects, folder, "session.jsonl"), strings.Join(lines, "\n")+"\n")
-}
-
-func userMessage(cwd string, content any) map[string]any {
-	return map[string]any{
-		"type":    "user",
-		"cwd":     filepath.FromSlash(cwd),
-		"message": map[string]any{"role": "user", "content": content},
-	}
-}
-
 func TestStatusRecordedSessions(t *testing.T) {
 	t.Parallel()
 	for _, agent := range []string{"", "codex"} {
@@ -127,7 +101,6 @@ func TestStatusRecordedSessions(t *testing.T) {
 		} {
 			t.Run(recordedAgent(agent)+" "+tc.name, func(t *testing.T) {
 				e := testEnv(t, newRepo(t))
-				setProjects(t, e, t.TempDir())
 				var prs []gh.PR
 				if tc.name == "pull request" {
 					prs = []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(9, "OPEN")}}}}
@@ -156,31 +129,19 @@ func TestStatusClosedIssueSession(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name   string
-		record func(e *env, projects, root string)
+		record func(e *env)
 		listed bool
 	}{
-		{"running build", func(e *env, _, _ string) {
+		{"running build", func(e *env) {
 			addRecord(t, e, session.Session{Issue: 6, Mode: "build", Worktree: e.dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()})
 		}, true},
-		{"stopped build", func(e *env, _, _ string) {
+		{"stopped build", func(e *env) {
 			addRecord(t, e, session.Session{Issue: 6, Mode: "build", Worktree: e.dir, WrapperPID: 1 << 30, AgentPID: 1 << 30, Started: time.Now()})
-		}, false},
-		{"build transcript", func(e *env, projects, root string) {
-			writeTranscript(t, projects, claude.ProjectSlug(root), userMessage(root, "build 6"))
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := testEnv(t, newRepo(t))
-			worktrees, err := e.git.WorktreePaths(e.dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			// Each status run loads the repository.
-			fakeStatusTools(t, e)
-			stubGhRepo(t, e)
-			e.loadRepo = func(*env, context.Context, string, string) (gh.Repo, error) {
-				return gh.Repo{Name: "o/r", Issues: []gh.Issue{issue(9)}}, nil
-			}
+			setRepo(t, e, []gh.Issue{issue(9)}, nil)
 			closedCalls := 0
 			e.fetchClosedIssues = func(_ *env, _, _ string, numbers []int) ([]gh.Issue, error) {
 				closedCalls++
@@ -189,9 +150,7 @@ func TestStatusClosedIssueSession(t *testing.T) {
 				}
 				return []gh.Issue{{Number: 6, Title: "Issue 6"}}, nil
 			}
-			projects := t.TempDir()
-			setProjects(t, e, projects)
-			tc.record(e, projects, worktrees[0])
+			tc.record(e)
 			md := runStatusOK(t, e, "--md")
 			text := runStatusOK(t, e)
 			wantMD := "## Building\n\n- #6 Issue 6 (issue closed, run bot-sessions end 6)\n"
@@ -215,103 +174,31 @@ func TestStatusClosedIssueSession(t *testing.T) {
 	}
 }
 
-func TestStatusBuildSessions(t *testing.T) {
-	t.Parallel()
-	meta := userMessage("", "<command-name>/clear</command-name>")
-	meta["isMeta"] = true
-	tests := []struct {
-		name string
-		// write adds transcripts for the repository at root with the
-		// worktree at wt.
-		write func(t *testing.T, e *env, projects, root, wt string)
-		want  string
-	}{
-		{"build prompt", func(t *testing.T, e *env, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "build 9"))
-		}, "session"},
-		{"execute prompt", func(t *testing.T, e *env, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "execute 9"))
-		}, "unplanned"},
-		{"plan prompt", func(t *testing.T, e *env, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "plan 9"))
-		}, "unplanned"},
-		{"meta message first", func(t *testing.T, e *env, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(root), meta, userMessage(root, []any{map[string]any{"type": "text", "text": "build 9"}}))
-		}, "session"},
-		{"other repository", func(t *testing.T, e *env, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(root)+"-other", userMessage(root+"-other", "build 9"))
-		}, "unplanned"},
-		{"worktree", func(t *testing.T, e *env, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(wt), userMessage(wt, "build 9"))
-		}, "session"},
-		{"worktree outside the main folder", func(t *testing.T, e *env, p, root, wt string) {
-			mustGit(t, root, "worktree", "add", "-q", filepath.Join(t.TempDir(), "outside"))
-			worktrees, err := e.git.WorktreePaths(e.dir)
-			if err != nil || len(worktrees) != 3 {
-				t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
-			}
-			for _, w := range worktrees {
-				if strings.HasSuffix(w, "/outside") {
-					writeTranscript(t, p, claude.ProjectSlug(w), userMessage(w, "build 9"))
-				}
-			}
-		}, "session"},
-		{"other prompt", func(t *testing.T, e *env, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "go 9"))
-		}, "unplanned"},
+func TestStatusIgnoresTranscripts(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "x")
+	mustGit(t, dir, "worktree", "add", "-q", filepath.Join(dir, "wt"))
+	worktrees, err := e.git.WorktreePaths(e.dir)
+	if err != nil || len(worktrees) != 2 {
+		t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := newRepo(t)
-			e := testEnv(t, dir)
-			mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "x")
-			mustGit(t, dir, "worktree", "add", "-q", filepath.Join(dir, "wt"))
-			worktrees, err := e.git.WorktreePaths(e.dir)
-			if err != nil || len(worktrees) != 2 {
-				t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
-			}
-			setRepo(t, e, []gh.Issue{issue(9)}, nil)
-			projects := t.TempDir()
-			setProjects(t, e, projects)
-			tt.write(t, e, projects, worktrees[0], worktrees[1])
-			if got, want := statusLine(t, runStatusOK(t, e), 9), "#9 "+tt.want+" Issue 9"; got != want {
-				t.Errorf("row = %q, want %q", got, want)
-			}
-		})
+	// Claude Code names a transcript folder after the worktree, with a dash
+	// for each character other than an ASCII letter or digit.
+	slug := regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(worktrees[1], "-")
+	cwd, err := json.Marshal(worktrees[1])
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestStatusRecordOverridesBuildTranscript(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, want string
-		record     func(e *env) *session.Session
-	}{
-		{"no record", "## Building\n\n- #9 Issue 9 (PR #30)\n", func(*env) *session.Session { return nil }},
-		{"ended build", "## Ready to review\n\n- #9 Issue 9 (PR #30)\n", func(e *env) *session.Session {
-			return &session.Session{Issue: 9, Mode: "build", Worktree: e.dir, WrapperPID: 1 << 30, AgentPID: 1 << 30, Started: time.Now()}
-		}},
-		{"running plan", "## Planning\n\n- #9 Issue 9 (PR #30)\n", func(e *env) *session.Session {
-			return &session.Session{Issue: 9, Mode: "plan", Worktree: e.dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			e := testEnv(t, newRepo(t))
-			worktrees, err := e.git.WorktreePaths(e.dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			setRepo(t, e, []gh.Issue{issue(9)}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(9, "OPEN")}}}})
-			projects := t.TempDir()
-			setProjects(t, e, projects)
-			writeTranscript(t, projects, claude.ProjectSlug(worktrees[0]), userMessage(worktrees[0], "build 9"))
-			if r := tc.record(e); r != nil {
-				addRecord(t, e, *r)
-			}
-			if md := runStatusOK(t, e, "--md"); md != tc.want {
-				t.Errorf("markdown = %q, want %q", md, tc.want)
-			}
-		})
+	writeNested(t, filepath.Join(config, "projects", slug, "s.jsonl"), `{"type":"user","cwd":`+string(cwd)+`,"message":{"role":"user","content":"build 9"}}`+"\n")
+	writeNested(t, filepath.Join(dir, "plans", "9.md"), "plan\n")
+	setRepo(t, e, []gh.Issue{issue(9), issue(10)}, nil)
+	addRecord(t, e, session.Session{Issue: 10, Mode: "build", Worktree: e.dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()})
+	want := "## Ready to build\n\n- #9 Issue 9 (planned)\n\n## Building\n\n- #10 Issue 10 (session)\n"
+	if md := runStatusOK(t, e, "--md"); md != want {
+		t.Errorf("markdown = %q, want %q", md, want)
 	}
 }
 
@@ -1819,7 +1706,6 @@ func TestStatusWatchStopsWithoutWaitingForAHungRefresh(t *testing.T) {
 func TestStatusWatchStopsQuietlyWhenInterruptedDuringFirstFetch(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
-	setProjects(t, e, t.TempDir())
 	stubGhRepo(t, e)
 	ctx, cancel := context.WithCancel(context.Background())
 	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
@@ -1862,7 +1748,6 @@ func TestStatusWatchFirstFetchFails(t *testing.T) {
 	e.loadRepo = func(*env, context.Context, string, string) (gh.Repo, error) {
 		return gh.Repo{}, gh.ErrNotInstalled
 	}
-	setProjects(t, e, t.TempDir())
 	setWatchClock(t, e, 0)
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"status", "--watch"}, &stdout, &stderr); code != 1 {
@@ -2056,80 +1941,237 @@ func TestStatusWatchFlagErrors(t *testing.T) {
 	})
 }
 
-func TestStatusReportsMissingGh(t *testing.T) {
+// localStatusEnv is an env in a clone of github.com/o/r with a linked
+// worktree, whose local copy holds issues #9 and #11 and pull request #30,
+// which closes #9. It returns the env and the linked worktree.
+func localStatusEnv(t *testing.T, url string) (*env, string) {
+	t.Helper()
+	dir := newRepo(t)
+	mustGit(t, dir, "remote", "add", "origin", url)
+	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "x")
+	wt := filepath.Join(dir, "wt")
+	mustGit(t, dir, "worktree", "add", "-q", wt)
+	e := testEnv(t, dir)
+	e.fetchNumbers, e.rangePRs, e.fetchClosedIssues = defaultFetchNumbers, defaultRangePRs, defaultFetchClosedIssues
+	return e, wt
+}
+
+// fillStatusCopy fills r's copy with issues #9 and #11 and pull request #30,
+// which closes #9.
+func fillStatusCopy(t *testing.T, e *env, r ghcopy.Repo) {
+	t.Helper()
+	fillCopy(t, e, r,
+		ghcopy.Item{Number: 9, State: "OPEN", Title: "Nine", Labels: []string{gh.ReadyLabel}},
+		ghcopy.Item{Number: 11, State: "OPEN", Title: "Eleven", Labels: []string{gh.ReadyLabel}},
+		ghcopy.Item{Number: 30, IsPR: true, State: "OPEN", Title: "PR", Closes: []gh.IssueRef{ref(9, "OPEN")}},
+	)
+}
+
+func TestStatusStartsNoProgram(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newRepo(t))
-	setPages(t, e)
-	e.goos = "linux"
-	e.lookPath = missingTool("gh")
-	var stdout, stderr bytes.Buffer
-	if code := e.run([]string{"status"}, &stdout, &stderr); code != 1 {
-		t.Fatalf("exit code = %d, want 1", code)
-	}
-	want := "bot-sessions status: gh is not installed; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n"
-	if got := stderr.String(); got != want {
-		t.Errorf("stderr = %q, want %q", got, want)
-	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty", stdout.String())
+	text := "Ready to plan\n  #11  unplanned  Eleven\nReady to review\n  #9   PR #30     Nine\n"
+	byPR := "PR #30 closes #9\nReady to review\n  #9  PR #30  Nine\n"
+	for _, tc := range []struct {
+		name string
+		args func(wt string) []string
+		want func(out string) bool
+	}{
+		{"status", func(string) []string { return []string{"status"} }, func(out string) bool { return out == text }},
+		{"markdown", func(string) []string { return []string{"status", "--md"} }, func(out string) bool {
+			return out == "## Ready to plan\n\n- #11 Eleven (unplanned)\n\n## Ready to review\n\n- #9 Nine (PR #30)\n"
+		}},
+		{"pull request", func(string) []string { return []string{"status", "30"} }, func(out string) bool { return out == byPR }},
+		{"pull request range", func(string) []string { return []string{"status", "--prs-only", "25:35"} }, func(out string) bool { return out == byPR }},
+		{"range", func(string) []string { return []string{"status", "9:11"} }, func(out string) bool { return out == text }},
+		{"linked worktree", func(wt string) []string { return []string{"-C", wt, "status"} }, func(out string) bool { return out == text }},
+		{"watch", func(string) []string { return []string{"status", "--watch"} }, func(out string) bool {
+			return strings.Contains(out, "The local copy of github.com/o/r was refreshed at") && strings.HasSuffix(out, "\n\n"+text)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, wt := localStatusEnv(t, "https://github.com/o/r.git")
+			fillStatusCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"})
+			setTerminal(t, e, false)
+			e.sleep = func(context.Context, time.Duration) bool { return false }
+			var gitCalls [][]string
+			e.git.Command = func(_ context.Context, _ string, args ...string) *exec.Cmd {
+				gitCalls = append(gitCalls, args)
+				return helperCommand("stderr", "tests run no git")
+			}
+			failGitHub(t, e)
+			e.runGh = func(_ *env, args ...string) ([]byte, error) {
+				t.Errorf("ran gh %v", args)
+				return nil, errors.New("tests run no gh")
+			}
+			e.lookPath = func(file string) (string, error) {
+				t.Errorf("looked up %s", file)
+				return "", errors.New("tests look up no program")
+			}
+			e.toolVersion = func(_ *env, name string) (vers.Info, error) {
+				t.Errorf("read %s's version", name)
+				return vers.Info{}, errors.New("tests run no program")
+			}
+			e.ghAuth = func(*env) error {
+				t.Error("checked gh's sign-in")
+				return errors.New("tests run no gh")
+			}
+			e.sshHostname = func(alias string) string {
+				t.Errorf("resolved %s with ssh", alias)
+				return alias
+			}
+			e.startRefresher = func(*env) (int, time.Time, error) {
+				t.Error("started the background refresh")
+				return 0, time.Time{}, errors.New("tests start no background refresh")
+			}
+			var stdout, stderr bytes.Buffer
+			if code := e.run(tc.args(wt), &stdout, &stderr); code != 0 || !tc.want(stdout.String()) {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
+			}
+			if len(gitCalls) > 0 {
+				t.Errorf("ran git %q", gitCalls)
+			}
+			// The control: refresh runs git through the same stub.
+			fakeStatusTools(t, e)
+			e.run([]string{"refresh"}, io.Discard, io.Discard)
+			if len(gitCalls) == 0 {
+				t.Error("refresh ran no git through the stub")
+			}
+		})
 	}
 }
 
-func TestStatusReportsUnreadableVersion(t *testing.T) {
+func TestStatusSessionsInOwnWorktrees(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newRepo(t))
-	setPages(t, e)
-	e.goos = "darwin"
-	e.toolVersion = fakeVersionOutput("gh", "gh dev\n")
-	var stdout, stderr bytes.Buffer
-	if code := e.run([]string{"status"}, &stdout, &stderr); code != 1 {
-		t.Fatalf("exit code = %d, want 1", code)
+	e, wt := localStatusEnv(t, "https://github.com/o/r.git")
+	fillStatusCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"})
+	running := func(n int, mode, worktree string) session.Session {
+		return session.Session{Issue: n, Mode: mode, Worktree: worktree, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()}
 	}
-	if got, want := stderr.String(), "bot-sessions status: gh --version printed \"gh dev\", which lacks a version number; update it with: brew upgrade gh\n"; got != want {
-		t.Errorf("stderr = %q, want %q", got, want)
-	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty", stdout.String())
+	addRecord(t, e, running(11, "build", wt))
+	// A session in another repository's folder stays out.
+	addRecord(t, e, running(9, "plan", newRepo(t)))
+	want := "## Building\n\n- #11 Eleven (session)\n\n## Ready to review\n\n- #9 Nine (PR #30)\n"
+	if md := runStatusOK(t, e, "--md"); md != want {
+		t.Errorf("markdown = %q, want %q", md, want)
 	}
 }
 
-func TestStatusReportsSignedOutGh(t *testing.T) {
+func TestStatusLocalCopyErrors(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newRepo(t))
-	setPages(t, e)
-	e.ghAuth = ghSignedOut
+	for _, tc := range []struct {
+		name, want string
+		fill       func(t *testing.T, e *env)
+	}{
+		{"missing", "bot-sessions status: the local copy lacks o/r; run bot-sessions refresh\n", func(*testing.T, *env) {}},
+		{"tracked and unfilled", "bot-sessions status: the local copy lacks github.com/o/r; run bot-sessions refresh\n", func(t *testing.T, e *env) {
+			if err := openTestCopy(t, e).Track(ghcopy.Repo{Host: "github.com", Name: "o/r"}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := localStatusEnv(t, "https://github.com/o/r.git")
+			tc.fill(t, e)
+			var stdout, stderr bytes.Buffer
+			if code := e.run([]string{"status"}, &stdout, &stderr); code != 1 || stderr.String() != tc.want || stdout.Len() != 0 {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and %q", code, stdout.String(), stderr.String(), tc.want)
+			}
+		})
+	}
+}
+
+func TestStatusNumberMissingFromCopy(t *testing.T) {
+	t.Parallel()
+	e, _ := localStatusEnv(t, "https://github.com/o/r.git")
+	fillStatusCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"})
+	failGitHub(t, e)
 	var stdout, stderr bytes.Buffer
-	if code := e.run([]string{"status"}, &stdout, &stderr); code != 1 {
-		t.Fatalf("exit code = %d, want 1", code)
+	code := e.run([]string{"status", "11", "12"}, &stdout, &stderr)
+	if want := "bot-sessions status: #12 is not an open issue in this repository\n"; code != 2 || stderr.String() != want {
+		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr.String(), want)
 	}
-	if got, want := stderr.String(), "bot-sessions status: gh is signed out; run: gh auth login\n"; got != want {
-		t.Errorf("stderr = %q, want %q", got, want)
+}
+
+func TestStatusNoticesStoppedRefresh(t *testing.T) {
+	t.Parallel()
+	for _, running := range []bool{false, true} {
+		e, _ := localStatusEnv(t, "https://github.com/o/r.git")
+		fillStatusCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"})
+		if running {
+			path, err := e.copyPath(refreshLock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unlock, busy, err := tryLock(path)
+			if err != nil || busy {
+				t.Fatalf("tryLock = %v, %v", busy, err)
+			}
+			t.Cleanup(unlock)
+		}
+		var notices bytes.Buffer
+		e.notices = &notices
+		// Pull request #30 makes status read the copy twice.
+		out := runStatusOK(t, e, "30")
+		want := ""
+		if !running {
+			want = "bot-sessions: the background refresh isn't running, so the local copy stays as it is; run bot-sessions refresh to start it\n"
+		}
+		if notices.String() != want || out != "PR #30 closes #9\nReady to review\n  #9  PR #30  Nine\n" {
+			t.Errorf("running %v: notices = %q, stdout = %q, want %q and #9", running, notices.String(), out, want)
+		}
 	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty", stdout.String())
+}
+
+func TestStatusNamesRepositoryFromCopy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, url string
+		hosts     []string
+		// want is the row's title, or the error when the row is missing.
+		want string
+	}{
+		{"SSH alias", "git@github-work:o/r.git", []string{"github.com"}, "github.com/o/r"},
+		{"same host first", "git@ghe.example.com:o/r.git", []string{"github.com", "ghe.example.com"}, "ghe.example.com/o/r"},
+		{"ssh.github.com", "ssh://git@ssh.github.com:443/o/r.git", []string{"github.com", "ghe.example.com"}, "github.com/o/r"},
+		{"alias with two hosts", "git@github-work:o/r.git", []string{"github.com", "ghe.example.com"},
+			"bot-sessions status: the local copy holds o/r on ghe.example.com and github.com, and the origin remote's host github-work is none of them; set the remote's URL to one of them\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := localStatusEnv(t, tc.url)
+			e.sshHostname = func(alias string) string {
+				t.Errorf("resolved %s with ssh", alias)
+				return alias
+			}
+			for _, host := range tc.hosts {
+				fillCopy(t, e, ghcopy.Repo{Host: host, Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN", Title: host + "/o/r", Labels: []string{gh.ReadyLabel}})
+			}
+			var stdout, stderr bytes.Buffer
+			code := e.run([]string{"status"}, &stdout, &stderr)
+			if strings.HasPrefix(tc.want, "bot-sessions") {
+				if code != 1 || stderr.String() != tc.want {
+					t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr.String(), tc.want)
+				}
+				return
+			}
+			if got, want := statusLine(t, stdout.String(), 1), "#1 unplanned "+tc.want; code != 0 || got != want {
+				t.Errorf("exit code = %d, row = %q, want 0 and %q", code, got, want)
+			}
+		})
 	}
 }
 
 func TestStatusReadsUpstreamRepository(t *testing.T) {
 	t.Parallel()
-	dir := newRepo(t)
-	e := testEnv(t, dir)
-	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
-	setPages(t, e, repoPage(t, issue(1)))
-	e.ghRepo = defaultGhRepo
-	var repos []string
-	inner := e.loadRepo
-	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {
-		_, repo, err := le.ghRepo(le, root, remote)
-		if err != nil {
-			return gh.Repo{}, err
-		}
-		repos = append(repos, repo)
-		return inner(le, ctx, root, remote)
+	e, _ := localStatusEnv(t, "https://github.com/o/r.git")
+	mustGit(t, e.dir, "remote", "add", "upstream", "https://github.com/o/u.git")
+	for _, name := range []string{"o/r", "o/u"} {
+		fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: name}, ghcopy.Item{Number: 1, State: "OPEN", Title: name, Labels: []string{gh.ReadyLabel}})
 	}
-	runStatusOK(t, e)
-	if got := strings.Join(repos, ","); got != "github.com/o/u" {
-		t.Errorf("repositories = %q, want github.com/o/u", got)
+	if got, want := statusLine(t, runStatusOK(t, e), 1), "#1 unplanned o/u"; got != want {
+		t.Errorf("row = %q, want %q", got, want)
 	}
 }
 
@@ -2236,7 +2278,9 @@ func TestStatusUnblockedNoMatch(t *testing.T) {
 func TestStatusWatchRedrawsWhenCopyChanges(t *testing.T) {
 	t.Parallel()
 	for _, changed := range []bool{true, false} {
-		e := testEnv(t, newRepo(t))
+		dir := newRepo(t)
+		mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+		e := testEnv(t, dir)
 		pages := [][]byte{repoPage(t, issue(1))}
 		if changed {
 			pages = append(pages, repoPage(t, issue(1), issue(2)))
@@ -2285,7 +2329,9 @@ func TestStatusWatchRedrawsWhenCopyChanges(t *testing.T) {
 
 func TestStatusWatchFailedRefreshWaitsForNextChange(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newRepo(t))
+	dir := newRepo(t)
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+	e := testEnv(t, dir)
 	setPages(t, e, repoPage(t, issue(1)))
 	inner, loads := e.loadRepo, 0
 	e.loadRepo = func(le *env, ctx context.Context, root, remote string) (gh.Repo, error) {

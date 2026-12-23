@@ -104,7 +104,6 @@ func TestCommandsRequireOnlyTheirAgent(t *testing.T) {
 	both := []string{"claude", "codex"}
 	cases = append(cases,
 		testCase{name: "status", missing: both, args: []string{"status"}, prepare: func(t *testing.T, e *env) {
-			setProjects(t, e, t.TempDir())
 			setRepo(t, e, nil, nil)
 		}},
 		testCase{name: "opt-in", missing: both, args: []string{"opt-in"}},

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -45,7 +46,7 @@ const refreshSummary = "keep the local copy of GitHub that bot-sessions reads cu
 
 const refreshHelp = `bot-sessions reads issues, pull requests and CI checks from a local copy of GitHub instead of the network. The copy is one database for the account, bot-sessions.db in the bot-sessions folder of the user's cache folder, and every clone of every repository shares it.
 
-refresh adds this clone's repository to the copy, refreshes the copy once in the terminal, and starts the background refresh when it is not running. The background refresh asks GitHub every 2 minutes, or at the interval that --interval saved, whether each repository's issues, pull requests and CI runs changed, and reads only what changed. It runs until refresh --stop or until the computer restarts. Each read starts it again when it is not running, and the first read of a repository waits until the copy holds it. It writes its output and errors to refresh.log, next to the database.
+refresh adds this clone's repository to the copy, refreshes the copy once in the terminal, and starts the background refresh when it is not running. The background refresh asks GitHub every 2 minutes, or at the interval that --interval saved, whether each repository's issues, pull requests and CI runs changed, and reads only what changed. It runs until refresh --stop or until the computer restarts. Each read starts it again when it is not running, and the first read of a repository waits until the copy holds it. bot-sessions status leaves it stopped, and reads the copy as it is. It writes its output and errors to refresh.log, next to the database.
 
 --interval DURATION sets how long the background refresh waits between its passes. DURATION is a Go duration, such as 30s, 2m or 1h30m. The copy keeps the interval, and a running refresh uses it after its current wait.
 
@@ -162,10 +163,69 @@ func (e *env) openCopy() (*ghcopy.DB, error) {
 	return ghcopy.Open(path)
 }
 
-// cloneRepo is the repository of the clone's remote.
+// cloneRepo is the repository of the clone's remote. Under localOnly it
+// reads the remote's URL from git's files, and names the repository as the
+// local copy spells it.
 func (e *env) cloneRepo(root, remote string) (ghcopy.Repo, error) {
+	if e.localOnly {
+		db, err := e.openCopy()
+		if err != nil {
+			return ghcopy.Repo{}, err
+		}
+		defer db.Close()
+		f, err := e.files()
+		if err != nil {
+			return ghcopy.Repo{}, err
+		}
+		return copiedRepo(db, f, remote)
+	}
 	host, repo, err := e.ghRepo(e, root, remote)
 	return ghcopy.Repo{Host: host, Name: strings.TrimPrefix(repo, host+"/")}, err
+}
+
+// copiedRepo names the repository of remote in f from the local copy's rows
+// in db, without git or ssh. A row on the URL's own host comes first.
+// An SSH host can be an alias from the SSH config, so a single row with the
+// same owner/name on another host counts too. Rows on several other hosts
+// leave the repository unknown.
+func copiedRepo(db *ghcopy.DB, f *git.Files, remote string) (ghcopy.Repo, error) {
+	raw, err := f.RemoteURL(remote)
+	if err != nil {
+		return ghcopy.Repo{}, err
+	}
+	host, nwo, _, ok := git.ParseURL(raw)
+	if !ok {
+		return ghcopy.Repo{}, fmt.Errorf("the %s remote's URL %q names no GitHub repository", remote, raw)
+	}
+	// GitHub serves SSH on port 443 from ssh.github.com.
+	if host == "ssh.github.com" {
+		host = "github.com"
+	}
+	repos, err := db.Repos()
+	if err != nil {
+		return ghcopy.Repo{}, err
+	}
+	var others []ghcopy.Repo
+	for _, s := range repos {
+		if !strings.EqualFold(s.Name, nwo) {
+			continue
+		}
+		if strings.EqualFold(s.Host, host) {
+			return s.Repo, nil
+		}
+		others = append(others, s.Repo)
+	}
+	switch len(others) {
+	case 0:
+		return ghcopy.Repo{}, fmt.Errorf("the local copy lacks %s; run bot-sessions refresh", nwo)
+	case 1:
+		return others[0], nil
+	}
+	var hosts []string
+	for _, r := range others {
+		hosts = append(hosts, r.Host)
+	}
+	return ghcopy.Repo{}, fmt.Errorf("the local copy holds %s on %s, and the %s remote's host %s is none of them; set the remote's URL to one of them", nwo, strings.Join(hosts, " and "), remote, host)
 }
 
 // refresherRunning reports whether a background refresh holds the lock.
@@ -407,6 +467,44 @@ func localCopy(e *env, root, remote string) (*ghcopy.DB, ghcopy.Repo, error) {
 	return db, r, nil
 }
 
+// readOnlyCopy opens the copy for the repository of the clone's remote, as
+// it is. It neither tracks the repository nor starts the background
+// refresh, and it fails when the copy lacks the repository. The first call
+// on e writes a notice when the background refresh is stopped. The caller
+// closes the copy.
+func readOnlyCopy(e *env, root, remote string) (*ghcopy.DB, ghcopy.Repo, error) {
+	db, err := e.openCopy()
+	if err != nil {
+		return nil, ghcopy.Repo{}, err
+	}
+	// Under localOnly, root is the main worktree of e.dir's repository.
+	f, err := e.files()
+	if err != nil {
+		db.Close()
+		return nil, ghcopy.Repo{}, err
+	}
+	r, err := copiedRepo(db, f, remote)
+	if err != nil {
+		db.Close()
+		return nil, r, err
+	}
+	filled, err := db.Filled(r)
+	if err == nil && !filled {
+		err = fmt.Errorf("the local copy lacks %s; run bot-sessions refresh", r)
+	}
+	if err != nil {
+		db.Close()
+		return nil, r, err
+	}
+	if !e.stoppedNoticed {
+		e.stoppedNoticed = true
+		if running, err := e.refresherRunning(); err == nil && !running {
+			fmt.Fprintln(e.notices, "bot-sessions: the background refresh isn't running, so the local copy stays as it is; run bot-sessions refresh to start it")
+		}
+	}
+	return db, r, nil
+}
+
 // prepareCopy tracks r, starts the background refresh, and fills r when the
 // copy lacks it. filled reports whether it filled r.
 func (e *env) prepareCopy(db *ghcopy.DB, r ghcopy.Repo) (filled bool, err error) {
@@ -430,6 +528,10 @@ func (e *env) prepareCopy(db *ghcopy.DB, r ghcopy.Repo) (filled bool, err error)
 // still answers from the copy, and a read that needs the number fails with
 // the number that the copy lacks.
 func withNumbers[T any](e *env, root, remote string, numbers []int, read func(db *ghcopy.DB, r ghcopy.Repo) (T, error)) (T, error) {
+	// Under localOnly, a number that the copy lacks stays missing.
+	if e.localOnly {
+		return withCopy(e, root, remote, read)
+	}
 	return withCopy(e, root, remote, func(db *ghcopy.DB, r ghcopy.Repo) (T, error) {
 		missing, err := db.Missing(r, numbers)
 		if err != nil {
@@ -451,7 +553,11 @@ func withNumbers[T any](e *env, root, remote string, numbers []int, read func(db
 
 // withCopy runs read on the copy of the clone's remote's repository.
 func withCopy[T any](e *env, root, remote string, read func(db *ghcopy.DB, r ghcopy.Repo) (T, error)) (T, error) {
-	db, r, err := e.localCopy(e, root, remote)
+	open := e.localCopy
+	if e.localOnly {
+		open = readOnlyCopy
+	}
+	db, r, err := open(e, root, remote)
 	if err != nil {
 		return *new(T), err
 	}
