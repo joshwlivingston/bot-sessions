@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/spf13/cobra"
 )
 
 // TestMain lets tests run the test binary as a helper process, chosen by
@@ -85,6 +87,8 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		}
 		os.Exit(runMain())
+	case "shell":
+		os.Exit(relayShell(filepath.SplitList(os.Getenv("BOT_SESSIONS_RELAY")), os.Args[1:]))
 	case "claude-copy", "claude-closing", "claude-dirty":
 		os.Exit(fakeClaude(os.Getenv("BOT_SESSIONS_HELPER"), os.Args[1:]))
 	case "claude-handoff":
@@ -221,6 +225,40 @@ func TestMain(m *testing.M) {
 }
 
 // runWithFixtures runs the tests with the fixtures built once in a temporary folder.
+// relayShell runs the first copy of the test binary in paths with args,
+// and that copy runs the next one, as Claude Code runs a command from its
+// shell and bot-sessions test --draft runs bot-sessions draft. The last
+// copy runs bot-sessions' approval check of args, without the command.
+func relayShell(paths, args []string) int {
+	if len(paths) > 0 {
+		cmd := exec.Command(paths[0], args...)
+		cmd.Env = append(os.Environ(), "BOT_SESSIONS_RELAY="+strings.Join(paths[1:], string(os.PathListSeparator)))
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
+	}
+	dir, err := os.Getwd()
+	if err == nil {
+		e := newEnvIn(dir, strings.NewReader(""))
+		e.runArgs = args
+		var cmd *cobra.Command
+		var rest []string
+		if cmd, rest, err = newRootCmd(e, io.Discard, io.Discard).Find(args); err == nil {
+			if err = cmd.ParseFlags(rest); err == nil {
+				err = e.checkApproval(cmd)
+			}
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
 func runWithFixtures(m *testing.M) int {
 	dir, err := os.MkdirTemp("", "bot-sessions-fixtures-")
 	if err != nil {
@@ -243,6 +281,24 @@ func runMain() int {
 		return 1
 	}
 	return e.run(os.Args[1:], os.Stdout, os.Stderr)
+}
+
+// copyTestBinary copies the test binary to name in a new folder and returns
+// its path.
+func copyTestBinary(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func helperCommand(mode string, args ...string) *exec.Cmd {
