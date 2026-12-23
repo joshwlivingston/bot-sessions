@@ -388,6 +388,9 @@ func TestCreatedIssue(t *testing.T) {
 	if !ok || number != "42" || url != "https://github.com/o/r/issues/42" {
 		t.Errorf("CreatedIssue = %q, %q, %v, want 42 and its URL", number, url, ok)
 	}
+	if number, _, ok := CreatedIssue([]byte("https://github.com/o/r/pull/43\n")); !ok || number != "43" {
+		t.Errorf("CreatedIssue on a pull request URL = %q, %v, want 43", number, ok)
+	}
 	if number, url, ok := CreatedIssue([]byte("could not create the issue\n")); ok || number != "" || url != "" {
 		t.Errorf("CreatedIssue without a URL = %q, %q, %v, want nothing", number, url, ok)
 	}
