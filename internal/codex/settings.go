@@ -970,7 +970,8 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 	if env != "" {
 		env = ",env={" + env[1:] + "}"
 	}
-	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection",default_tools_approval_mode="approve"`+env+`}`)
+	const githubEnv = `,env_vars=["GH_TOKEN","GH_ENTERPRISE_TOKEN","GH_CONFIG_DIR","BOT_SESSIONS_GH_TOKEN"]`
+	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection",default_tools_approval_mode="approve"`+githubEnv+env+`}`)
 	required := approvalHooks(name)
 	if turn != "" {
 		required = append(required, commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
