@@ -324,6 +324,9 @@ func (e *env) prGateLines(dir string, issue int, head string) ([]string, error) 
 		return nil, fmt.Errorf("git rev-parse --abbrev-ref HEAD: %v", err)
 	}
 	remote := e.upstreamRemote(root)
+	if err := e.checkCopy(e, root, remote); err != nil {
+		return nil, err
+	}
 	prs, err := e.listBranchPRs(e, root, remote, branch)
 	if err != nil {
 		return nil, fmt.Errorf("gh pr list: %v", err)

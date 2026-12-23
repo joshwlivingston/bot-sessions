@@ -3,13 +3,17 @@ package main
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 var aliasNumber = regexp.MustCompile(`n(\d+): issueOrPullRequest`)
@@ -178,5 +182,112 @@ func TestMergeUpdatesCopy(t *testing.T) {
 		if got := updates(); !slices.Equal(got, []int{12, 13, 20}) {
 			t.Errorf("merge fails %v: updates = %v, want [12 13 20]", fails, got)
 		}
+	}
+}
+
+// The feeds of o/r, as the refresh asks for them.
+const (
+	issuesFeed = "repos/o/r/issues?state=all&sort=updated&direction=desc&per_page=100"
+	eventsFeed = "repos/o/r/issues/events?per_page=100"
+	runsFeed   = "repos/o/r/actions/runs?per_page=100"
+)
+
+// fillCopyWithFeeds fills o/r's copy with items, with each feed's ETag e1.
+func fillCopyWithFeeds(t *testing.T, e *env, items ...ghcopy.Item) {
+	t.Helper()
+	r := ghcopy.Repo{Host: "github.com", Name: "o/r"}
+	db := openTestCopy(t, e)
+	if err := db.Track(r); err != nil {
+		t.Fatal(err)
+	}
+	var feeds []ghcopy.Feed
+	for name, url := range map[string]string{ghcopy.IssuesFeed: issuesFeed, ghcopy.EventsFeed: eventsFeed, ghcopy.RunsFeed: runsFeed} {
+		feeds = append(feeds, ghcopy.Feed{Name: name, URL: url, ETag: "e1"})
+	}
+	if err := db.Save(r, items, nil, &ghcopy.Refresh{Feeds: feeds, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// stubFeeds makes e's gh answer each feed request that changed names, keyed
+// by its URL, with 200 and the body, and every other feed request with 304.
+// GraphQL answers each number with nodes[number].
+func stubFeeds(e *env, changed map[string]string, nodes map[int]string) {
+	e.gh.Command = func(_ context.Context, _ string, args ...string) *exec.Cmd {
+		if body, ok := changed[args[len(args)-1]]; ok {
+			return helperCommand("stdout", "HTTP/2.0 200 OK\r\nEtag: e2\r\n\r\n"+body)
+		}
+		return helperCommand("stdout", "HTTP/2.0 304 Not Modified\r\n")
+	}
+	e.gh.GraphQL = func(_ context.Context, _, _, query string, _ map[string]string) ([]byte, error) {
+		fields := []string{`"nameWithOwner":"o/r"`}
+		for _, m := range aliasNumber.FindAllStringSubmatch(query, -1) {
+			n, _ := strconv.Atoi(m[1])
+			fields = append(fields, `"n`+m[1]+`":`+nodes[n])
+		}
+		return []byte(`{"data":{"repository":{` + strings.Join(fields, ",") + `}}}`), nil
+	}
+}
+
+func TestMergeDecidesFromRefreshedCopy(t *testing.T) {
+	t.Parallel()
+	for _, closed := range []bool{false, true} {
+		e, merged := setMerge(t, nil)
+		stubGhRepo(t, e)
+		e.fetchMergeTargets = defaultFetchMergeTargets
+		e.checkCopy = defaultCheckCopy
+		fillCopyWithFeeds(t, e,
+			ghcopy.Item{Number: 12, State: "OPEN"},
+			ghcopy.Item{Number: 20, IsPR: true, State: "OPEN", Closes: []gh.IssueRef{ref(12, "OPEN")}, Head: gh.Head{Branch: "feat/20"}},
+		)
+		changed := map[string]string{}
+		if closed {
+			changed[eventsFeed] = `[{"id":9,"event":"closed","issue":{"number":20}}]`
+		}
+		stubFeeds(e, changed, map[int]string{20: `{"__typename":"PullRequest","number":20,"state":"CLOSED"}`})
+		code, _, stderr := runMergeCode(e, "20")
+		switch {
+		case closed && (code != 1 || !strings.Contains(stderr, "PR #20 is closed")):
+			t.Errorf("closed on GitHub: exit code = %d, stderr = %q, want 1 and PR #20 is closed", code, stderr)
+		case !closed && (code != 0 || !slices.Equal(*merged, []int{20})):
+			t.Errorf("unchanged on GitHub: exit code = %d, stderr = %q, merged %v, want #20 merged", code, stderr, *merged)
+		}
+	}
+}
+
+func TestReviewGateSeesNewFailedRun(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	dir := gateRepo(t, e, "feat/x")
+	head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	addRecord(t, e, session.Session{Issue: 14, Mode: "review", Worktree: dir, Started: time.Now()})
+	stubGhRepo(t, e)
+	e.checkCopy = defaultCheckCopy
+	e.fetchPRHead = defaultFetchPRHead
+	e.listBranchPRs = func(*env, string, string, string) ([]gh.BranchPR, error) { return []gh.BranchPR{{Number: 20}}, nil }
+	fillCopyWithFeeds(t, e, ghcopy.Item{Number: 20, IsPR: true, State: "OPEN",
+		Head: gh.Head{Branch: "feat/x", SHA: head, Base: "main", Mergeable: "MERGEABLE"}})
+	stubFeeds(e, map[string]string{runsFeed: `{"workflow_runs":[{"head_sha":"` + head + `","updated_at":"2026-01-01T00:00:00Z"}]}`},
+		map[int]string{20: `{"__typename":"PullRequest","number":20,"state":"OPEN","headRefName":"feat/x","headRefOid":"` + head + `",` +
+			`"baseRefName":"main","mergeable":"MERGEABLE","commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[` +
+			`{"__typename":"CheckRun","name":"check (windows-latest)","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/77/job/8"}]}}}}]}}`})
+	jobs := `[{"id":1,"status":"done","closed":true,"git_ref":"branch-review:` + head + `"},{"id":2,"status":"done","closed":true,"git_ref":"pr-review:` + head + `"}]`
+	stdout, stderr := runGate(t, e, dir, jobs, "--branch")
+	if want := "failed: check (windows-latest)"; stderr != "" || !strings.Contains(stdout, want) {
+		t.Errorf("stdout = %q, stderr = %q, want a block naming %q", stdout, stderr, want)
+	}
+}
+
+func TestSubmitFailsWhenCheckFails(t *testing.T) {
+	t.Parallel()
+	e, f, root := submitRepo(t)
+	e.checkCopy = func(*env, string, string) error { return errors.New("checking GitHub for changes: HTTP 502") }
+	writePRDraft(t, root, 12, "feat: add a\n\nAdds a.\n\nCloses #12.\n")
+	code, _, stderr := runSubmitCode(e, "12")
+	if want := "#12: checking GitHub for changes: HTTP 502"; code != 1 || !strings.Contains(stderr, want) {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("gh calls = %q, want none", f.calls)
 	}
 }

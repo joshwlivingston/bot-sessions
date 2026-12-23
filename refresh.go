@@ -442,6 +442,22 @@ func withCopy[T any](e *env, root, remote string, read func(db *ghcopy.DB, r ghc
 	return read(db, r)
 }
 
+// defaultCheckCopy refreshes the local copy of the remote's repository,
+// and of each repository that its items reference, in the foreground. A
+// decision from an old copy could merge or approve against a change that the
+// copy misses, so a failure fails the decision.
+func defaultCheckCopy(e *env, root, remote string) error {
+	db, r, err := e.localCopy(e, root, remote)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := e.refresher(db).Check(context.Background(), r); err != nil {
+		return fmt.Errorf("checking GitHub for changes: %v", err)
+	}
+	return nil
+}
+
 // copyTarget names numbers that a write touched in a repository: OWNER/NAME,
 // HOST/OWNER/NAME, or "" for the upstream remote's repository.
 type copyTarget struct {

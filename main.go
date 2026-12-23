@@ -290,6 +290,9 @@ type env struct {
 	// refreshInterval is how long the background refresh waits between
 	// passes.
 	refreshInterval time.Duration
+	// checkCopy refreshes the local copy of a remote's repository in the
+	// foreground, before a command decides from it.
+	checkCopy func(e *env, root, remote string) error
 	// fetchHeadPRs asks GitHub for the pull requests in a remote's
 	// repository whose head is branch in a repository that headOwner owns.
 	fetchHeadPRs func(e *env, root, remote, branch, headOwner string) ([]gh.HeadPR, error)
@@ -401,6 +404,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		copyTick:           time.Second,
 		updateCopy:         defaultUpdateCopy,
 		fetchHeadPRs:       defaultFetchHeadPRs,
+		checkCopy:          defaultCheckCopy,
 		notices:            os.Stderr,
 		version:            version,
 	}

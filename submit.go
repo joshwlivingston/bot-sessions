@@ -164,6 +164,9 @@ func (e *env) submit(root string, n int, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "pushed %s to %s for #%d\n", branch, pushRemote, n)
 	}
 	remote := e.upstreamRemote(root)
+	if err := e.checkCopy(e, root, remote); err != nil {
+		return fmt.Errorf("#%d: %v", n, err)
+	}
 	prs, err := e.listBranchPRs(e, root, remote, branch)
 	if err != nil {
 		return fmt.Errorf("#%d: %v", n, err)

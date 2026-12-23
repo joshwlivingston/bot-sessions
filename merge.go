@@ -69,6 +69,10 @@ func (e *env) merge(numbers []int, skipChecks []string, stdout, stderr io.Writer
 		fmt.Fprintf(stderr, "bot-sessions merge: %v\n", err)
 		return 1
 	}
+	if err := e.checkCopy(e, root, remote); err != nil {
+		fmt.Fprintf(stderr, "bot-sessions merge: %v\n", err)
+		return 1
+	}
 	targets, err := e.fetchMergeTargets(e, root, remote, numbers)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions merge: %v\n", err)
