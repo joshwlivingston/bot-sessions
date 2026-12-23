@@ -136,7 +136,13 @@ func (e *env) merge(numbers []int, skipChecks []string, stdout, stderr io.Writer
 			fmt.Fprintf(stdout, "PR #%d: skipping failed CI check %s\n", pr, c.Name)
 		}
 		fmt.Fprintf(stdout, "merging PR #%d\n", pr)
-		if err := e.mergePR(e, root, remote, pr, heads[pr].SHA, stdout, stderr); err != nil {
+		err := e.mergePR(e, root, remote, pr, heads[pr].SHA, stdout, stderr)
+		// A session that a later step of the batch opens starts from the
+		// merged branch.
+		if e.batch != nil {
+			e.batch.bases = nil
+		}
+		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions merge: PR #%d: %v\n", pr, err)
 			fmt.Fprintf(stderr, "bot-sessions merge: left unmerged: %s\n", refs(prs[i:]))
 			return 1

@@ -105,7 +105,9 @@ func (e *env) openNew(root string, sessions []opening, ask bool, before func() e
 // launch creates each session's worktree from base, or records the session
 // in its existing worktree, and opens its tab or window. When a tab fails to
 // open, it removes the worktrees, records and prompt files of the sessions
-// that never opened. An existing worktree stays.
+// that never opened. An existing worktree stays. Inside a batch, launch adds
+// the opened sessions to the batch, which waits for them after the last
+// command; otherwise it waits for them itself.
 func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writer) (err error) {
 	created, launched := 0, 0
 	// cleared holds the error of each failed record that a replacing tab
@@ -194,32 +196,111 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 	if attach != "" {
 		fmt.Fprintf(stdout, "to see the sessions, run: %s\n", attach)
 	}
-	started, failed, waitErr := e.waitStarted(sessions[:launched], opened)
-	err = errors.Join(err, waitErr)
-	// A failed plan, build or review session keeps its worktree for
-	// restart. A failed draft's wrapper moved its message out of the
-	// worktree, so the draft leaves nothing behind.
-	for _, s := range failed {
-		if s.Step().HasIssue() {
-			continue
-		}
-		if _, cerr := e.closeSession(root, session.Session{Worktree: s.Worktree}, false, false, func(string) bool { return false }, stdout); cerr != nil {
-			err = errors.Join(err, fmt.Errorf("removing %s: %v", s.Worktree, cerr))
-		}
+	waiting := make([]openedSession, launched)
+	for i, s := range sessions[:launched] {
+		waiting[i] = openedSession{s, opened}
 	}
-	// A later refresh must honor a manual override of a queued workflow.
-	if e.agent != "" && slices.ContainsFunc(started, func(n int) bool {
-		return e.queued[n] != "" && e.queued[n] != e.agent
-	}) {
-		err = errors.Join(err, e.updateQueue(func(q *queueState) {
-			for _, n := range started {
-				if old := q.Agents[n]; old != "" && old == e.queued[n] {
-					q.Agents[n] = e.agent
-				}
+	finish := func(results []startResult) error {
+		var errs, closeErrs []error
+		var started []int
+		for i, r := range results {
+			errs = append(errs, r.err)
+			if r.started {
+				started = append(started, waiting[i].Issue)
 			}
-		}))
+			// A failed plan, build or review session keeps its worktree
+			// for restart. A failed draft's wrapper moved its message out
+			// of the worktree, so the draft leaves nothing behind.
+			if !r.failed || waiting[i].Step().HasIssue() {
+				continue
+			}
+			if _, cerr := e.closeSession(root, session.Session{Worktree: waiting[i].Worktree}, false, false, func(string) bool { return false }, stdout); cerr != nil {
+				closeErrs = append(closeErrs, fmt.Errorf("removing %s: %v", waiting[i].Worktree, cerr))
+			}
+		}
+		errs = append(errs, closeErrs...)
+		// A later refresh must honor a manual override of a queued workflow.
+		if e.agent != "" && slices.ContainsFunc(started, func(n int) bool {
+			return e.queued[n] != "" && e.queued[n] != e.agent
+		}) {
+			errs = append(errs, e.updateQueue(func(q *queueState) {
+				for _, n := range started {
+					if old := q.Agents[n]; old != "" && old == e.queued[n] {
+						q.Agents[n] = e.agent
+					}
+				}
+			}))
+		}
+		return errors.Join(errs...)
 	}
-	return err
+	if e.batch != nil {
+		if len(waiting) > 0 {
+			e.batch.groups = append(e.batch.groups, launchGroup{prefix: e.batch.prefix, sessions: waiting, finish: finish})
+		}
+		return err
+	}
+	results, waitErr := e.waitStarted(waiting)
+	return errors.Join(err, waitErr, finish(results))
+}
+
+// openedSession is a session whose tab opened at opened.
+type openedSession struct {
+	opening
+	opened time.Time
+}
+
+// startResult is how a session's start ended. A session that is neither
+// started nor failed timed out, or its start is unknown.
+type startResult struct {
+	started bool
+	// failed is true when the wrapper recorded an error.
+	failed bool
+	err    error
+}
+
+// launchGroup holds the sessions that one command opened in a batch, with
+// the work that follows their wait. prefix is the command that their errors
+// name.
+type launchGroup struct {
+	prefix   string
+	sessions []openedSession
+	finish   func([]startResult) error
+}
+
+// wait waits once for every session in the batch, so that every tab opens
+// before the first wait. It prints each command's errors on stderr, and
+// reports false when any session failed to start.
+func (b *launchBatch) wait(e *env, stderr io.Writer) bool {
+	b.flush(e)
+	for _, err := range b.errs {
+		fmt.Fprintln(stderr, err)
+	}
+	return len(b.errs) == 0
+}
+
+// flush waits for the batch's sessions, runs what follows each command's
+// wait, and empties the batch. It keeps each error, named by its command,
+// for wait to print, and reports false when any of these sessions failed.
+func (b *launchBatch) flush(e *env) bool {
+	groups := b.groups
+	b.groups = nil
+	var all []openedSession
+	for _, g := range groups {
+		all = append(all, g.sessions...)
+	}
+	results, err := e.waitStarted(all)
+	before := len(b.errs)
+	if err != nil {
+		b.errs = append(b.errs, fmt.Errorf("bot-sessions: %w", err))
+	}
+	for _, g := range groups {
+		mine := results[:len(g.sessions)]
+		results = results[len(g.sessions):]
+		if err := g.finish(mine); err != nil {
+			b.errs = append(b.errs, fmt.Errorf("%s: %w", g.prefix, err))
+		}
+	}
+	return len(b.errs) == before
 }
 
 // launchWait is how long launch waits for a new tab's wrapper by default.
@@ -228,45 +309,48 @@ const launchWait = 30 * time.Second
 // launchPoll is how often launch reads the records while it waits.
 const launchPoll = 200 * time.Millisecond
 
-// waitStarted waits until each wrapper has registered its child
-// since opened, or has recorded why it failed. A terminal can open a tab
+// waitStarted waits until each wrapper has registered its child since its
+// tab opened, or has recorded why it failed. A terminal can open a tab
 // whose command never runs, and nothing else would report it. A session
 // whose wrapper never starts gets an error on its record, unless an older
-// wrapper that may still run holds the record. failed lists the sessions
-// whose wrapper recorded an error.
-func (e *env) waitStarted(sessions []opening, opened time.Time) (started []int, failed []opening, err error) {
+// wrapper that may still run holds the record. results holds one result for
+// each session, and err a failed read of the records.
+func (e *env) waitStarted(sessions []openedSession) (results []startResult, err error) {
+	results = make([]startResult, len(sessions))
 	if e.launchWait <= 0 || len(sessions) == 0 {
-		for _, s := range sessions {
-			started = append(started, s.Issue)
+		for i := range results {
+			results[i].started = true
 		}
-		return started, nil, nil
+		return results, nil
 	}
-	failure := func(s opening, reason string) error {
+	failure := func(s openedSession, reason string) error {
 		return fmt.Errorf("%s's %s session failed to start: %s", s.Label(), s.Mode, reason)
 	}
-	pending := slices.Clone(sessions)
-	var errs []error
+	pending := make([]int, len(sessions))
+	for i := range pending {
+		pending[i] = i
+	}
 	deadline := time.Now().Add(e.launchWait)
 	for {
 		records, err := e.loadSessions()
 		if err != nil {
-			return started, failed, errors.Join(append(errs, err)...)
+			return results, err
 		}
-		pending = slices.DeleteFunc(pending, func(s opening) bool {
-			i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, s.Worktree) })
-			if i < 0 {
+		pending = slices.DeleteFunc(pending, func(i int) bool {
+			s := sessions[i]
+			j := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, s.Worktree) })
+			if j < 0 {
 				return false
 			}
-			r := records[i]
+			r := records[j]
 			switch {
-			case r.Error != "" && !r.Started.Before(opened):
-				errs = append(errs, failure(s, r.Error))
-				failed = append(failed, s)
+			case r.Error != "" && !r.Started.Before(s.opened):
+				results[i] = startResult{failed: true, err: failure(s, r.Error)}
 				return true
 			// A replacing wrapper may spend minutes closing the old session.
-			case r.WrapperPID > 0 && r.AgentPID > 0 && !r.Started.Before(opened),
-				r.ClosingPID > 0 && !r.ClosingStarted.Before(opened):
-				started = append(started, s.Issue)
+			case r.WrapperPID > 0 && r.AgentPID > 0 && !r.Started.Before(s.opened),
+				r.ClosingPID > 0 && !r.ClosingStarted.Before(s.opened):
+				results[i].started = true
 				return true
 			default:
 				return false
@@ -277,14 +361,12 @@ func (e *env) waitStarted(sessions []opening, opened time.Time) (started []int, 
 		}
 		time.Sleep(launchPoll)
 	}
-	for _, s := range pending {
+	for _, i := range pending {
+		s := sessions[i]
 		reason := fmt.Sprintf("its tab opened, but the session didn't start within %s; the tab may show why", e.launchWait)
-		if err := e.failRecord(s.Worktree, 0, reason); err != nil {
-			errs = append(errs, err)
-		}
-		errs = append(errs, failure(s, reason))
+		results[i].err = errors.Join(e.failRecord(s.Worktree, 0, reason), failure(s, reason))
 	}
-	return started, failed, errors.Join(errs...)
+	return results, nil
 }
 
 // within reports whether path is dir or inside it.
@@ -317,12 +399,49 @@ func (e *env) samePath(a, b string) bool {
 	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) && (e.goos == "windows" || filepath.Clean(a) == filepath.Clean(b))
 }
 
-// freshBase fetches remote and returns the commit that new worktrees start
+// freshBase returns fetchBase's result. Inside a batch, it fetches each
+// remote only the first time.
+func (e *env) freshBase(root, remote string) (string, error) {
+	if e.batch == nil {
+		return e.fetchBase(root, remote)
+	}
+	key := [2]string{root, remote}
+	if f, ok := e.batch.bases[key]; ok {
+		return f.base, f.err
+	}
+	base, err := e.fetchBase(root, remote)
+	if e.batch.bases == nil {
+		e.batch.bases = map[[2]string]fetchedBase{}
+	}
+	e.batch.bases[key] = fetchedBase{base, err}
+	return base, err
+}
+
+// launchBatch is what the commands that one bot-sessions N runs share.
+// Each remote is fetched once for all of them, and one wait covers every
+// session that they open.
+type launchBatch struct {
+	// bases holds freshBase's result for each main worktree and remote.
+	bases map[[2]string]fetchedBase
+	// prefix is the command that the current step runs, as its errors name
+	// it.
+	prefix string
+	groups []launchGroup
+	// errs holds the errors of the groups that flush waited for.
+	errs []error
+}
+
+type fetchedBase struct {
+	base string
+	err  error
+}
+
+// fetchBase fetches remote and returns the commit that new worktrees start
 // from: remote's default branch, or <remote>/main when <remote>/HEAD is
 // unset. A remote without branches, such as a new GitHub repository, gets
 // its own error, because git remote set-head fails there too. Otherwise the
 // error lists the remote's branches for git remote set-head.
-func (e *env) freshBase(root, remote string) (string, error) {
+func (e *env) fetchBase(root, remote string) (string, error) {
 	if out, err := e.git.Cmd(root, "fetch", "-q", remote).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git fetch %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
