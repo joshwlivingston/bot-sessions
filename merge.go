@@ -131,6 +131,15 @@ func (e *env) merge(numbers []int, skipChecks []string, stdout, stderr io.Writer
 		fmt.Fprintln(stderr, "bot-sessions merge: merged nothing")
 		return 1
 	}
+	// The copy reads each pull request and the issues that it closes after
+	// the merges, whether they succeed or fail.
+	touched := append(slices.Clone(prs), numbers...)
+	if closings, err := e.fetchNumbers(e, root, remote, prs); err == nil {
+		for _, issues := range closings {
+			touched = append(touched, issues...)
+		}
+	}
+	defer e.afterWrite(stderr, "merge", root, []copyTarget{{numbers: touched}})
 	for i, pr := range prs {
 		for _, c := range skipped[pr] {
 			fmt.Fprintf(stdout, "PR #%d: skipping failed CI check %s\n", pr, c.Name)

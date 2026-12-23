@@ -182,6 +182,9 @@ func testEnv(t *testing.T, dir string) *env {
 	}
 	e.killProcess = func(int) error { return errors.New("tests end no process") }
 	e.notices = io.Discard
+	// A write leaves the copy as it is, unless a test sets its own update.
+	e.updateCopy = func(*env, string, []copyTarget) error { return nil }
+	e.fetchHeadPRs = func(*env, string, string, string, string) ([]gh.HeadPR, error) { return nil, nil }
 	// A watch redraws on its interval only, unless a test reads the copy.
 	e.copyTick = 0
 	return e

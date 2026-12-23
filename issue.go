@@ -225,6 +225,23 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
+	// The copy reads every touched issue after the writes, whether they
+	// succeeded or failed.
+	var touched []copyTarget
+	for _, b := range req.Blockers {
+		repo := b.Repo
+		if repo == "" {
+			repo = req.Repo
+		}
+		touched = append(touched, copyTarget{repo, []int{atoi(b.Number)}})
+	}
+	if req.Parent != "" {
+		touched = append(touched, copyTarget{req.Repo, []int{atoi(req.Parent)}})
+	}
+	defer func() {
+		root, _ := e.startRoot()
+		e.afterWrite(stderr, "issue", root, touched)
+	}()
 	create := []string{"issue", "create"}
 	if req.Repo != "" {
 		create = append(create, "--repo", req.Repo)
@@ -263,6 +280,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 		return 1
 	}
 	created := issueflags.Target{Number: number}
+	touched = append(touched, copyTarget{req.Repo, []int{atoi(number)}})
 	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, url)
 	mode := os.Getenv(modeEnv)
 	if e.liveSession {
@@ -295,6 +313,12 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 		}
 	}
 	return code
+}
+
+// atoi is s as a number, or 0 when s isn't one.
+func atoi(s string) int {
+	n, _ := strconv.Atoi(s)
+	return n
 }
 
 // markFiled records that the draft session filed an issue, which

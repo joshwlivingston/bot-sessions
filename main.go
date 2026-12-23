@@ -290,6 +290,12 @@ type env struct {
 	// refreshInterval is how long the background refresh waits between
 	// passes.
 	refreshInterval time.Duration
+	// fetchHeadPRs asks GitHub for the pull requests in a remote's
+	// repository whose head is branch in a repository that headOwner owns.
+	fetchHeadPRs func(e *env, root, remote, branch, headOwner string) ([]gh.HeadPR, error)
+	// updateCopy reads the numbers that a write touched into the local
+	// copy.
+	updateCopy func(e *env, root string, targets []copyTarget) error
 	// copyTick is how often status --watch reads the local copy's
 	// generation, or 0 to redraw on the interval only.
 	copyTick time.Duration
@@ -393,6 +399,8 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		refreshInterval:    refreshInterval,
 		processAlive:       runner.Alive,
 		copyTick:           time.Second,
+		updateCopy:         defaultUpdateCopy,
+		fetchHeadPRs:       defaultFetchHeadPRs,
 		notices:            os.Stderr,
 		version:            version,
 	}

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -438,4 +440,62 @@ func withCopy[T any](e *env, root, remote string, read func(db *ghcopy.DB, r ghc
 	}
 	defer db.Close()
 	return read(db, r)
+}
+
+// copyTarget names numbers that a write touched in a repository: OWNER/NAME,
+// HOST/OWNER/NAME, or "" for the upstream remote's repository.
+type copyTarget struct {
+	repo    string
+	numbers []int
+}
+
+// defaultUpdateCopy reads each target's numbers from GitHub into the local
+// copy. A repository as OWNER/NAME is on the upstream remote's host.
+func defaultUpdateCopy(e *env, root string, targets []copyTarget) error {
+	db, err := e.openCopy()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	upstream, upErr := ghcopy.Repo{}, errors.New("no clone names the repository")
+	if root != "" {
+		upstream, upErr = e.cloneRepo(root, e.upstreamRemote(root))
+	}
+	var errs []error
+	byRepo := map[ghcopy.Repo][]int{}
+	for _, t := range targets {
+		r := upstream
+		switch parts := strings.Split(t.repo, "/"); {
+		case len(parts) == 3:
+			r = ghcopy.Repo{Host: parts[0], Name: parts[1] + "/" + parts[2]}
+		case len(parts) == 2:
+			r = ghcopy.Repo{Host: "github.com", Name: t.repo}
+			if upErr == nil {
+				r.Host = upstream.Host
+			}
+		case upErr != nil:
+			errs = append(errs, upErr)
+			continue
+		}
+		for _, n := range t.numbers {
+			if n > 0 && !slices.Contains(byRepo[r], n) {
+				byRepo[r] = append(byRepo[r], n)
+			}
+		}
+	}
+	repos := slices.SortedFunc(maps.Keys(byRepo), func(a, b ghcopy.Repo) int { return strings.Compare(a.String(), b.String()) })
+	for _, r := range repos {
+		if err := e.refresher(db).Update(context.Background(), r, byRepo[r]); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %v", r, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// afterWrite updates the local copy with the numbers that command's write
+// touched. A failure only warns, because the write already happened.
+func (e *env) afterWrite(stderr io.Writer, command, root string, targets []copyTarget) {
+	if err := e.updateCopy(e, root, targets); err != nil {
+		fmt.Fprintf(stderr, "bot-sessions %s: warning: updating the local copy: %v\n", command, err)
+	}
 }
