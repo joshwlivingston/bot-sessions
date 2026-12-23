@@ -1468,6 +1468,31 @@ func TestSessionPutsGhShimFirst(t *testing.T) {
 	assertShim(t, bin, os.Args[0])
 }
 
+func TestSessionGhPathSkipsShim(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	name := "gh"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	real := filepath.Join(other, name)
+	writeFile(t, real, "#!/bin/sh\n")
+	if err := os.Chmod(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+other+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv(gh.GHPathEnv, filepath.Join(bin, name))
+	_, file := runWrappedSessionFile(t, []string{"--issue", "14", "--mode", "build"}, func(e *env, _ string) {
+		e.ghShim = func(*env, string) (string, error) { return ensureGhShim(bin, os.Args[0]) }
+	})
+	if ghPath, _, _ := strings.Cut(readFile(t, file+".gh"), "\n"); ghPath != real {
+		t.Errorf("%s = %q, want the gh outside the shim folder, %q", gh.GHPathEnv, ghPath, real)
+	}
+}
+
 // assertShim fails unless the gh shim in bin is self, or holds its bytes.
 func assertShim(t *testing.T, bin, self string) {
 	t.Helper()
