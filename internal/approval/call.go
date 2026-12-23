@@ -118,11 +118,7 @@ func Unreadable(a Action) string {
 			}
 		}
 	}
-	name := CommandName(a.Args)
-	switch {
-	case name == "submit" && len(a.Targets.Issues) != len(a.Drafts):
-		return chatcheck.DenyUnknown
-	case name == "draft" && a.Targets.Files != nil && len(a.Targets.Files) == 0:
+	if CommandName(a.Args) == "draft" && a.Targets.Files != nil && len(a.Targets.Files) == 0 {
 		return chatcheck.DenyUnknown + " Pass --file a file that bot-sessions can read."
 	}
 	return ""
