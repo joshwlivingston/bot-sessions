@@ -273,6 +273,39 @@ func TestEndByPullRequest(t *testing.T) {
 	}
 }
 
+func TestEndByWorktreeIssue(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	setPRs(t, e, nil, nil)
+	wt := branchWorktree(t, e, dir, 75, "feat/x")
+	wrapper := startSleeper(t)
+	addRecord(t, e, session.Session{Issue: 14, Mode: "review", WrapperPID: wrapper.pid, Worktree: wt, Started: wrapper.started})
+
+	code, stdout, stderr := runEndCode(t, e, "76")
+	if code != 0 || stdout != "#76 has no recorded session\n" {
+		t.Fatalf("end 76: exit code = %d, stdout = %q, stderr = %q, want 0 and #76 without a session", code, stdout, stderr)
+	}
+	if !wrapper.running() {
+		t.Fatal("end 76 ended the review session for #14")
+	}
+
+	code, stdout, stderr = runEndCode(t, e, "75")
+	if want := "closing the review session for #14\nremoved " + wt + "\n"; code != 0 || stdout != want {
+		t.Fatalf("end 75: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if wrapper.running() {
+		t.Error("the review session for #14 still runs")
+	}
+	if _, err := os.Stat(wt); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the worktree for #75 stays: %v", err)
+	}
+	if got := recordedIssues(t, e); len(got) != 0 {
+		t.Errorf("recorded issues = %v, want none", got)
+	}
+}
+
 func TestEndSkipsLookupForRecordedIssues(t *testing.T) {
 	t.Parallel()
 	e, _ := startPlans(t)
