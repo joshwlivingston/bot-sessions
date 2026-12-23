@@ -354,13 +354,20 @@ func sameDir(a, b string) bool {
 // r's command is such a command. A bot-sessions process above that agent is
 // a wrapper that Dial couldn't reach, such as the wrapper of a session that
 // runs a branch build with runner.AgentEnv cleared, so the request still
-// fails. When no ancestor answers, Dial sends r to the broker at the
-// endpoint in runner.AgentEnv, which serves a session that runs in a shared
-// agent server. Each request carries the token in runner.TokenEnv. agents
-// lists every agent.
+// fails. A process with the token in runner.SessionTokenEnv runs in a
+// shared agent server, outside its wrapper's tree. Dial sends its request
+// with the token to the broker at the endpoint in runner.AgentEnv first,
+// because another session's wrapper can be an ancestor of that server.
+// agents lists every agent.
 func Dial(agents []agent.Agent, r Request, key string, unprotected bool) (net.Conn, Response, error) {
 	agentEndpoint := os.Getenv(runner.AgentEnv)
-	r.Token = os.Getenv(runner.TokenEnv)
+	if token := os.Getenv(runner.SessionTokenEnv); token != "" && agentEndpoint != "" && (key == "" || key == agentEndpoint) {
+		shared := r
+		shared.Token = token
+		if c, reply, err := dialShared(agentEndpoint, shared); !errors.Is(err, errNoDirect) {
+			return c, reply, err
+		}
+	}
 	chain, err := runner.Ancestry(os.Getpid())
 	if len(chain) == 0 {
 		return nil, Response{}, err
@@ -397,14 +404,6 @@ func Dial(agents []agent.Agent, r Request, key string, unprotected bool) (net.Co
 		}
 		c.Close()
 		return nil, Response{}, ErrApproval
-	}
-	// A session in a shared agent server runs outside its wrapper's tree.
-	if agentEndpoint != "" && (key == "" || key == agentEndpoint) {
-		if c, reply, err := dialShared(agentEndpoint, r); err == nil {
-			return c, reply, nil
-		} else if !errors.Is(err, errNoDirect) {
-			return nil, Response{}, err
-		}
 	}
 	if helped && key == "" && agentEndpoint == "" {
 		c, reply, err := dialDirect(agents, chain, r)

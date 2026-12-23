@@ -596,9 +596,9 @@ type invokeLine struct {
 
 // TestSharedBroker runs copies of the test binary as Codex's shared server,
 // as two session wrappers whose brokers trust that server, as approval
-// helpers that the server starts, and as commands below them. The test
-// process starts the server and the wrappers, so neither wrapper is an
-// ancestor of the server.
+// helpers that the server starts, and as commands below them. B's wrapper
+// starts the server, so a wrapper of another session is an ancestor of A's
+// helper and commands.
 func TestSharedBroker(t *testing.T) {
 	dir := os.Getenv("BOT_SESSIONS_SHARED_DIR")
 	stage := func(name string, env ...string) *exec.Cmd {
@@ -643,8 +643,18 @@ func TestSharedBroker(t *testing.T) {
 			}
 		}
 	case "wrapper":
+		// With BOT_SESSIONS_SHARED_SPAWN, the wrapper starts the server, which
+		// answers on the wrapper's standard input and output.
 		var server int
-		if _, err := fmt.Sscan(os.Getenv("BOT_SESSIONS_SHARED_SERVER"), &server); err != nil {
+		var spawned *exec.Cmd
+		if path := os.Getenv("BOT_SESSIONS_SHARED_SPAWN"); path != "" {
+			spawned = stageCmd(path, dir, "server", nil)
+			spawned.Stdin, spawned.Stdout, spawned.Stderr = os.Stdin, os.Stdout, os.Stderr
+			if err := spawned.Start(); err != nil {
+				t.Fatal(err)
+			}
+			server = spawned.Process.Pid
+		} else if _, err := fmt.Sscan(os.Getenv("BOT_SESSIONS_SHARED_SERVER"), &server); err != nil {
 			t.Fatal(err)
 		}
 		b, err := NewBroker(helped, "build", os.Args[0], testCommands)
@@ -655,7 +665,13 @@ func TestSharedBroker(t *testing.T) {
 		if err := b.StartShared(server); err != nil {
 			t.Fatal(err)
 		}
-		fmt.Println(b.Endpoint(), b.Token())
+		fmt.Println(b.Endpoint(), b.Token(), server)
+		if spawned != nil {
+			if err := spawned.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
 		// The broker closes before it refuses the second helper, so the
 		// answer needs no wait.
 		in := bufio.NewScanner(os.Stdin)
@@ -772,7 +788,7 @@ func (s *sharedStage) stop() (string, string) {
 
 func sharedBrokerTest(t *testing.T) {
 	t.Setenv(runner.AgentEnv, "")
-	t.Setenv(runner.TokenEnv, "")
+	t.Setenv(runner.SessionTokenEnv, "")
 	exe := ""
 	if runtime.GOOS == "windows" {
 		exe = ".exe"
@@ -800,7 +816,22 @@ func sharedBrokerTest(t *testing.T) {
 		t.Cleanup(func() { _, _ = s.stop() })
 		return s
 	}
-	server := run(copies["codex"], "server")
+	type session struct {
+		wrapper  *sharedStage
+		endpoint string
+		env      []string
+	}
+	open := func(env ...string) (session, string) {
+		w := run(copies["bot-sessions"], "wrapper", env...)
+		fields := strings.Fields(w.line())
+		if len(fields) != 3 {
+			t.Fatalf("the wrapper didn't start its broker: %q", fields)
+		}
+		return session{w, fields[0], []string{runner.AgentEnv + "=" + fields[0], runner.SessionTokenEnv + "=" + fields[1]}}, fields[2]
+	}
+	b, pid := open("BOT_SESSIONS_SHARED_SPAWN=" + copies["codex"])
+	a, _ := open("BOT_SESSIONS_SHARED_SERVER=" + pid)
+	server := b.wrapper
 	enc := json.NewEncoder(server.in)
 	ask := func(op sharedOp) sharedReply {
 		t.Helper()
@@ -813,20 +844,6 @@ func sharedBrokerTest(t *testing.T) {
 		}
 		return reply
 	}
-	type session struct {
-		wrapper  *sharedStage
-		endpoint string
-		env      []string
-	}
-	open := func() session {
-		w := run(copies["bot-sessions"], "wrapper", fmt.Sprint("BOT_SESSIONS_SHARED_SERVER=", server.cmd.Process.Pid))
-		endpoint, token, ok := strings.Cut(w.line(), " ")
-		if !ok {
-			t.Fatal("the wrapper didn't start its broker")
-		}
-		return session{w, endpoint, []string{runner.AgentEnv + "=" + endpoint, runner.TokenEnv + "=" + token}}
-	}
-	a, b := open(), open()
 	invoke := func(want string, args []string, env []string) string {
 		line, _ := json.Marshal(invokeLine{Want: want, Args: args, Env: env})
 		return string(line)
@@ -853,7 +870,7 @@ func sharedBrokerTest(t *testing.T) {
 	if r := ask(sharedOp{Op: "send", Name: "a", Line: invoke("ok", plan4, nil)}); r.Out != "ok" {
 		t.Errorf("A's command below A's helper: %+v", r)
 	}
-	wrong := []string{"BOT_SESSIONS_SHARED_WANT=refused", runner.AgentEnv + "=" + a.endpoint, runner.TokenEnv + "=wrong"}
+	wrong := []string{"BOT_SESSIONS_SHARED_WANT=refused", runner.AgentEnv + "=" + a.endpoint, runner.SessionTokenEnv + "=wrong"}
 	if r := ask(sharedOp{Op: "run", Stage: "helper", Env: wrong}); r.Err != "" {
 		t.Errorf("a helper with a wrong token: %+v", r)
 	}

@@ -15,18 +15,18 @@ const (
 	// different releases.
 	AgentEnv   = "BOT_SESSIONS_PROVIDER_PID"
 	ProgramEnv = "BOT_SESSIONS_PROGRAM"
-	// TokenEnv holds the token that a session's processes send to a broker
-	// that trusts a shared agent server.
-	TokenEnv    = "BOT_SESSIONS_TOKEN"
-	ModeEnv     = "BOT_SESSIONS_MODE"
-	WorktreeEnv = "BOT_SESSIONS_WORKTREE"
+	// SessionTokenEnv holds the token that a session's processes send to a
+	// broker that trusts a shared agent server.
+	SessionTokenEnv = "BOT_SESSIONS_SESSION_TOKEN"
+	ModeEnv         = "BOT_SESSIONS_MODE"
+	WorktreeEnv     = "BOT_SESSIONS_WORKTREE"
 )
 
 // A new terminal server or hand-off can outlive the agent that opened it.
 func OutsideSession() []string {
 	return slices.DeleteFunc(os.Environ(), func(v string) bool {
 		name, _, _ := strings.Cut(v, "=")
-		return strings.EqualFold(name, AgentEnv) || strings.EqualFold(name, ProgramEnv) || strings.EqualFold(name, ModeEnv) || strings.EqualFold(name, WorktreeEnv) || strings.EqualFold(name, TokenEnv)
+		return strings.EqualFold(name, AgentEnv) || strings.EqualFold(name, ProgramEnv) || strings.EqualFold(name, ModeEnv) || strings.EqualFold(name, WorktreeEnv) || strings.EqualFold(name, SessionTokenEnv)
 	})
 }
 
