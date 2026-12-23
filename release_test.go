@@ -392,8 +392,51 @@ func TestReleaseClosesSessionAfterTagExists(t *testing.T) {
 	if code != 1 || stderr != "bot-sessions release: v0.2.0 already exists on origin\n" || !strings.HasPrefix(stdout, "closing the release session for release-v0.2.0\n") {
 		t.Errorf("release = %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
+	if f.reran != nil {
+		t.Errorf("release reran %v without a failed tag run", f.reran)
+	}
 	if _, err := os.Stat(f.worktree()); !os.IsNotExist(err) {
 		t.Errorf("the release worktree stayed: %v", err)
+	}
+}
+
+// pushTag pushes v0.2.0 at origin's main, with a canceled ci run and a
+// failed release run on that commit.
+func (f *releaseFixture) pushTag(t *testing.T) {
+	t.Helper()
+	mustGit(t, f.root, "tag", "v0.2.0", "origin/main")
+	mustGit(t, f.root, "push", "-q", "origin", "refs/tags/v0.2.0")
+	f.runs = []gh.Run{
+		{ID: 4, Workflow: "ci", Status: "completed", Conclusion: "cancelled", URL: "https://x/runs/4", HeadBranch: "main", Attempt: 1},
+		{ID: 9, Workflow: "release", Status: "completed", Conclusion: "failure", URL: "https://x/runs/9", HeadBranch: "v0.2.0", Attempt: 1},
+	}
+}
+
+func TestReleaseRerunsFailedTagRun(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	f.pushTag(t)
+	code, stdout, stderr := f.run("v0.2.0")
+	want := "reran ci run 4, which was cancelled: https://x/runs/4\nreran release run 9, which failed: https://x/runs/9\n"
+	if code != 0 || stdout != want || stderr != "" {
+		t.Errorf("release = %d, stdout %q, stderr %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if !slices.Equal(f.reran, []int64{4, 9}) {
+		t.Errorf("reran %v, want [4 9]", f.reran)
+	}
+}
+
+func TestReleaseKeepsTagRunWhenCIRerunFails(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	f.pushTag(t)
+	f.rerunEnds = map[int64]string{4: "failure"}
+	code, _, stderr := f.run("v0.2.0")
+	if code != 1 || !strings.HasSuffix(stderr, "  ci run 4 is failure: https://x/runs/4\n") {
+		t.Errorf("release = %d, stderr %q", code, stderr)
+	}
+	if !slices.Equal(f.reran, []int64{4}) {
+		t.Errorf("reran %v, want only the ci run 4", f.reran)
 	}
 }
 
