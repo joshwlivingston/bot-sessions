@@ -1,0 +1,9 @@
+draft         claude
+plan          claude, model opus, effort medium
+build         codex, model gpt-5, effort high
+review        claude
+setup         claude
+release       claude
+commit-review claude, effort high
+diff-review   codex
+pr-review     claude

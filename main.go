@@ -525,6 +525,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 	root.AddCommand(
 		newApproveCmd(e),
 		newBuildCmd(e),
+		newDefaultsCmd(e),
 		newDoctorCmd(e),
 		newDraftCmd(e),
 		newEndCmd(e),

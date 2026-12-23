@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/spf13/cobra"
 )
 
 // choice is the agent, model and effort that a session or a review runs
@@ -173,4 +175,176 @@ func writeDefault(path, name string, c choice) error {
 		return err
 	}
 	return os.WriteFile(path, append(data, '\n'), 0o644)
+}
+
+// defaultsHelp is bot-sessions defaults' long help.
+const defaultsHelp = `Each step and each reviewer runs with a default agent, model and effort.
+
+The steps are draft, plan, build, review, setup and release. The reviewers are commit-review, the review that roborev runs on each commit; diff-review, which checks a branch's diff against its issues; and pr-review, which checks a pull request's title and body.
+
+Two files hold the defaults. Each one is a JSON object keyed by step or reviewer, such as {"build": {"agent": "codex", "model": "gpt-5", "effort": "high"}}:
+
+  repository  .bot-sessions/defaults.json in the main worktree
+  account     bot-sessions/defaults.json in the account's config folder, such as %AppData% on Windows and ~/.config on Linux
+
+A session or a branch review uses the first of these that applies:
+
+  1. the command's --agent and --agent-args, or review-branch's --reviewer-agent and --reviewer-args
+  2. the issue's last agent, model and effort, when auto mode runs the command without a prompt
+  3. the repository's entry
+  4. the account's entry
+  5. Claude Code without a model or effort flag
+
+An entry applies whole. A repository entry without a model leaves the account's model unused.
+
+roborev's own settings hold commit-review's default: review_agent, review_model and review_reasoning. bot-sessions defaults set commit-review runs roborev config set on the repository's .roborev.toml, or with --account on roborev's global config.
+
+Without a subcommand, defaults prints one line for each step and reviewer.`
+
+func newDefaultsCmd(e *env) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "defaults",
+		Short: "print the agent, model and effort that each step and reviewer uses, or set one",
+		Long:  defaultsHelp,
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			if len(args) > 0 {
+				fmt.Fprintf(stderr, "bot-sessions defaults: unexpected argument %q\n", args[0])
+				return 2
+			}
+			if err := e.printDefaults(stdout); err != nil {
+				fmt.Fprintf(stderr, "bot-sessions defaults: %v\n", err)
+				return 1
+			}
+			return 0
+		}),
+	}
+	var c choice
+	var account, yes bool
+	set := &cobra.Command{
+		Use:   "set NAME",
+		Short: "write the default of one step or reviewer to the repository's defaults file, or to the account's with --account",
+		Long:  "set writes the agent, model and effort of the step or reviewer NAME: draft, plan, build, review, setup, release, commit-review, diff-review or pr-review. bot-sessions defaults -h describes the files.\n\nFor commit-review, set shows the roborev config set commands that it runs and the file that roborev changes, and asks before it runs them. --yes skips the question, and a run without a terminal needs it.",
+		Args:  cobra.ExactArgs(1),
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			if err := e.setDefault(args[0], c, account, yes, stdout); err != nil {
+				fmt.Fprintf(stderr, "bot-sessions defaults set: %v\n", err)
+				return 1
+			}
+			return 0
+		}),
+	}
+	f := set.Flags()
+	f.StringVar(&c.Agent, "agent", defaultAgent, "choose claude or codex")
+	f.StringVar(&c.Model, "model", "", "the agent's model, such as opus or gpt-5; without it, the agent's own setting applies")
+	f.StringVar(&c.Effort, "effort", "", "the agent's effort, such as high; without it, the agent's own setting applies")
+	f.BoolVar(&account, "account", false, "write the account's file instead of the repository's")
+	f.BoolVarP(&yes, "yes", "y", false, "for commit-review, run the roborev commands without asking")
+	cmd.AddCommand(set)
+	return cmd
+}
+
+// defaultsRoot returns the main worktree, or "" outside a repository.
+func (e *env) defaultsRoot() string {
+	root, err := e.startRoot()
+	if err != nil {
+		return ""
+	}
+	return root
+}
+
+// printDefaults prints one line for each step and reviewer.
+func (e *env) printDefaults(stdout io.Writer) error {
+	root := e.defaultsRoot()
+	dir := root
+	if dir == "" {
+		dir = e.dir
+	}
+	for _, name := range defaultNames {
+		var c choice
+		var err error
+		if name == commitReview {
+			c, err = e.reviewer().CommitDefault(dir)
+		} else {
+			c, err = e.stepDefault(root, name)
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "%-14s%s\n", name, describeChoice(c))
+	}
+	return nil
+}
+
+// describeChoice names c's agent, and its model and effort when they are
+// set.
+func describeChoice(c choice) string {
+	s := c.Agent
+	if c.Model != "" {
+		s += ", model " + c.Model
+	}
+	if c.Effort != "" {
+		s += ", effort " + c.Effort
+	}
+	return s
+}
+
+// setDefault writes c as name's default: to the repository's file, or with
+// account to the account's file. commit-review goes to the reviewer's own
+// settings after the maintainer agrees, or with yes.
+func (e *env) setDefault(name string, c choice, account, yes bool, stdout io.Writer) error {
+	if !slices.Contains(defaultNames, name) {
+		return fmt.Errorf("unknown step or reviewer %q; use one of %s", name, strings.Join(defaultNames, ", "))
+	}
+	if err := checkAgentEffort(name, c); err != nil {
+		return err
+	}
+	root := e.defaultsRoot()
+	if name == commitReview {
+		return e.setCommitDefault(root, c, account, yes, stdout)
+	}
+	var path string
+	if account {
+		p, err := e.userDefaultsFile()
+		if err != nil {
+			return fmt.Errorf("the account's config folder is unknown: %w", err)
+		}
+		path = p
+	} else {
+		if root == "" {
+			return errors.New("the folder is outside a Git repository; run it in the repository, or use --account")
+		}
+		path = repoDefaultsFile(root)
+	}
+	if err := writeDefault(path, name, c); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "%s: %s in %s\n", name, describeChoice(c), path)
+	return nil
+}
+
+func (e *env) setCommitDefault(root string, c choice, account, yes bool, stdout io.Writer) error {
+	if root == "" && !account {
+		return errors.New("the folder is outside a Git repository; run it in the repository, or use --account")
+	}
+	dir := root
+	if dir == "" {
+		dir = e.dir
+	}
+	r := e.reviewer()
+	commands, file := r.CommitDefaultChange(dir, account, c)
+	fmt.Fprintf(stdout, "%s holds %s's default. This runs:\n  %s\nand changes %s.\n", r.Name(), commitReview, strings.Join(commands, "\n  "), file)
+	if !yes {
+		if !e.stdinIsTerminal() {
+			return errors.New("the question needs a terminal; run it again with --yes")
+		}
+		if !newConfirm(e.stdin, stdout)("Continue?") {
+			fmt.Fprintln(stdout, "changed nothing")
+			return nil
+		}
+	}
+	if err := r.SetCommitDefault(dir, account, c); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "%s: %s in %s\n", commitReview, describeChoice(c), file)
+	return nil
 }

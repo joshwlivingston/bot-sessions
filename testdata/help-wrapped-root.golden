@@ -46,6 +46,8 @@ Available Commands:
                 session with --all
   completion    Generate the autocompletion script for the
                 specified shell
+  defaults      print the agent, model and effort that each
+                step and reviewer uses, or set one
   doctor        check the tools that bot-sessions needs,
                 and how to fix them
   draft         open a session that drafts an issue, or a

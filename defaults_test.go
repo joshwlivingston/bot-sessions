@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -151,5 +155,108 @@ func TestWriteDefaultRefusesBadEntry(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("file exists after a refused write: %v", err)
+	}
+}
+
+// stubRoborevConfig makes roborev config get print values[key], and returns
+// each roborev command line that runs.
+func stubRoborevConfig(e *env, values map[string]string) *[][]string {
+	var calls [][]string
+	e.roborev.Command = func(_ context.Context, _ string, args ...string) *exec.Cmd {
+		calls = append(calls, args)
+		if len(args) == 3 && args[0] == "config" && args[1] == "get" {
+			return helperCommand("stdout", values[args[2]])
+		}
+		return helperCommand("stdout")
+	}
+	return &calls
+}
+
+func runDefaultsCode(e *env, args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := e.run(append([]string{"defaults"}, args...), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+func TestDefaultsPrints(t *testing.T) {
+	t.Parallel()
+	e, _ := defaultsRepo(t,
+		`{"build": {"agent": "codex", "model": "gpt-5", "effort": "high"}, "diff-review": {"agent": "codex"}}`,
+		`{"build": {"agent": "claude", "model": "opus"}, "plan": {"agent": "claude", "model": "opus", "effort": "medium"}}`)
+	stubRoborevConfig(e, map[string]string{"default_agent": "claude-code", "review_reasoning": "high"})
+	code, stdout, stderr := runDefaultsCode(e)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	assertGolden(t, "defaults", stdout)
+}
+
+func TestDefaultsSet(t *testing.T) {
+	t.Parallel()
+	e, root := defaultsRepo(t, "", "")
+	for _, args := range [][]string{
+		{"set", "build", "--agent", "codex", "--model", "gpt-5", "--effort", "high"},
+		{"set", "plan", "--account", "--model", "opus", "--effort", "medium"},
+	} {
+		if code, _, stderr := runDefaultsCode(e, args...); code != 0 {
+			t.Fatalf("%q: exit code = %d, stderr:\n%s", args, code, stderr)
+		}
+	}
+	for name, want := range map[string]choice{"build": {"codex", "gpt-5", "high"}, "plan": {"claude", "opus", "medium"}} {
+		if got, err := e.stepDefault(root, name); err != nil || got != want {
+			t.Errorf("%s = %+v, %v, want %+v", name, got, err, want)
+		}
+	}
+	account, _ := e.userDefaultsFile()
+	if entries, err := readDefaults(account); err != nil || len(entries) != 1 {
+		t.Errorf("account file = %+v, %v, want plan alone", entries, err)
+	}
+	code, _, stderr := runDefaultsCode(e, "set", "build", "--effort", "ultra")
+	if want := "bot-sessions defaults set: build: unknown effort \"ultra\" for claude; use one of low, medium, high, xhigh, max\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+}
+
+func TestDefaultsSetCommitReview(t *testing.T) {
+	t.Parallel()
+	set := func(scope string) [][]string {
+		return [][]string{
+			{"config", "set", "review_agent", "codex", scope},
+			{"config", "set", "review_model", "gpt-5", scope},
+			{"config", "set", "review_reasoning", "high", scope},
+		}
+	}
+	args := []string{"set", "commit-review", "--agent", "codex", "--model", "gpt-5", "--effort", "high"}
+	for _, tc := range []struct {
+		name     string
+		terminal bool
+		input    string
+		extra    []string
+		code     int
+		want     [][]string
+	}{
+		{"yes", true, "y\n", nil, 0, set("--local")},
+		{"no", true, "n\n", nil, 0, nil},
+		{"account with --yes", false, "", []string{"--account", "--yes"}, 0, set("--global")},
+		{"no terminal", false, "", nil, 1, nil},
+	} {
+		e, root := defaultsRepo(t, "", "")
+		calls := stubRoborevConfig(e, nil)
+		e.stdinIsTerminal = func() bool { return tc.terminal }
+		e.stdin = strings.NewReader(tc.input)
+		code, stdout, stderr := runDefaultsCode(e, append(args, tc.extra...)...)
+		if code != tc.code || !slices.EqualFunc(*calls, tc.want, slices.Equal) {
+			t.Errorf("%s: exit code = %d, roborev = %q, stderr = %q, want %d and %q", tc.name, code, *calls, stderr, tc.code, tc.want)
+		}
+		file := filepath.Join(root, ".roborev.toml")
+		if slices.Contains(tc.extra, "--account") {
+			file = filepath.Join(".roborev", "config.toml")
+		}
+		if !strings.Contains(stdout, "roborev config set review_agent codex") || !strings.Contains(stdout, file) {
+			t.Errorf("%s: stdout = %q, want the roborev commands and %s", tc.name, stdout, file)
+		}
+		if tc.name == "no terminal" && !strings.Contains(stderr, "run it again with --yes") {
+			t.Errorf("%s: stderr = %q, want it to name --yes", tc.name, stderr)
+		}
 	}
 }
