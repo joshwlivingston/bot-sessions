@@ -196,25 +196,21 @@ func codexThread(t *testing.T, file string) (cwd string, config map[string]any) 
 	return "", nil
 }
 
-// codexPermissions returns the TUI's argv in file, the permissions profile
-// that the session's thread selects, and the folders that the profile makes
-// writable.
-func codexPermissions(t *testing.T, file string) (argv []string, profile string, folders []string) {
+func codexPermissions(t *testing.T, file string) (argv, folders []string) {
 	t.Helper()
 	if err := json.Unmarshal([]byte(readFile(t, file)), &argv); err != nil {
 		t.Fatal(err)
 	}
 	_, config := codexThread(t, file)
-	profile, _ = config["default_permissions"].(string)
-	table, _ := config["permissions"].(map[string]any)
-	p, _ := table[profile].(map[string]any)
-	filesystem, _ := p["filesystem"].(map[string]any)
-	for folder, access := range filesystem {
-		if access == "write" {
-			folders = append(folders, folder)
-		}
+	if config["default_permissions"] != nil || config["permissions"] != nil || config["sandbox_mode"] != "workspace-write" {
+		t.Fatalf("thread mode %v, profile %v, permissions %v", config["sandbox_mode"], config["default_permissions"], config["permissions"])
 	}
-	return argv, profile, folders
+	write, _ := config["sandbox_workspace_write"].(map[string]any)
+	roots, _ := write["writable_roots"].([]any)
+	for _, root := range roots {
+		folders = append(folders, root.(string))
+	}
+	return argv, folders
 }
 
 func TestCodexSessionDraftPermissions(t *testing.T) {
@@ -231,10 +227,10 @@ func TestCodexSessionDraftPermissions(t *testing.T) {
 		if code := e.run(args, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
 			t.Fatalf("%q: exit %d, stderr %q", own, code, stderr.String())
 		}
-		argv, profile, folders := codexPermissions(t, file)
+		argv, folders := codexPermissions(t, file)
 		plans, _ := filepath.EvalSymlinks(filepath.Join(root, "plans"))
-		if !strings.HasPrefix(profile, "bot_sessions_") || len(folders) != 1 {
-			t.Fatalf("%q: profile %q, folders %q", own, profile, folders)
+		if len(folders) != 1 {
+			t.Fatalf("%q: folders %q", own, folders)
 		}
 		if folder, err := filepath.EvalSymlinks(folders[0]); err != nil || !e.samePath(folder, plans) {
 			t.Errorf("%q: folder %q, %v, want the plan folder in %s", own, folders[0], err, root)
@@ -369,7 +365,7 @@ func TestCodexSessionTemp(t *testing.T) {
 				}
 			}
 			if tc.mode == "draft" {
-				if _, _, folders := codexPermissions(t, file); !slices.ContainsFunc(folders, func(f string) bool { return e.samePath(f, want) }) || tc.refused && slices.ContainsFunc(folders, func(f string) bool { return e.samePath(f, temp) }) {
+				if _, folders := codexPermissions(t, file); len(folders) != 1 || !slices.ContainsFunc(folders, func(f string) bool { return e.samePath(f, want) }) || tc.refused && slices.ContainsFunc(folders, func(f string) bool { return e.samePath(f, temp) }) {
 					t.Errorf("writable folders %q, want %q without %q", folders, want, temp)
 				}
 			}
@@ -443,9 +439,9 @@ func TestCodexSessionApproveForMeSandbox(t *testing.T) {
 	if code := e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "--approve-for-me", "plan 14"}, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
 	}
-	argv, profile, folders := codexPermissions(t, file)
-	if !strings.HasPrefix(profile, "bot_sessions_") || len(folders) != 1 {
-		t.Fatalf("profile %q, folders %q", profile, folders)
+	argv, folders := codexPermissions(t, file)
+	if len(folders) != 1 {
+		t.Fatalf("folders %q", folders)
 	}
 	if slices.Contains(argv, "--approve-for-me") || slices.Contains(argv, "plan 14") {
 		t.Errorf("args %q, want neither --approve-for-me nor the prompt", argv)

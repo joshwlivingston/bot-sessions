@@ -60,6 +60,10 @@ func sharedStart(l agent.Launch, set flagSet) (agent.Start, error) {
 	if err != nil {
 		return agent.Start{}, err
 	}
+	if set.workspace != nil {
+		config["sandbox_mode"] = "workspace-write"
+		config["sandbox_workspace_write"] = set.workspace
+	}
 	pid, err := startRemoteControl()
 	if err != nil {
 		return agent.Start{}, err
@@ -73,6 +77,18 @@ func sharedStart(l agent.Launch, set flagSet) (agent.Start, error) {
 		}
 		return slices.Insert(slices.Clone(tui), 2, t.id), t.leave, nil
 	}}, nil
+}
+
+func (b base) threadWorkspace(folders []string) map[string]any {
+	if b.parent != ":workspace" {
+		return nil
+	}
+	return map[string]any{
+		"writable_roots":         slices.Concat(b.roots, folders),
+		"network_access":         b.network,
+		"exclude_tmpdir_env_var": b.excludeTmp,
+		"exclude_slash_tmp":      b.excludeSlashTmp,
+	}
 }
 
 // valueOptions are the Codex options that take a value in the next word.
