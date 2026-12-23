@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -31,6 +32,102 @@ func waitForProcessIn(t *testing.T, e *env, dir string, pid int) []process {
 			return found
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestNextSavedCodexPlan(t *testing.T) {
+	server, helper := copyTestBinary(t, "codex"), copyTestBinary(t, "node_repl")
+	for _, tc := range []struct {
+		name      string
+		handedOff bool
+		blocker   string
+	}{
+		{"two helpers", false, ""},
+		{"another thread", false, "node_repl.exe"},
+		{"completed handoff", true, "node_repl.exe"},
+		{"unrelated program", false, filepath.Base(os.Args[0])},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, dir, terminals, argvs := buildPlans(t, []int{14}, []int{14})
+			setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+			wt := worktreeOf(t, e, 14)
+			e.codexUnloadWait = 0
+			terminal := terminals[14]
+			// The wrapper finishes unsubscribing after the terminal exits.
+			wrapper := helperCommand("thread-helper", strconv.Itoa(terminal.pid), "100ms")
+			if err := wrapper.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = wrapper.Process.Kill(); _ = wrapper.Wait() })
+			if _, err := e.updateRecord(wt, func(r *session.Session) {
+				r.Agent = "codex"
+				r.WrapperPID, r.AgentPID, r.Started = wrapper.Process.Pid, terminal.pid, time.Now()
+				if tc.handedOff {
+					r.TakeNext()
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{helper, wt, strconv.Itoa(wrapper.Process.Pid), "0s", "1s"}
+			if tc.handedOff {
+				args = args[:3]
+			}
+			if tc.blocker == "node_repl.exe" {
+				args = append(args, "stay")
+				e.killWait = 1500 * time.Millisecond
+			}
+			cmd := helperCommand("codex-server", args...)
+			cmd.Path = server
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			started := time.Now()
+			t.Cleanup(func() { _ = runner.Force(cmd.Process.Pid, started); _ = cmd.Wait() })
+			reader := bufio.NewReader(out)
+			var pid int
+			for range args[3:] {
+				if _, err := fmt.Fscan(reader, &pid); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.blocker != "" && tc.blocker != "node_repl.exe" {
+				other := helperCommand("sleep")
+				other.Dir = wt
+				if err := other.Start(); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
+				pid = other.Process.Pid
+			}
+			waitForProcessIn(t, e, wt, pid)
+			code, stdout, stderr := runNextCode(e, "14")
+			if !runner.Alive(cmd.Process.Pid, started) {
+				t.Error("the shared server exited")
+			}
+			if tc.blocker == "" {
+				if code != 0 || prompts(*argvs) != "build 14" || terminal.running() {
+					t.Fatalf("exit %d, commands %q, stdout %q, stderr %q", code, *argvs, stdout, stderr)
+				}
+				return
+			}
+			want := fmt.Sprintf("%s (process %d)", tc.blocker, pid)
+			if !tc.handedOff && terminal.running() != (tc.blocker != "node_repl.exe") {
+				t.Errorf("unexpected terminal state for %s", tc.blocker)
+			}
+			if code == 0 || !strings.Contains(stderr, want) || len(*argvs) != 0 || !runner.Alive(pid, time.Time{}) {
+				t.Errorf("exit %d, commands %q, stderr %q, want live blocker %s", code, *argvs, stderr, want)
+			}
+			if registered, err := e.worktreeRegistered(dir, wt); err != nil || !registered {
+				t.Errorf("registered = %t, %v", registered, err)
+			}
+			if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].Closing() {
+				t.Errorf("records = %+v, %v, want an unclaimed plan", records, err)
+			}
+		})
 	}
 }
 

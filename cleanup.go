@@ -117,6 +117,7 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 		}
 		if rec.WrapperPID > 0 {
 			if err := e.endSession(rec); err != nil {
+				_ = e.release(rec.Worktree)
 				return false, err
 			}
 		}
@@ -136,9 +137,6 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 			_ = e.release(rec.Worktree)
 			return false, err
 		}
-		// Claude Code has ended, and the reviews have finished, so each
-		// process left with the session's worktree variable is a leftover
-		// shell command.
 		if err := e.endLeftovers(rec, stdout); err != nil {
 			_ = e.release(rec.Worktree)
 			return false, err
@@ -148,7 +146,7 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 			return false, err
 		}
 		// A program may have started during the question or the wait.
-		if err := e.checkUnused(root, rec, e.otherProcesses(rec)); err != nil {
+		if err := e.checkUnused(root, rec, e.remainingProcesses(rec)); err != nil {
 			return false, err
 		}
 		args := []string{"worktree", "remove"}
@@ -250,7 +248,7 @@ func (e *env) removeLeftover(root string, rec session.Session, kill, issue bool,
 		_ = e.release(rec.Worktree)
 		return false, err
 	}
-	if err := e.checkUnused(root, rec, e.otherProcesses(rec)); err != nil {
+	if err := e.checkUnused(root, rec, e.remainingProcesses(rec)); err != nil {
 		return false, err
 	}
 	if err := os.RemoveAll(rec.Worktree); err != nil {
@@ -267,11 +265,12 @@ func (e *env) removeLeftover(root string, rec session.Session, kill, issue bool,
 // process is a shell that waits for a command. session is set when the
 // process is a bot-sessions session's wrapper or Claude Code.
 type process struct {
-	pid     int
-	name    string
-	host    string
-	started time.Time
-	idle    bool
+	pid         int
+	name        string
+	host        string
+	started     time.Time
+	idle        bool
+	codexHelper bool
 	// session is read from its wrapper's command line, and its WrapperPID
 	// is the wrapper's PID. It stays nil when the process belongs to no
 	// session.
@@ -292,8 +291,23 @@ func (p process) sessionIssue() int {
 // issue, closing the session also ends the other sessions for its issue.
 func (e *env) blocking(rec session.Session, issue bool) []process {
 	return slices.DeleteFunc(e.otherProcesses(rec), func(p process) bool {
-		return p.idle || issue && sameIssue(rec, p)
+		return p.idle || issue && sameIssue(rec, p) || e.closingCodexPlan && p.codexHelper
 	})
+}
+
+func (e *env) remainingProcesses(rec session.Session) []process {
+	others := e.otherProcesses(rec)
+	if !e.closingCodexPlan || !slices.ContainsFunc(others, func(p process) bool { return p.codexHelper }) {
+		return others
+	}
+	// Codex kept both helpers for a minute after acknowledging unsubscribe.
+	deadline := time.Now().Add(e.codexUnloadWait + e.killWait)
+	for _, p := range others {
+		if p.codexHelper {
+			waitEnded(e.newRunner(e), p.pid, p.started, time.Until(deadline))
+		}
+	}
+	return e.otherProcesses(rec)
 }
 
 // sameIssue reports whether p belongs to a session for rec's issue other
@@ -447,9 +461,16 @@ func (e *env) endSession(rec session.Session) error {
 		if err := r.End(rec.AgentPID, rec.Started); err != nil {
 			return err
 		}
-		// A wrapper that stays, for example to show an error, is ended too.
-		if waitEnded(r, rec.WrapperPID, rec.Started, e.killWait) {
+		wait := e.killWait
+		if e.closingCodexPlan {
+			// The wrapper still needs to interrupt the turn and unsubscribe.
+			wait += e.codexUnloadWait
+		}
+		if waitEnded(r, rec.WrapperPID, rec.Started, wait) {
 			return nil
+		}
+		if e.closingCodexPlan {
+			return fmt.Errorf("the plan wrapper (process %d) is still leaving its Codex thread", rec.WrapperPID)
 		}
 	}
 	return r.End(rec.WrapperPID, rec.Started)
