@@ -50,7 +50,11 @@ func (e *env) runOptIn(name string, args []string, stdout, stderr io.Writer) int
 	// without its own .git, would otherwise opt the parent in unseen.
 	if e.belowRoot() {
 		if !e.stdinIsTerminal() {
-			fmt.Fprintf(stderr, "bot-sessions opt-in: %s is inside the Git repository %s. To write the hooks there, run bot-sessions -C %s opt-in. To make %s its own repository, run git init there.\n", e.dir, root, shellQuote(root), e.dir)
+			cmd := "bot-sessions -C " + shellQuote(root) + " opt-in"
+			if a.Name() != defaultAgent {
+				cmd += " --agent " + a.Name()
+			}
+			fmt.Fprintf(stderr, "bot-sessions opt-in: %s is inside the Git repository %s. To write the hooks there, run %s. To make %s its own repository, run git init there.\n", e.dir, root, cmd, e.dir)
 			return 1
 		}
 		if !newConfirm(e.stdin, stdout)(fmt.Sprintf("%s is inside the Git repository %s. Write the hooks into %s?", e.dir, root, root)) {

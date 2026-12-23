@@ -42,15 +42,16 @@ func TestOptInWritesHooks(t *testing.T) {
 func TestOptInFromSubfolder(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name, sub, answer string
-		terminal          bool
-		code              int
-		written           bool
+		name, sub, answer, agent string
+		terminal                 bool
+		code                     int
+		written                  bool
 	}{
-		{"root", "", "", false, 0, true},
-		{"yes", "sub", "y", true, 0, true},
-		{"no", "sub", "n", true, 0, false},
-		{"without a terminal", "sub", "", false, 1, false},
+		{"root", "", "", "claude", false, 0, true},
+		{"yes", "sub", "y", "claude", true, 0, true},
+		{"no", "sub", "n", "claude", true, 0, false},
+		{"without a terminal", "sub", "", "claude", false, 1, false},
+		{"codex without a terminal", "sub", "", "codex", false, 1, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newRepo(t)
@@ -64,7 +65,7 @@ func TestOptInFromSubfolder(t *testing.T) {
 			}
 			e.stdinIsTerminal = func() bool { return tt.terminal }
 			setStdin(e, tt.answer+"\n")
-			code, stdout, stderr := runOptInCode(t, e)
+			code, stdout, stderr := runOptInCode(t, e, "--agent", tt.agent)
 			question := sub + " is inside the Git repository " + dir + ". Write the hooks into " + dir + "? [y/N] "
 			var wantOut, wantErr string
 			switch tt.name {
@@ -74,8 +75,10 @@ func TestOptInFromSubfolder(t *testing.T) {
 				wantOut = question + claudeWrote(dir)
 			case "no":
 				wantOut = question + "nothing changed\n"
-			default:
+			case "without a terminal":
 				wantErr = "bot-sessions opt-in: " + sub + " is inside the Git repository " + dir + ". To write the hooks there, run bot-sessions -C " + shellQuote(dir) + " opt-in. To make " + sub + " its own repository, run git init there.\n"
+			default:
+				wantErr = "bot-sessions opt-in: " + sub + " is inside the Git repository " + dir + ". To write the hooks there, run bot-sessions -C " + shellQuote(dir) + " opt-in --agent codex. To make " + sub + " its own repository, run git init there.\n"
 			}
 			if code != tt.code || stdout != wantOut || stderr != wantErr {
 				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want %d, %q and %q", code, stdout, stderr, tt.code, wantOut, wantErr)
