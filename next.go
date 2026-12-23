@@ -718,9 +718,12 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 			return 1
 		}
 	}
-	// A hand-off that runs bot-sessions N again joins this batch.
+	// A hand-off that runs bot-sessions N again joins this batch, and the
+	// outer bot-sessions N waits for its sessions.
+	var batch *launchBatch
 	if e.batch == nil && !dryRun {
-		e.batch = &launchBatch{}
+		batch = &launchBatch{}
+		e.batch = batch
 		defer func() { e.batch = nil }()
 	}
 	code, index := 0, 0
@@ -744,12 +747,18 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 		if s.agent != defaultAgent || e.agent != "" {
 			run.agent = s.agent
 		}
+		if run.batch != nil {
+			run.batch.prefix = stepPrefix(s.args)
+		}
 		if err := run.runCommand(&run, s, ask, stdout, stderr); err != nil {
 			if !errors.Is(err, errReported) {
 				fmt.Fprintf(stderr, "%s: %v\n", stepPrefix(s.args), err)
 			}
 			code = 1
 		}
+	}
+	if batch != nil && !batch.wait(e, stderr) {
+		code = 1
 	}
 	return code
 }

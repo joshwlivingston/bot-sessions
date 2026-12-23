@@ -1108,6 +1108,101 @@ func wrapperRun(t *testing.T, e *env, wait time.Duration, change func(r *session
 	}
 }
 
+// registerOnSecondTab makes the second tab that e's fake runner opens
+// register the sessions of both tabs, so a wait that starts before the
+// second tab opens times out.
+func registerOnSecondTab(t *testing.T, e *env, wait time.Duration) {
+	t.Helper()
+	e.launchWait = wait
+	var dirs []string
+	e.newRunner(e).(*fakeRunner).run = func(w runner.Window) {
+		dirs = append(dirs, w.Dir)
+		if len(dirs) != 2 {
+			return
+		}
+		for _, dir := range dirs {
+			if _, err := e.updateRecord(dir, func(r *session.Session) { r.WrapperPID, r.AgentPID, r.Started = os.Getpid(), 42, time.Now() }); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+}
+
+func TestNextOpensEveryTabBeforeWaiting(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	registerOnSecondTab(t, e, 2*time.Second)
+	if code, _, stderr := runNextCode(e, "14", "16"); code != 0 || stderr != "" {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
+	}
+}
+
+func TestNextAllOpensTabsBeforeWaiting(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	registerOnSecondTab(t, e, 2*time.Second)
+	if code, _, stderr := runNextCode(e, "--all", "--yes"); code != 0 || stderr != "" {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 14, plan 16"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+func TestNextReportsEachFailedStart(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	wrapperRun(t, e, time.Minute, func(r *session.Session) {
+		r.Started = time.Now()
+		if r.Issue == 14 {
+			r.Error = "boom"
+		} else {
+			r.WrapperPID, r.AgentPID = os.Getpid(), 42
+		}
+	})
+	code, _, stderr := runNextCode(e, "14", "16")
+	if want := "bot-sessions plan: #14's plan session failed to start: boom\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range records {
+		if r.Issue == 14 && r.Error != "boom" || r.Issue == 16 && (r.Error != "" || r.AgentPID != 42) {
+			t.Errorf("record = %+v, want #14 with boom and #16 started", r)
+		}
+	}
+	if len(records) != 2 {
+		t.Errorf("records = %+v, want #14 and #16", records)
+	}
+}
+
+func TestNextRecordsTabsThatNeverStart(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	wrapperRun(t, e, 10*time.Millisecond, nil)
+	code, _, stderr := runNextCode(e, "14", "16")
+	reason := "its tab opened, but the session didn't start within 10ms; the tab may show why"
+	want := "bot-sessions plan: #14's plan session failed to start: " + reason + "\n" +
+		"bot-sessions plan: #16's plan session failed to start: " + reason + "\n"
+	if code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 2 || records[0].Error != reason || records[1].Error != reason {
+		t.Errorf("records = %+v, %v, want #14 and #16 with %q", records, err, reason)
+	}
+}
+
 func TestLaunchWaitsForRegistration(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))

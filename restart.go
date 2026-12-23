@@ -178,6 +178,13 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 		own = sessions[i : i+1]
 		sessions = slices.Delete(slices.Clone(sessions), i, i+1)
 	}
+	if len(own) > 0 {
+		// The other sessions' errors decide whether this session's own tab
+		// opens, so restart waits for them itself.
+		unbatched := *e
+		unbatched.batch = nil
+		e = &unbatched
+	}
 	if len(sessions) > 0 {
 		errs = append(errs, e.launch(root, self, "", sessions, stdout))
 	}
