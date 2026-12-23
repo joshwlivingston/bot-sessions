@@ -571,7 +571,7 @@ func TestNextAgentArgs(t *testing.T) {
 	if len(*argvs) != 1 || prompts(*argvs) != "plan 14" {
 		t.Fatalf("commands = %q, want the plan 14 tab", *argvs)
 	}
-	if got, want := claudeFlags((*argvs)[0]), "--model opus"; got != want {
+	if got, want := claudeFlags((*argvs)[0]), "--permission-mode auto --model opus"; got != want {
 		t.Errorf("flags = %q, want %q", got, want)
 	}
 }
@@ -606,7 +606,7 @@ func TestNextHandOffKeepsAgentArgs(t *testing.T) {
 	if code := e.run(next, &out, &errOut); code != 0 {
 		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
 	}
-	if len(*argvs) != 1 || prompts(*argvs) != "build 14" || claudeFlags((*argvs)[0]) != "--model opus" {
+	if len(*argvs) != 1 || prompts(*argvs) != "build 14" || claudeFlags((*argvs)[0]) != "--permission-mode auto --model opus" {
 		t.Errorf("commands = %q, want the build 14 tab with --model opus", *argvs)
 	}
 }

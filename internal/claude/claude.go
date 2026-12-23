@@ -67,8 +67,18 @@ func (Claude) Name() string { return Program }
 // title. extra comes right after the program, so that a flag in extra whose
 // value is optional can't take the prompt. It uses --remote-control=name
 // for the same reason.
+//
+// A named session starts in auto permission mode, before extra so that
+// extra can override it. The maintainer answers a named session from the
+// Claude app, which never shows the safety-check prompt that manual mode
+// raises in the terminal. Auto mode's classifier approves routine commands,
+// and the agent receives the reason for each command that it blocks.
 func (Claude) Args(name, prompt string, extra []string) []string {
-	argv := append([]string{Program}, extra...)
+	argv := []string{Program}
+	if name != "" {
+		argv = append(argv, "--permission-mode", "auto")
+	}
+	argv = append(argv, extra...)
 	if name != "" {
 		argv = append(argv, "--remote-control="+name, "--name", name)
 	}

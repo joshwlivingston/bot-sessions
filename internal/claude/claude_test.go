@@ -16,14 +16,17 @@ import (
 
 func TestArgs(t *testing.T) {
 	t.Parallel()
-	if got, want := (Claude{}).Args("bot-sessions #9", "execute 9", nil), []string{"claude", "--remote-control=bot-sessions #9", "--name", "bot-sessions #9", "execute 9"}; !slices.Equal(got, want) {
+	if got, want := (Claude{}).Args("bot-sessions #9", "execute 9", nil), []string{"claude", "--permission-mode", "auto", "--remote-control=bot-sessions #9", "--name", "bot-sessions #9", "execute 9"}; !slices.Equal(got, want) {
 		t.Errorf("Args with a prompt = %q, want %q", got, want)
 	}
-	if got, want := (Claude{}).Args("x", "", nil), []string{"claude", "--remote-control=x", "--name", "x"}; !slices.Equal(got, want) {
+	if got, want := (Claude{}).Args("x", "", nil), []string{"claude", "--permission-mode", "auto", "--remote-control=x", "--name", "x"}; !slices.Equal(got, want) {
 		t.Errorf("Args without a prompt = %q, want %q", got, want)
 	}
-	if got, want := (Claude{}).Args("x", "plan 1", []string{"--model", "opus"}), []string{"claude", "--model", "opus", "--remote-control=x", "--name", "x", "plan 1"}; !slices.Equal(got, want) {
+	if got, want := (Claude{}).Args("x", "plan 1", []string{"--model", "opus"}), []string{"claude", "--permission-mode", "auto", "--model", "opus", "--remote-control=x", "--name", "x", "plan 1"}; !slices.Equal(got, want) {
 		t.Errorf("Args with extra flags = %q, want %q", got, want)
+	}
+	if got, want := (Claude{}).Args("x", "", []string{"--permission-mode", "manual"}), []string{"claude", "--permission-mode", "auto", "--permission-mode", "manual", "--remote-control=x", "--name", "x"}; !slices.Equal(got, want) {
+		t.Errorf("Args with a permission mode in extra = %q, want %q", got, want)
 	}
 	if got, want := (Claude{}).Args("", "set up", []string{"--model", "opus"}), []string{"claude", "--model", "opus", "set up"}; !slices.Equal(got, want) {
 		t.Errorf("Args without a name = %q, want %q", got, want)

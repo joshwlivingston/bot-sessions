@@ -15,6 +15,8 @@ draft
 <root>/.git/bot-sessions/drafts/draft-1.md
 --
 claude
+--permission-mode
+auto
 --remote-control=001/draft-1 (draft)
 --name
 001/draft-1 (draft)
