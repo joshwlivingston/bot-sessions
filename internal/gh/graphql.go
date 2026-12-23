@@ -742,15 +742,20 @@ func changeKind(typename string) string {
 	return strings.Join(words, " ")
 }
 
-// changesQuery reads issue n's changes at or after since.
-func changesQuery(n int, since time.Time) string {
+// timelineFragments read each timeline item type's time and subject.
+func timelineFragments() string {
 	var fragments strings.Builder
 	for _, t := range strings.Fields(changeItemTypes) {
 		name := timelineTypeName(t)
 		fmt.Fprintf(&fragments, " ... on %s { createdAt %s }", name, changeSubjects[name])
 	}
+	return fragments.String()
+}
+
+// changesQuery reads issue n's changes at or after since.
+func changesQuery(n int, since time.Time) string {
 	return repositoryQuery(fmt.Sprintf(` nameWithOwner issue(number: %d) { lastEditedAt comments(last: 100) { nodes { url createdAt lastEditedAt } } timelineItems(since: %q, last: 100, itemTypes: [%s]) { nodes { __typename%s } } }`,
-		n, since.UTC().Format(time.RFC3339), changeItemTypes, fragments.String()))
+		n, since.UTC().Format(time.RFC3339), changeItemTypes, timelineFragments()))
 }
 
 // Changes reads the changes made to issue n in repo at or after since,
@@ -767,14 +772,64 @@ type numberRef struct {
 	Number int `json:"number"`
 }
 
-func parseChanges(out []byte, since time.Time) ([]Change, error) {
-	type subjectRef struct {
-		Typename   string `json:"__typename"`
-		Number     int    `json:"number"`
-		Repository struct {
-			NameWithOwner string `json:"nameWithOwner"`
-		} `json:"repository"`
+type subjectRef struct {
+	Typename   string `json:"__typename"`
+	Number     int    `json:"number"`
+	Repository struct {
+		NameWithOwner string `json:"nameWithOwner"`
+	} `json:"repository"`
+}
+
+// timelineNode is one timeline item that timelineFragments reads.
+type timelineNode struct {
+	Typename      string                 `json:"__typename"`
+	CreatedAt     time.Time              `json:"createdAt"`
+	Label         *struct{ Name string } `json:"label"`
+	PreviousTitle string                 `json:"previousTitle"`
+	CurrentTitle  string                 `json:"currentTitle"`
+	SubIssue      *numberRef             `json:"subIssue"`
+	Parent        *numberRef             `json:"parent"`
+	BlockingIssue *numberRef             `json:"blockingIssue"`
+	BlockedIssue  *numberRef             `json:"blockedIssue"`
+	Source        *subjectRef            `json:"source"`
+	Commit        *struct {
+		AbbreviatedOid string `json:"abbreviatedOid"`
+	} `json:"commit"`
+}
+
+// change is the item as a Change, for an issue in repo, as OWNER/NAME.
+func (it timelineNode) change(repo string) Change {
+	var subject string
+	issue := func(ref *numberRef) {
+		if ref != nil {
+			subject = fmt.Sprintf("#%d", ref.Number)
+		}
 	}
+	issue(it.SubIssue)
+	issue(it.Parent)
+	issue(it.BlockingIssue)
+	issue(it.BlockedIssue)
+	switch {
+	case it.Label != nil:
+		subject = it.Label.Name
+	case it.Typename == "RenamedTitleEvent":
+		subject = fmt.Sprintf("%q to %q", it.PreviousTitle, it.CurrentTitle)
+	case it.Source != nil:
+		kind := "issue"
+		if it.Source.Typename == "PullRequest" {
+			kind = "pull request"
+		}
+		subject = fmt.Sprintf("%s #%d", kind, it.Source.Number)
+		if !strings.EqualFold(it.Source.Repository.NameWithOwner, repo) {
+			subject = fmt.Sprintf("%s %s#%d", kind, it.Source.Repository.NameWithOwner, it.Source.Number)
+		}
+	case it.Commit != nil:
+		subject = "commit " + it.Commit.AbbreviatedOid
+	}
+	return Change{Kind: changeKind(it.Typename), At: it.CreatedAt, Subject: subject}
+}
+
+func parseChanges(out []byte, since time.Time) ([]Change, error) {
 	var resp struct {
 		Data struct {
 			Repository *struct {
@@ -789,21 +844,7 @@ func parseChanges(out []byte, since time.Time) ([]Change, error) {
 						} `json:"nodes"`
 					} `json:"comments"`
 					Timeline struct {
-						Nodes []struct {
-							Typename      string                 `json:"__typename"`
-							CreatedAt     time.Time              `json:"createdAt"`
-							Label         *struct{ Name string } `json:"label"`
-							PreviousTitle string                 `json:"previousTitle"`
-							CurrentTitle  string                 `json:"currentTitle"`
-							SubIssue      *numberRef             `json:"subIssue"`
-							Parent        *numberRef             `json:"parent"`
-							BlockingIssue *numberRef             `json:"blockingIssue"`
-							BlockedIssue  *numberRef             `json:"blockedIssue"`
-							Source        *subjectRef            `json:"source"`
-							Commit        *struct {
-								AbbreviatedOid string `json:"abbreviatedOid"`
-							} `json:"commit"`
-						} `json:"nodes"`
+						Nodes []timelineNode `json:"nodes"`
 					} `json:"timelineItems"`
 				} `json:"issue"`
 			} `json:"repository"`
@@ -828,34 +869,8 @@ func parseChanges(out []byte, since time.Time) ([]Change, error) {
 		add("comment edited", c.LastEditedAt, c.URL)
 	}
 	for _, it := range r.Issue.Timeline.Nodes {
-		var subject string
-		issue := func(ref *numberRef) {
-			if ref != nil {
-				subject = fmt.Sprintf("#%d", ref.Number)
-			}
-		}
-		issue(it.SubIssue)
-		issue(it.Parent)
-		issue(it.BlockingIssue)
-		issue(it.BlockedIssue)
-		switch {
-		case it.Label != nil:
-			subject = it.Label.Name
-		case it.Typename == "RenamedTitleEvent":
-			subject = fmt.Sprintf("%q to %q", it.PreviousTitle, it.CurrentTitle)
-		case it.Source != nil:
-			kind := "issue"
-			if it.Source.Typename == "PullRequest" {
-				kind = "pull request"
-			}
-			subject = fmt.Sprintf("%s #%d", kind, it.Source.Number)
-			if !strings.EqualFold(it.Source.Repository.NameWithOwner, r.NameWithOwner) {
-				subject = fmt.Sprintf("%s %s#%d", kind, it.Source.Repository.NameWithOwner, it.Source.Number)
-			}
-		case it.Commit != nil:
-			subject = "commit " + it.Commit.AbbreviatedOid
-		}
-		add(changeKind(it.Typename), &it.CreatedAt, subject)
+		c := it.change(r.NameWithOwner)
+		add(c.Kind, &c.At, c.Subject)
 	}
 	sort.SliceStable(changes, func(i, j int) bool { return changes[i].At.Before(changes[j].At) })
 	return changes, nil

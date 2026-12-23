@@ -426,3 +426,28 @@ func timePtr(s string) *time.Time {
 	t := parseTime(s)
 	return &t
 }
+
+// Checked records a refresh of r that found nothing new, and clears r's
+// error. It leaves the generation as it is, because no item changed.
+func (d *DB) Checked(r Repo, at time.Time) error {
+	_, err := d.db.Exec("UPDATE repos SET refreshed = ?, error = '' WHERE host = ? AND repo = ?", formatTime(&at), r.Host, r.Name)
+	return err
+}
+
+// References lists the other repositories that r's items name.
+func (d *DB) References(r Repo) ([]Repo, error) {
+	rows, err := d.db.Query("SELECT DISTINCT ref_repo FROM refs WHERE host = ? AND repo = ? AND ref_repo <> repo ORDER BY ref_repo", r.Host, r.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var repos []Repo
+	for rows.Next() {
+		ref := Repo{Host: r.Host}
+		if err := rows.Scan(&ref.Name); err != nil {
+			return nil, err
+		}
+		repos = append(repos, ref)
+	}
+	return repos, rows.Err()
+}

@@ -1,0 +1,321 @@
+package ghcopy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
+)
+
+// The feeds that a refresh asks GitHub for. The issues feed shows new
+// items, comments, edits and pushes. The events feed shows labels,
+// blockers, parents, sub-issues, renames, closes, reopens and merges, which
+// leave an item's updated_at as it is. The runs feed shows CI.
+const (
+	IssuesFeed = "issues"
+	EventsFeed = "events"
+	RunsFeed   = "runs"
+)
+
+// feedURL is the feed's first page. Each request names the same URL, so
+// that the saved ETag matches.
+func feedURL(r Repo, feed string) string {
+	switch feed {
+	case IssuesFeed:
+		return "repos/" + r.Name + "/issues?state=all&sort=updated&direction=desc&per_page=100"
+	case EventsFeed:
+		return "repos/" + r.Name + "/issues/events?per_page=100"
+	}
+	return "repos/" + r.Name + "/actions/runs?per_page=100"
+}
+
+// maxPages caps the pages of one feed that one pass reads.
+const maxPages = 10
+
+// Refresher refreshes the copy from GitHub.
+type Refresher struct {
+	DB  *DB
+	GH  gh.GH
+	Now func() time.Time
+}
+
+// Pass refreshes every repository in the copy, tracked ones first, and
+// then each repository that the tracked ones added as referenced. A
+// failure saves that repository's error and goes on to the next one. Pass
+// returns every failure, joined.
+func (f Refresher) Pass(ctx context.Context) error {
+	var errs []error
+	done := map[string]bool{}
+	for range 2 {
+		repos, err := f.DB.Repos()
+		if err != nil {
+			return err
+		}
+		for _, s := range repos {
+			if key := strings.ToLower(s.String()); !done[key] {
+				done[key] = true
+				errs = append(errs, f.Repo(ctx, s.Repo))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Check refreshes r and each repository that r's items reference, in the
+// foreground, and returns every failure, joined.
+func (f Refresher) Check(ctx context.Context, r Repo) error {
+	errs := []error{f.Repo(ctx, r)}
+	refs, err := f.DB.References(r)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		errs = append(errs, f.Repo(ctx, ref))
+	}
+	return errors.Join(errs...)
+}
+
+// Repo refreshes r. A failure saves r's error, keeps its rows and ETags,
+// and returns the error named with r.
+func (f Refresher) Repo(ctx context.Context, r Repo) error {
+	err := f.refresh(ctx, r)
+	if err == nil {
+		return nil
+	}
+	err = fmt.Errorf("refreshing %s: %v", r, err)
+	if serr := f.DB.SetError(r, err.Error()); serr != nil {
+		return errors.Join(err, serr)
+	}
+	return err
+}
+
+// Update reads the numbers in r from GitHub and saves them, for a write
+// that touched them.
+func (f Refresher) Update(ctx context.Context, r Repo, numbers []int) error {
+	if len(numbers) == 0 {
+		return nil
+	}
+	items, gone, err := f.GH.Items(ctx, r.Host, r.String(), numbers)
+	if err != nil {
+		return err
+	}
+	return f.DB.Save(r, items, gone, nil)
+}
+
+// changes is what the feeds of one repository showed since the last pass.
+type changes struct {
+	numbers map[int]bool
+	// merged is true when a pull request merged, which changes whether
+	// each other open pull request merges without conflicts.
+	merged bool
+	// shas are the head commits of the CI runs that changed.
+	shas map[string]bool
+}
+
+func (f Refresher) refresh(ctx context.Context, r Repo) error {
+	s, _, err := f.DB.State(r)
+	if err != nil {
+		return err
+	}
+	old, err := f.DB.Feeds(r)
+	if err != nil {
+		return err
+	}
+	filled := !s.Refreshed.IsZero()
+	names := []string{IssuesFeed, EventsFeed}
+	if s.Tracked {
+		names = append(names, RunsFeed)
+	}
+	c := changes{numbers: map[int]bool{}, shas: map[string]bool{}}
+	var feeds []Feed
+	for _, name := range names {
+		feed := old[name]
+		etag := feed.ETag
+		if !filled {
+			etag = ""
+		}
+		a, err := f.GH.Conditional(ctx, r.Host, feedURL(r, name), etag)
+		if err != nil {
+			return err
+		}
+		if a.NotModified {
+			continue
+		}
+		mark, err := f.scan(ctx, r, name, a, feed.Mark, filled, &c)
+		if err != nil {
+			return err
+		}
+		feeds = append(feeds, Feed{Name: name, URL: feedURL(r, name), ETag: a.ETag, Mark: mark})
+	}
+	done := &Refresh{Feeds: feeds, At: f.Now()}
+	switch {
+	case !filled:
+		return f.fill(ctx, r, s.Tracked, done)
+	case len(feeds) == 0:
+		return f.DB.Checked(r, done.At)
+	}
+	if c.merged || len(c.shas) > 0 {
+		prs, err := f.DB.OpenPRs(r)
+		if err != nil {
+			return err
+		}
+		for _, pr := range prs {
+			if c.merged || c.shas[pr.Head.SHA] {
+				c.numbers[pr.Number] = true
+			}
+		}
+	}
+	if !s.Tracked {
+		refs, err := f.DB.Referenced(r)
+		if err != nil {
+			return err
+		}
+		maps.DeleteFunc(c.numbers, func(n int, _ bool) bool { return !slices.Contains(refs, n) })
+	}
+	var items []Item
+	var gone []int
+	if len(c.numbers) > 0 {
+		if items, gone, err = f.GH.Items(ctx, r.Host, r.String(), slices.Sorted(maps.Keys(c.numbers))); err != nil {
+			return err
+		}
+	}
+	return f.DB.Save(r, items, gone, done)
+}
+
+// fill reads every item of a tracked repository, or each number that
+// another repository references in a referenced one.
+func (f Refresher) fill(ctx context.Context, r Repo, tracked bool, done *Refresh) error {
+	if tracked {
+		items, err := f.GH.AllItems(ctx, r.Host, r.String())
+		if err != nil {
+			return err
+		}
+		return f.DB.Save(r, items, nil, done)
+	}
+	refs, err := f.DB.Referenced(r)
+	if err != nil {
+		return err
+	}
+	var items []Item
+	var gone []int
+	if len(refs) > 0 {
+		if items, gone, err = f.GH.Items(ctx, r.Host, r.String(), refs); err != nil {
+			return err
+		}
+	}
+	return f.DB.Save(r, items, gone, done)
+}
+
+// entry is one entry of a feed. key orders the entries: an updated_at time
+// or an event id.
+type entry struct {
+	key    string
+	number int
+	merged bool
+	sha    string
+}
+
+// after reports whether key a comes after key b. A longer key is larger,
+// which orders event ids, and every time has the same length.
+func after(a, b string) bool {
+	if len(a) != len(b) {
+		return len(a) > len(b)
+	}
+	return a > b
+}
+
+// scan reads the feed's entries past mark into c, page by page, and
+// returns the new mark. Without collect, as in a fill, it reads only the
+// first page for its mark. Without a mark, every entry on the first page
+// is new.
+func (f Refresher) scan(ctx context.Context, r Repo, feed string, a gh.Answer, mark string, collect bool, c *changes) (string, error) {
+	newMark := mark
+	for page := 1; ; page++ {
+		entries, err := parseFeed(feed, a.Body)
+		if err != nil {
+			return "", fmt.Errorf("reading the %s feed: %v", feed, err)
+		}
+		past := false
+		for _, e := range entries {
+			if after(e.key, newMark) {
+				newMark = e.key
+			}
+			if !after(e.key, mark) {
+				continue
+			}
+			past = true
+			if !collect {
+				continue
+			}
+			if e.number > 0 {
+				c.numbers[e.number] = true
+			}
+			c.merged = c.merged || e.merged
+			if e.sha != "" {
+				c.shas[e.sha] = true
+			}
+		}
+		if !collect || !past || mark == "" || a.Next == "" || page >= maxPages {
+			return newMark, nil
+		}
+		if a, err = f.GH.Conditional(ctx, r.Host, a.Next, ""); err != nil {
+			return "", err
+		}
+	}
+}
+
+func parseFeed(feed string, body []byte) ([]entry, error) {
+	var entries []entry
+	switch feed {
+	case IssuesFeed:
+		var list []struct {
+			Number    int    `json:"number"`
+			UpdatedAt string `json:"updated_at"`
+		}
+		if err := json.Unmarshal(body, &list); err != nil {
+			return nil, err
+		}
+		for _, it := range list {
+			entries = append(entries, entry{key: it.UpdatedAt, number: it.Number})
+		}
+	case EventsFeed:
+		var list []struct {
+			ID    int64  `json:"id"`
+			Event string `json:"event"`
+			Issue *struct {
+				Number int `json:"number"`
+			} `json:"issue"`
+		}
+		if err := json.Unmarshal(body, &list); err != nil {
+			return nil, err
+		}
+		for _, ev := range list {
+			e := entry{key: strconv.FormatInt(ev.ID, 10), merged: ev.Event == "merged"}
+			if ev.Issue != nil {
+				e.number = ev.Issue.Number
+			}
+			entries = append(entries, e)
+		}
+	case RunsFeed:
+		var runs struct {
+			Runs []struct {
+				HeadSHA   string `json:"head_sha"`
+				UpdatedAt string `json:"updated_at"`
+			} `json:"workflow_runs"`
+		}
+		if err := json.Unmarshal(body, &runs); err != nil {
+			return nil, err
+		}
+		for _, run := range runs.Runs {
+			entries = append(entries, entry{key: run.UpdatedAt, sha: run.HeadSHA})
+		}
+	}
+	return entries, nil
+}
