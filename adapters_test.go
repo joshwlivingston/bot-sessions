@@ -25,7 +25,6 @@ var adapters = map[string]string{
 	"codex":    "internal/codex",
 	"roborev":  "internal/roborev",
 	"tmux":     "internal/runner",
-	"wt":       "internal/runner",
 	"taskkill": "internal/runner",
 }
 
@@ -44,7 +43,7 @@ var adapterAllowlist = map[string]string{
 }
 
 // TestAdapters fails when code outside an adapter starts git, gh, claude,
-// roborev, tmux, wt or taskkill with exec.Command or exec.CommandContext.
+// roborev, tmux or taskkill with exec.Command or exec.CommandContext.
 func TestAdapters(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()

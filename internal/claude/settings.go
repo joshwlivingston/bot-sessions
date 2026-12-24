@@ -18,7 +18,7 @@ import (
 )
 
 // Settings adds the session's hooks and the bot-sessions MCP server to
-// l.Argv. The wrapper adds them after wt and tmux have parsed the
+// l.Argv. The wrapper adds them after tmux has parsed the
 // arguments. Repository rules can run once, but approval must use this
 // executable.
 func (Claude) Settings(l agent.Launch) (agent.Start, error) {

@@ -34,9 +34,6 @@ type tool struct {
 	// update maps an operating system to the command or page that updates
 	// the tool, in fix's form.
 	update map[string]string
-	// system limits the tool to one operating system, or to every other
-	// operating system when it starts with !.
-	system string
 	// status checks an installed tool's setup. It returns a short status for
 	// doctor, or a problem.
 	status func(e *env) (string, problem)
@@ -190,13 +187,6 @@ func defaultGhAuth(e *env) error {
 	return err
 }
 
-func (t tool) onThisSystem(e *env) bool {
-	if not, ok := strings.CutPrefix(t.system, "!"); ok {
-		return e.goos != not
-	}
-	return t.system == "" || e.goos == t.system
-}
-
 // fixFor returns this system's entry in a fix or update map.
 func (e *env) fixFor(m map[string]string) string {
 	if fix, ok := m[e.goos]; ok {
@@ -253,17 +243,17 @@ func (t tool) versionCheck(e *env) (vers.Info, problem) {
 	return info, problem{}
 }
 
-// toolsFor returns the tools that the named command uses on this system.
+// toolsFor returns the tools that the named command uses.
 func (e *env) toolsFor(name string) []tool {
 	return e.toolsNamed(commandTools(findCommand(name))...)
 }
 
-// toolsNamed returns the tools with these names that run on this system.
+// toolsNamed returns the tools with these names.
 func (e *env) toolsNamed(names ...string) []tool {
 	var found []tool
 	for _, t := range tools {
 		for _, n := range names {
-			if t.name == n && t.onThisSystem(e) {
+			if t.name == n {
 				found = append(found, t)
 			}
 		}

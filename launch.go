@@ -28,8 +28,8 @@ type opening struct {
 	*session.Session
 	// promptFile holds the session's first prompt, in place of the step's
 	// first prompt. The wrapper reads it, instead of taking the prompt as
-	// an argument, so a message with newlines skips the quoting that wt and
-	// tmux do.
+	// an argument, so a message with newlines skips the quoting that tmux
+	// does.
 	promptFile string
 	// existing is true when the session opens in a worktree that is already
 	// there, which stays when the tab fails to open.

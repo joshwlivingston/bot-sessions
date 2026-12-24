@@ -1,5 +1,5 @@
 // Package runner starts, finds and ends the multiplexer sessions that hold
-// bot-sessions sessions. It is the only package that runs tmux, wt and
+// bot-sessions sessions. It is the only package that runs tmux and
 // taskkill.
 package runner
 
