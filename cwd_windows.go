@@ -46,10 +46,10 @@ type pebLayout struct {
 	parameters, currentDir, commandLine, buffer, pointer, environment, environmentSize uintptr
 }
 
-// multiplexerProcess reports whether p is psmux's, such as the server that
-// runs the session's multiplexer session in the worktree, or the console
-// that the server hosts. The server can outlive the wrapper for a moment
-// after the session ends. A psmux server started by hand in the worktree
+// multiplexerProcess reports whether p is psmux's, such as the server of a
+// multiplexer session that an older release started in the worktree, or the
+// console that the server hosts. The server can outlive the wrapper for a
+// moment after the session ends. A psmux server started by hand in the worktree
 // counts too; a removal that then fails puts the worktree back.
 func multiplexerProcess(p process) bool {
 	mux := func(name string) bool {

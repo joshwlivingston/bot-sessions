@@ -4,9 +4,11 @@ new-session
 -s
 001#draft-1
 -c
-<worktrees>/draft-1
+<parent>
 --
 bot-sessions
+-C
+<worktrees>/draft-1
 session
 --mode
 draft

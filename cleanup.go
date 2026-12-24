@@ -552,8 +552,8 @@ func (e *env) endSession(rec session.Session) error {
 			return err
 		}
 	}
-	// psmux's server for the session works in the worktree, and exits a
-	// moment after the kill.
+	// psmux's server for a session that an older release started in the
+	// worktree exits a moment after the kill.
 	e.waitMultiplexerGone(rec.Worktree, e.killWait)
 	return nil
 }

@@ -274,7 +274,8 @@ func runNextCode(e *env, args ...string) (int, string, string) {
 }
 
 // formatArgvs shows one argument per line and a blank line between commands.
-// The repository root becomes <root> so snapshots match on every machine.
+// The repository root becomes <root>, and its parent folder <parent>, so
+// snapshots match on every machine.
 func formatArgvs(t *testing.T, e *env, argvs [][]string) string {
 	t.Helper()
 	root, err := e.git.Root(e.dir)
@@ -289,7 +290,11 @@ func formatArgvs(t *testing.T, e *env, argvs [][]string) string {
 		}
 		for _, a := range argv {
 			a = strings.ReplaceAll(a, worktrees, "<worktrees>/")
-			b.WriteString(strings.ReplaceAll(a, filepath.FromSlash(root), "<root>") + "\n")
+			a = strings.ReplaceAll(a, filepath.FromSlash(root), "<root>")
+			if a == filepath.Dir(filepath.FromSlash(root)) {
+				a = "<parent>"
+			}
+			b.WriteString(a + "\n")
 		}
 	}
 	return b.String()

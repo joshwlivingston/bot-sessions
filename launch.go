@@ -203,7 +203,11 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 		label := s.attachLabel()
 		spec := runner.Spec{
 			Name: runner.SessionName(root, label, taken),
-			Dir:  s.Worktree,
+			// psmux's server keeps the folder that the session starts in for
+			// its whole life, and Windows refuses to remove a folder that a
+			// process works in. bot-sessions never removes the main
+			// worktree's parent.
+			Dir:  filepath.Dir(root),
 			Argv: sessionArgs(root, self, s, extras[i]...),
 		}
 		// A session that replaces another one gets its record when its
@@ -540,8 +544,10 @@ func (e *env) addWorktree(root string, s opening, base string) error {
 	})
 }
 
+// sessionArgs is the wrapper's command line. -C names the worktree, because
+// the multiplexer session starts outside it.
 func sessionArgs(root, self string, s opening, extra ...string) []string {
-	argv := []string{self, "session"}
+	argv := []string{self, "-C", s.Worktree, "session"}
 	if s.Step().HasIssue() {
 		argv = append(argv, "--issue", strconv.Itoa(s.Issue))
 	}
@@ -569,13 +575,18 @@ func sessionArgs(root, self string, s opening, extra ...string) []string {
 // parseSessionArgs reads the issue and mode from a session wrapper's
 // command line, as sessionArgs builds it. The program must be bot-sessions,
 // by the name that this process runs under. A draft session lacks an issue.
+// A wrapper from an older release lacks the -C pair before session.
 func parseSessionArgs(argv []string) (*session.Session, bool) {
-	if len(argv) < 2 || executableName(argv[0]) != executableName(os.Args[0]) || argv[1] != "session" {
+	if len(argv) < 2 || executableName(argv[0]) != executableName(os.Args[0]) {
+		return nil, false
+	}
+	_, argv = cutDirs(argv[1:])
+	if len(argv) == 0 || argv[0] != "session" {
 		return nil, false
 	}
 	s := &session.Session{}
 	issue := ""
-	for i := 2; i < len(argv); i++ {
+	for i := 1; i < len(argv); i++ {
 		if argv[i] == "--" {
 			if i+1 < len(argv) {
 				s.Agent = recordAgent(agentName(argv[i+1]))
