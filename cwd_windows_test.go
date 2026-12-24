@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -137,6 +139,118 @@ func TestNextSavedCodexPlan(t *testing.T) {
 				t.Errorf("records = %+v, %v, want an unclaimed plan", records, err)
 			}
 		})
+	}
+}
+
+func TestCloseCodexSessionLeavesHelpers(t *testing.T) {
+	server, helper := copyTestBinary(t, "codex"), copyTestBinary(t, "node_repl")
+	unrelated := filepath.Base(os.Args[0])
+	type closing struct{ command, mode string }
+	commands := []closing{{"end", "draft"}, {"end", "plan"}, {"end", "build"}, {"end", "review"}, {"prune", "plan"}}
+	for _, c := range commands {
+		for _, blocker := range []string{"", "node_repl.exe", unrelated} {
+			name := c.command + " " + c.mode
+			if blocker != "" {
+				name += " blocked by " + blocker
+			}
+			t.Run(name, func(t *testing.T) {
+				e, dir, terminals, _ := buildPlans(t, []int{14}, []int{14})
+				wt := worktreeOf(t, e, 14)
+				terminal := terminals[14]
+				// The helpers exit after the wrapper, as Codex's do after unsubscribe.
+				delays := []string{"0s", "1s"}
+				// The helpers sleep their delays after the awaited process ends.
+				var awaited, wrapperPID, agentPID int
+				started := time.Now()
+				if c.command == "prune" {
+					gone := helperCommand("sleep")
+					if err := gone.Start(); err != nil {
+						t.Fatal(err)
+					}
+					_ = gone.Process.Kill()
+					_ = gone.Wait()
+					awaited, started = gone.Process.Pid, time.Now().Add(-time.Hour)
+					delays = []string{"2s", "3s"}
+					setIssueStates(t, e, map[int]string{14: "OPEN"})
+				} else {
+					wrapper := helperCommand("thread-helper", strconv.Itoa(terminal.pid), "100ms")
+					if err := wrapper.Start(); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = wrapper.Process.Kill(); _ = wrapper.Wait() })
+					awaited, wrapperPID, agentPID = wrapper.Process.Pid, wrapper.Process.Pid, terminal.pid
+				}
+				e.codexUnloadWait = 5 * time.Second
+				if blocker != "" {
+					e.codexUnloadWait, e.killWait = 0, 1500*time.Millisecond
+				}
+				if _, err := e.updateRecord(wt, func(r *session.Session) {
+					r.Agent, r.Mode = "codex", c.mode
+					r.WrapperPID, r.AgentPID, r.Started = wrapperPID, agentPID, started
+				}); err != nil {
+					t.Fatal(err)
+				}
+				args := append([]string{helper, wt, strconv.Itoa(awaited)}, delays...)
+				if blocker == "node_repl.exe" {
+					args = append(args, "stay")
+				}
+				cmd := helperCommand("codex-server", args...)
+				cmd.Path = server
+				out, err := cmd.StdoutPipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				serverStarted := time.Now()
+				t.Cleanup(func() { _ = runner.Force(cmd.Process.Pid, serverStarted); _ = cmd.Wait() })
+				reader := bufio.NewReader(out)
+				var pid int
+				for range args[3:] {
+					if _, err := fmt.Fscan(reader, &pid); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if blocker == unrelated {
+					other := helperCommand("sleep")
+					other.Dir = wt
+					if err := other.Start(); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
+					pid = other.Process.Pid
+				}
+				waitForProcessIn(t, e, wt, pid)
+				var code int
+				var stdout, stderr string
+				if c.command == "prune" {
+					code, stdout, stderr = runPruneCode(t, e)
+				} else {
+					code, stdout, stderr = runEndCode(t, e, "14")
+				}
+				if !runner.Alive(cmd.Process.Pid, serverStarted) {
+					t.Error("the shared server exited")
+				}
+				_, statErr := os.Stat(wt)
+				if blocker == "" {
+					if code != 0 || !errors.Is(statErr, fs.ErrNotExist) {
+						t.Fatalf("exit %d, worktree error %v, stdout %q, stderr %q", code, statErr, stdout, stderr)
+					}
+					return
+				}
+				want := fmt.Sprintf("%s (process %d)", blocker, pid)
+				if code != 1 || !strings.Contains(stderr, want) || !runner.Alive(pid, time.Time{}) {
+					t.Errorf("exit %d, stderr %q, want live blocker %s", code, stderr, want)
+				}
+				if registered, err := e.worktreeRegistered(dir, wt); err != nil || !registered {
+					t.Errorf("registered = %t, %v", registered, err)
+				}
+				if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].Closing() {
+					t.Errorf("records = %+v, %v, want an unclaimed %s session", records, err, c.mode)
+				}
+			})
+		}
 	}
 }
 

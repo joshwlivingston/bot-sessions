@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -69,6 +70,11 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 		fmt.Fprintf(stdout, "left %s to the process that is closing it\n", rec.Worktree)
 		return false, nil
 	}
+	if e.goos == "windows" && rec.Agent == codex.Program {
+		closing := *e
+		closing.closingCodex = true
+		e = &closing
+	}
 	_, statErr := os.Stat(rec.Worktree)
 	exists := statErr == nil
 	if exists {
@@ -117,7 +123,7 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 		}
 		if rec.WrapperPID > 0 {
 			if err := e.endSession(rec); err != nil {
-				if e.closingCodexPlan {
+				if e.closingCodex {
 					_ = e.release(rec.Worktree)
 				}
 				return false, err
@@ -368,13 +374,13 @@ func (p process) sessionIssue() int {
 // issue, closing the session also ends the other sessions for its issue.
 func (e *env) blocking(rec session.Session, issue bool) []process {
 	return slices.DeleteFunc(e.otherProcesses(rec), func(p process) bool {
-		return p.idle || issue && sameIssue(rec, p) || e.closingCodexPlan && p.codexHelper
+		return p.idle || issue && sameIssue(rec, p) || e.closingCodex && p.codexHelper
 	})
 }
 
 func (e *env) remainingProcesses(rec session.Session) []process {
 	others := e.otherProcesses(rec)
-	if !e.closingCodexPlan || !slices.ContainsFunc(others, func(p process) bool { return p.codexHelper }) {
+	if !e.closingCodex || !slices.ContainsFunc(others, func(p process) bool { return p.codexHelper }) {
 		return others
 	}
 	// Codex kept both helpers for a minute after acknowledging unsubscribe.
@@ -599,15 +605,15 @@ func (e *env) endProcesses(rec session.Session) error {
 			return err
 		}
 		wait := e.killWait
-		if e.closingCodexPlan {
+		if e.closingCodex {
 			// The wrapper still needs to interrupt the turn and unsubscribe.
 			wait += e.codexUnloadWait
 		}
 		if waitEnded(r, rec.WrapperPID, rec.Started, wait) {
 			return nil
 		}
-		if e.closingCodexPlan {
-			return fmt.Errorf("the plan wrapper (process %d) is still leaving its Codex thread", rec.WrapperPID)
+		if e.closingCodex {
+			return fmt.Errorf("the %s wrapper (process %d) is still leaving its Codex thread", rec.Mode, rec.WrapperPID)
 		}
 	}
 	return r.End(rec.WrapperPID, rec.Started)
