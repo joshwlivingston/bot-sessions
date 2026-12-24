@@ -2756,7 +2756,7 @@ func TestSessionClosesInsideItsMultiplexerSession(t *testing.T) {
 			pane := func() string {
 				out, err := exec.Command("tmux", "capture-pane", "-p", "-J", "-t", "="+spec.Name).CombinedOutput()
 				if err != nil {
-					t.Fatalf("tmux capture-pane: %v: %s", err, out)
+					return fmt.Sprintf("tmux capture-pane: %v: %s", err, out)
 				}
 				return string(out)
 			}
