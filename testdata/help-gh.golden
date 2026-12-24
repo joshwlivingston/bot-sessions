@@ -7,7 +7,7 @@ The local copy of GitHub answers these reads without a network call, and prints 
 - gh issue list and gh pr list, with --state and --limit
 - gh pr checks, with a number, a URL, a branch or OWNER:BRANCH, which exits 1 when a check failed and 8 when a check is pending
 
-The copy leaves projects out, so the projects line stays empty. gh answers instead when the read has --json, --jq, --web, --comments or another flag, when standard output is a terminal or GH_FORCE_TTY is set, when the background refresh is stopped, and when the copy lacks the repository, the issue or the pull request.
+The copy leaves projects out, so the projects line stays empty. gh answers instead when the read has --json, --jq, --web, --comments or another flag, when standard output is a terminal or GH_FORCE_TTY is set, when the background refresh is stopped, when a branch's newest pull request is closed or merged, and when the copy lacks the repository, the issue or the pull request.
 
 gh runs each other command on the read list as it is. A command off the read list counts as a write. In a session, a write runs only through the run tool of the bot-sessions MCP server, which asks the maintainer first, and gh reads the approved file on standard input. After a write, whether it succeeded or failed, bot-sessions gh reads into the local copy each issue and pull request that the write touched, and each blocker, sub-issue, parent and closed issue that linked to them before or after the write.
 
