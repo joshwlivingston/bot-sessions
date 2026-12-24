@@ -390,7 +390,14 @@ func TestGhPRChecksFromCopy(t *testing.T) {
 	if len(*calls) != 0 {
 		t.Errorf("gh got %q, want no gh run", *calls)
 	}
-	for _, line := range []string{"pr checks", "pr checks 28", "pr checks 25", "pr checks 24", "pr checks 30 --watch", "pr checks 30 --required", "pr checks 30 --json name"} {
+	full := ghcopy.Item{Number: 23, IsPR: true, State: "OPEN", Title: "Full page", Head: gh.Head{Branch: "feat/full", Repo: "o/r"}}
+	for i := range gh.CheckPage {
+		full.Head.Checks = append(full.Head.Checks, runCheck(fmt.Sprint("test ", i), "05:00:00", "05:01:00", "SUCCESS", "5/job/1"))
+	}
+	if err := openTestCopy(t, e).Save(infoRepo, []ghcopy.Item{full}, nil, &ghcopy.Refresh{At: infoAt(9, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"pr checks", "pr checks 23", "pr checks 28", "pr checks 25", "pr checks 24", "pr checks 30 --watch", "pr checks 30 --required", "pr checks 30 --json name"} {
 		*calls = nil
 		assertGhAnswers(t, e, calls, line, line)
 	}

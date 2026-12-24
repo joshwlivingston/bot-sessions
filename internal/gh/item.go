@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -116,15 +117,18 @@ var (
 	prFragment    = " fragment PullRequestItem on PullRequest { " + prFields + " }"
 )
 
+// CheckPage is how many checks prFields reads on a pull request's head.
+const CheckPage = 100
+
 // prFields read an Item from a pull request, with the check fields that gh
 // pr view --json statusCheckRollup reads.
-const prFields = itemCommon + `
+var prFields = itemCommon + `
 headRefName headRefOid headRepositoryOwner { login } headRepository { name } baseRefName mergeable
 isDraft additions deletions autoMergeRequest { mergeMethod enabledBy { login } }
 reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { organization { login } slug } } } }
 reviews(first: 100) { nodes { author { login } state } }
 closingIssuesReferences(first: 50) { nodes { ` + refFields + ` } }
-commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename
+commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: ` + strconv.Itoa(CheckPage) + `) { nodes { __typename
   ... on CheckRun { name startedAt completedAt status conclusion detailsUrl checkSuite { workflowRun { event workflow { name } } } }
   ... on StatusContext { context state targetUrl description } } } } } } }`
 
