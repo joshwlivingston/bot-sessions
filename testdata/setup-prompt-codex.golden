@@ -39,7 +39,7 @@ Read each issue template and issue form under `.github/ISSUE_TEMPLATE`, and `.gi
 
 ## Open issues
 
-List the open issues without the `bot-sessions` label, with `gh issue list --state open --limit 1000 --search "-label:bot-sessions"`. Show each one's number and title in chat, one per line. Ask which ones to rewrite with a question that keeps the turn going, as the shared rules define it, where the maintainer types the numbers. For each issue picked, propose a draft session that rewrites that issue in place. Its message says to edit #N with `bot-sessions gh issue edit`, run with the run tool, in the issue format that the shared rules require, to add the `bot-sessions` label, and to file no new issue.
+List the open issues without the `bot-sessions` label, with `bot-sessions search --state open --no-label bot-sessions`. Show each one's number and title in chat, one per line. Ask which ones to rewrite with a question that keeps the turn going, as the shared rules define it, where the maintainer types the numbers. For each issue picked, propose a draft session that rewrites that issue in place. Its message says to edit #N with `bot-sessions gh issue edit`, run with the run tool, in the issue format that the shared rules require, to add the `bot-sessions` label, and to file no new issue.
 
 ## Proposed changes
 
