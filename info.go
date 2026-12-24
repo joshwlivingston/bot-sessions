@@ -208,7 +208,7 @@ func writeInfoHeader(w io.Writer, it ghcopy.Item) {
 		fmt.Fprintf(w, "ID: %s\n", it.ID)
 	}
 	if len(it.Labels) > 0 {
-		fmt.Fprintf(w, "Labels: %s\n", strings.Join(it.Labels, ", "))
+		fmt.Fprintf(w, "Labels: %s\n", strings.Join(ghcopy.SortedLabels(it.Labels), ", "))
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -25,7 +26,7 @@ var schema string
 
 // schemaVersion is the PRAGMA user_version that schema.sql writes. Raise it
 // with each change to schema.sql.
-const schemaVersion = 4
+const schemaVersion = 5
 
 // FileName is the database's file name.
 const FileName = "bot-sessions.db"
@@ -418,15 +419,31 @@ func saveItem(tx *sql.Tx, r Repo, it Item) error {
 	if _, err := tx.Exec("DELETE FROM gone WHERE host = ? AND repo = ? AND number = ?", r.Host, r.Name, it.Number); err != nil {
 		return err
 	}
-	labels, err := marshalLabels(it.Labels)
-	if err != nil {
-		return err
+	var labels, assignees, projects, autoMerge, requests, reviews string
+	var err error
+	for _, f := range []struct {
+		to *string
+		v  any
+	}{{&labels, it.Labels}, {&assignees, it.Assignees}, {&projects, it.Projects}, {&requests, it.ReviewRequests}, {&reviews, it.Reviews}} {
+		if *f.to, err = marshalList(f.v); err != nil {
+			return err
+		}
+	}
+	if it.AutoMerge != nil {
+		b, err := json.Marshal(it.AutoMerge)
+		if err != nil {
+			return err
+		}
+		autoMerge = string(b)
 	}
 	h := it.Head
-	if _, err := tx.Exec(`INSERT INTO items (host, repo, number, id, is_pr, state, title, body, labels, last_edited, timeline_updated, head_ref, head_repo, head_sha, base, mergeable)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	if _, err := tx.Exec(`INSERT INTO items (host, repo, number, id, is_pr, state, title, body, labels, last_edited, timeline_updated, head_ref, head_repo, head_sha, base, mergeable,
+		author, url, created, updated, milestone, comment_count, assignees, projects, is_draft, additions, deletions, auto_merge, review_requests, reviews)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.Host, r.Name, it.Number, it.ID, it.IsPR, it.State, it.Title, it.Body, labels, formatTime(it.LastEditedAt), formatTime(it.TimelineUpdatedAt),
-		h.Branch, h.Repo, h.SHA, h.Base, h.Mergeable); err != nil {
+		h.Branch, h.Repo, h.SHA, h.Base, h.Mergeable,
+		it.Author, it.URL, formatTime(&it.CreatedAt), formatTime(&it.UpdatedAt), it.Milestone, it.CommentCount, assignees, projects,
+		it.IsDraft, it.Additions, it.Deletions, autoMerge, requests, reviews); err != nil {
 		return err
 	}
 	refs := map[string][]Ref{"blocked_by": it.BlockedBy, "sub_issue": it.SubIssues, "closes": it.Closes}
@@ -463,8 +480,8 @@ func saveItem(tx *sql.Tx, r Repo, it Item) error {
 		}
 	}
 	for i, c := range h.Checks {
-		if _, err := tx.Exec("INSERT INTO checks (host, repo, number, position, name, workflow, started_at, status, conclusion, state, url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			r.Host, r.Name, it.Number, i, c.Name, c.Workflow, c.StartedAt, c.Status, c.Conclusion, c.State, c.URL); err != nil {
+		if _, err := tx.Exec("INSERT INTO checks (host, repo, number, position, name, workflow, event, started_at, completed_at, status, conclusion, state, url, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			r.Host, r.Name, it.Number, i, c.Name, c.Workflow, c.Event, c.StartedAt, c.CompletedAt, c.Status, c.Conclusion, c.State, c.URL, c.Description); err != nil {
 			return err
 		}
 	}

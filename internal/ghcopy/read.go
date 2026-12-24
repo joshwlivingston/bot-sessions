@@ -64,11 +64,13 @@ func (s snap) need(r Repo) error {
 }
 
 func (s snap) item(r Repo, n int) (it Item, ok bool, err error) {
-	var labels, lastEdited, timeline string
+	var labels, lastEdited, timeline, created, updated, assignees, projects, autoMerge, requests, reviews string
 	h := &it.Head
-	err = s.tx.QueryRow(`SELECT id, is_pr, state, title, body, labels, last_edited, timeline_updated, head_ref, head_repo, head_sha, base, mergeable
+	err = s.tx.QueryRow(`SELECT id, is_pr, state, title, body, labels, last_edited, timeline_updated, head_ref, head_repo, head_sha, base, mergeable,
+		author, url, created, updated, milestone, comment_count, assignees, projects, is_draft, additions, deletions, auto_merge, review_requests, reviews
 		FROM items WHERE host = ? AND repo = ? AND number = ?`, r.Host, r.Name, n).
-		Scan(&it.ID, &it.IsPR, &it.State, &it.Title, &it.Body, &labels, &lastEdited, &timeline, &h.Branch, &h.Repo, &h.SHA, &h.Base, &h.Mergeable)
+		Scan(&it.ID, &it.IsPR, &it.State, &it.Title, &it.Body, &labels, &lastEdited, &timeline, &h.Branch, &h.Repo, &h.SHA, &h.Base, &h.Mergeable,
+			&it.Author, &it.URL, &created, &updated, &it.Milestone, &it.CommentCount, &assignees, &projects, &it.IsDraft, &it.Additions, &it.Deletions, &autoMerge, &requests, &reviews)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Item{}, false, nil
 	}
@@ -79,7 +81,22 @@ func (s snap) item(r Repo, n int) (it Item, ok bool, err error) {
 	if it.Labels, err = unmarshalLabels(labels); err != nil {
 		return Item{}, false, err
 	}
+	for _, f := range []struct {
+		from string
+		to   any
+	}{{assignees, &it.Assignees}, {projects, &it.Projects}, {requests, &it.ReviewRequests}, {reviews, &it.Reviews}} {
+		if err := unmarshalList(f.from, f.to); err != nil {
+			return Item{}, false, err
+		}
+	}
+	if autoMerge != "" {
+		it.AutoMerge = &gh.AutoMerge{}
+		if err := json.Unmarshal([]byte(autoMerge), it.AutoMerge); err != nil {
+			return Item{}, false, err
+		}
+	}
 	it.LastEditedAt, it.TimelineUpdatedAt = timePtr(lastEdited), timePtr(timeline)
+	it.CreatedAt, it.UpdatedAt = parseTime(created), parseTime(updated)
 	if err := s.readRefs(r, &it); err != nil {
 		return Item{}, false, err
 	}
@@ -168,14 +185,14 @@ func (s snap) readChanges(r Repo, it *Item) error {
 }
 
 func (s snap) readChecks(r Repo, it *Item) error {
-	rows, err := s.tx.Query("SELECT name, workflow, started_at, status, conclusion, state, url FROM checks WHERE host = ? AND repo = ? AND number = ? ORDER BY position", r.Host, r.Name, it.Number)
+	rows, err := s.tx.Query("SELECT name, workflow, event, started_at, completed_at, status, conclusion, state, url, description FROM checks WHERE host = ? AND repo = ? AND number = ? ORDER BY position", r.Host, r.Name, it.Number)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var c gh.Check
-		if err := rows.Scan(&c.Name, &c.Workflow, &c.StartedAt, &c.Status, &c.Conclusion, &c.State, &c.URL); err != nil {
+		if err := rows.Scan(&c.Name, &c.Workflow, &c.Event, &c.StartedAt, &c.CompletedAt, &c.Status, &c.Conclusion, &c.State, &c.URL, &c.Description); err != nil {
 			return err
 		}
 		it.Head.Checks = append(it.Head.Checks, c)
@@ -327,10 +344,11 @@ func (s snap) openItems(r Repo) ([]Item, error) {
 	return items, rows.Err()
 }
 
-// issue is it's number, title and labels as a gh.Issue.
+// issue is it's number, title and labels as a gh.Issue, with the labels in
+// name order.
 func issue(it Item) gh.Issue {
 	is := gh.Issue{Number: it.Number, Title: it.Title}
-	for _, l := range it.Labels {
+	for _, l := range SortedLabels(it.Labels) {
 		is.Labels.Nodes = append(is.Labels.Nodes, struct {
 			Name string `json:"name"`
 		}{l})
@@ -614,12 +632,31 @@ func (s snap) refNumbers(r Repo, cond string) ([]int, error) {
 	return numbers, rows.Err()
 }
 
-func marshalLabels(labels []string) (string, error) {
-	if labels == nil {
-		labels = []string{}
+func marshalLabels(labels []string) (string, error) { return marshalList(labels) }
+
+// marshalList is the slice v as a JSON array, and [] for a nil slice.
+func marshalList(v any) (string, error) {
+	b, err := json.Marshal(v)
+	if string(b) == "null" {
+		return "[]", err
 	}
-	b, err := json.Marshal(labels)
 	return string(b), err
+}
+
+// unmarshalList reads the JSON array s into the slice that to points at,
+// and leaves it nil for an empty array.
+func unmarshalList(s string, to any) error {
+	if s == "[]" {
+		return nil
+	}
+	return json.Unmarshal([]byte(s), to)
+}
+
+// SortedLabels is labels sorted by name, without case.
+func SortedLabels(labels []string) []string {
+	return slices.SortedStableFunc(slices.Values(labels), func(a, b string) int {
+		return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+	})
 }
 
 func unmarshalLabels(s string) ([]string, error) {

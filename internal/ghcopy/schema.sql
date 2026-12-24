@@ -47,7 +47,12 @@ CREATE TABLE gone (
 );
 
 -- id is GitHub's numeric id for the item, as text because it passes 2^31.
--- labels is a JSON array of names. The head fields are a pull request's.
+-- labels and assignees are JSON arrays of names, in GitHub's order.
+-- projects is a JSON array of objects with a title and a status. The head
+-- fields, and the fields from is_draft on, are a pull request's.
+-- auto_merge is a JSON object, and '' while auto-merge is off.
+-- review_requests is a JSON array of names, and reviews a JSON array of
+-- objects with an author and a state.
 CREATE TABLE items (
 	host TEXT NOT NULL,
 	repo TEXT NOT NULL COLLATE NOCASE,
@@ -65,6 +70,20 @@ CREATE TABLE items (
 	head_sha TEXT NOT NULL,
 	base TEXT NOT NULL,
 	mergeable TEXT NOT NULL,
+	author TEXT NOT NULL,
+	url TEXT NOT NULL,
+	created TEXT NOT NULL,
+	updated TEXT NOT NULL,
+	milestone TEXT NOT NULL,
+	comment_count INTEGER NOT NULL,
+	assignees TEXT NOT NULL,
+	projects TEXT NOT NULL,
+	is_draft INTEGER NOT NULL,
+	additions INTEGER NOT NULL,
+	deletions INTEGER NOT NULL,
+	auto_merge TEXT NOT NULL,
+	review_requests TEXT NOT NULL,
+	reviews TEXT NOT NULL,
 	PRIMARY KEY (host, repo, number)
 );
 
@@ -117,11 +136,14 @@ CREATE TABLE checks (
 	position INTEGER NOT NULL,
 	name TEXT NOT NULL,
 	workflow TEXT NOT NULL,
+	event TEXT NOT NULL,
 	started_at TEXT NOT NULL,
+	completed_at TEXT NOT NULL,
 	status TEXT NOT NULL,
 	conclusion TEXT NOT NULL,
 	state TEXT NOT NULL,
 	url TEXT NOT NULL,
+	description TEXT NOT NULL,
 	PRIMARY KEY (host, repo, number, position)
 );
 
