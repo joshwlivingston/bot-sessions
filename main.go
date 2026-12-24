@@ -344,9 +344,12 @@ type env struct {
 	// localCopy opens the local copy for a remote's repository, as
 	// localCopy does. The caller closes it.
 	localCopy func(e *env, root, remote string) (*ghcopy.DB, ghcopy.Repo, error)
+	// restarted says that the process runs the installed bot-sessions in
+	// place of a background process that met a newer local copy.
+	restarted bool
 	// startRefresher starts the background refresh, and returns its process
 	// id and a time after it started.
-	startRefresher func(e *env) (pid int, started time.Time, err error)
+	startRefresher func(e *env, restarted bool) (pid int, started time.Time, err error)
 	// killProcess ends a process.
 	killProcess func(pid int) error
 	// refreshInterval is how long the background refresh waits between
@@ -392,6 +395,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		lookPath:           exec.LookPath,
 		ghShim:             defaultGhShim,
 		selfPath:           os.Executable,
+		restarted:          os.Getenv(restartedEnv) == "1",
 		pathBinaries:       binariesOnPath,
 		toolVersion:        defaultToolVersion,
 		ghAuth:             defaultGhAuth,

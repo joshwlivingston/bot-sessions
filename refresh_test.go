@@ -89,7 +89,7 @@ func TestRefreshStartsOneProcess(t *testing.T) {
 	stubEmptyGitHub(e)
 	starts := 0
 	var pid int
-	e.startRefresher = func(e *env) (int, time.Time, error) {
+	e.startRefresher = func(e *env, _ bool) (int, time.Time, error) {
 		starts++
 		pid = holdRefreshLock(t, e)
 		db := openTestCopy(t, e)
@@ -173,7 +173,7 @@ func TestLocalCopyFillsNewRepository(t *testing.T) {
 	if err := db.SetError(r, "HTTP 502"); err != nil {
 		t.Fatal(err)
 	}
-	e.startRefresher = func(*env) (int, time.Time, error) {
+	e.startRefresher = func(*env, bool) (int, time.Time, error) {
 		t.Error("started a second background refresh")
 		return 0, time.Time{}, errors.New("boom")
 	}
@@ -247,6 +247,111 @@ func TestRefreshLoopExitsWhenStopped(t *testing.T) {
 	}
 }
 
+// raiseCopyVersion sets e's copy to a schema version above the binary's, as
+// a newer bot-sessions leaves it, and returns the error that opening it
+// gives.
+func raiseCopyVersion(t *testing.T, e *env) *ghcopy.NewerError {
+	t.Helper()
+	path, err := e.copyPath(ghcopy.FileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("PRAGMA user_version = 99"); err != nil {
+		t.Fatal(err)
+	}
+	var ne *ghcopy.NewerError
+	if _, err := e.openCopy(); !errors.As(err, &ne) {
+		t.Fatalf("openCopy = %v, want a *NewerError", err)
+	}
+	return ne
+}
+
+// copyVersion is e's copy's schema version.
+func copyVersion(t *testing.T, e *env) int {
+	t.Helper()
+	path, err := e.copyPath(ghcopy.FileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var v int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestRefreshLoopRestartsForNewerCopy(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	stubEmptyGitHub(e)
+	var starts []bool
+	e.startRefresher = func(_ *env, restarted bool) (int, time.Time, error) {
+		starts = append(starts, restarted)
+		return 4321, time.Now(), nil
+	}
+	var ne *ghcopy.NewerError
+	// The copy turns newer while the loop waits, as a newer bot-sessions
+	// leaves it.
+	e.sleep = func(context.Context, time.Duration) bool {
+		ne = raiseCopyVersion(t, e)
+		return true
+	}
+	var stdout, stderr bytes.Buffer
+	if code := e.run([]string{"refresh", "--poll"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("refresh --poll: exit code = %d, stderr = %q", code, stderr.String())
+	}
+	for _, want := range []string{
+		"the local copy has schema version 99, and this bot-sessions has schema version " + strconv.Itoa(ne.Binary) + "; starting the installed bot-sessions in its place\n",
+		"started the background refresh as process 4321; this one exits\n",
+	} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("stdout = %q, want %q", stdout.String(), want)
+		}
+	}
+	if !reflect.DeepEqual(starts, []bool{true}) {
+		t.Errorf("starts = %v, want one restarted start", starts)
+	}
+	if running, err := e.refresherRunning(); err != nil || running {
+		t.Errorf("refresherRunning = %v, %v, want the lock free", running, err)
+	}
+	if v := copyVersion(t, e); v != 99 {
+		t.Errorf("copy's version = %d, want 99", v)
+	}
+}
+
+func TestRestartedRefreshLoopExitsForNewerCopy(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	e.restarted = true
+	starts := 0
+	e.startRefresher = func(*env, bool) (int, time.Time, error) {
+		starts++
+		return 4321, time.Now(), nil
+	}
+	openTestCopy(t, e)
+	ne := raiseCopyVersion(t, e)
+	var stdout, stderr bytes.Buffer
+	if code := e.run([]string{"refresh", "--poll"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("refresh --poll: exit code = %d, want 1", code)
+	}
+	if want := "bot-sessions refresh: " + ne.Error() + "\n"; !strings.Contains(stderr.String(), want) {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+	if starts != 0 {
+		t.Errorf("starts = %d, want 0", starts)
+	}
+}
+
 func TestRefreshLoopExitsWhenAnotherRuns(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
@@ -293,7 +398,7 @@ func TestRefreshSavesInterval(t *testing.T) {
 	e := testEnv(t, newRepo(t))
 	stubGhRepo(t, e)
 	stubEmptyGitHub(e)
-	e.startRefresher = func(*env) (int, time.Time, error) { return 4321, time.Now(), nil }
+	e.startRefresher = func(*env, bool) (int, time.Time, error) { return 4321, time.Now(), nil }
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"refresh", "--interval", "5m"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
@@ -486,7 +591,7 @@ func TestNumberedReadSkipsGoneNumber(t *testing.T) {
 func TestNumberedReadAnswersWhenGitHubFails(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	e.startRefresher = func(*env) (int, time.Time, error) { return 4321, time.Now(), nil }
+	e.startRefresher = func(*env, bool) (int, time.Time, error) { return 4321, time.Now(), nil }
 	stubGhRepo(t, e)
 	fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN"})
 	e.gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
@@ -509,7 +614,7 @@ func TestNumberedReadAnswersWhenGitHubFails(t *testing.T) {
 func TestNumberedReadFailsWhenSaveFails(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	e.startRefresher = func(*env) (int, time.Time, error) { return 4321, time.Now(), nil }
+	e.startRefresher = func(*env, bool) (int, time.Time, error) { return 4321, time.Now(), nil }
 	stubGhRepo(t, e)
 	fillCopy(t, e, ghcopy.Repo{Host: "github.com", Name: "o/r"}, ghcopy.Item{Number: 1, State: "OPEN"})
 	path, _ := e.copyPath(ghcopy.FileName)
