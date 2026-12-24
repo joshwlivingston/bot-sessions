@@ -1,0 +1,12 @@
+show a session in this terminal
+
+N is an issue number, and draft-N is a draft session's label, such as draft-1. Inside tmux, the terminal switches to the session. Elsewhere, attach shows the session until you detach. A session that failed to start shows its error. attach exits 1 when N lacks a running session. Run attach in a terminal, because it takes the terminal over.
+
+Usage:
+  bot-sessions attach N|draft-N
+
+Flags:
+  -h, --help   help for attach
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

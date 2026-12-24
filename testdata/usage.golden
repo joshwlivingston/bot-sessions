@@ -39,6 +39,7 @@ Usage:
 
 Available Commands:
   approve       approve the plan that each named issue's plan session showed last, or every plan session's plan with --all
+  attach        show a session in this terminal
   build         approve the plan and open the build session for each named issue, or for every plan session with --all
   completion    Generate the autocompletion script for the specified shell
   defaults      print the agent, model and effort that each step and reviewer uses, or set one

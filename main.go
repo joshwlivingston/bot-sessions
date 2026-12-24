@@ -547,6 +547,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 	root.InitDefaultHelpFlag()
 	root.AddCommand(
 		newApproveCmd(e),
+		newAttachCmd(e),
 		newBuildCmd(e),
 		newDefaultsCmd(e),
 		newDoctorCmd(e),
