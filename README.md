@@ -98,7 +98,7 @@ flowchart LR
 
 ### Create a new issue
 ```sh
-bot-sessions draft "bot-sessions status lists a merged PR under Reviewing"
+bot-sessions draft "Add a dark mode to the settings page"
 ```
 
 ### Work on an issue
