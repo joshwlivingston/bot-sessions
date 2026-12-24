@@ -344,28 +344,29 @@ func newUnplannedRepo(t *testing.T) string {
 
 func TestNextMissingSetup(t *testing.T) {
 	t.Parallel()
-	t.Run("no wt", func(t *testing.T) {
-		e := testEnv(t, newStartRepo(t))
-		argvs := fakeStart(t, e, "windows")
-		e.lookPath = func(file string) (string, error) {
-			if file == "wt" {
-				return "", errors.New("not found")
+	for system, fix := range map[string]string{
+		"windows": "winget install psmux",
+		"linux":   "https://github.com/tmux/tmux/wiki/Installing",
+		"darwin":  "brew install tmux",
+	} {
+		t.Run("no tmux on "+system, func(t *testing.T) {
+			e := testEnv(t, newStartRepo(t))
+			argvs := fakeStart(t, e, system)
+			e.lookPath = missingTool("tmux")
+			// The tools are checked before GitHub is asked about the numbers.
+			e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) {
+				t.Error("bot-sessions asked GitHub before it checked the tools")
+				return nil, nil
 			}
-			return file, nil
-		}
-		// The tools are checked before GitHub is asked about the numbers.
-		e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) {
-			t.Error("bot-sessions asked GitHub before it checked the tools")
-			return nil, nil
-		}
-		code, stdout, stderr := runNextCode(e, "12")
-		if want := "bot-sessions: wt is not installed; install it with: winget install --id Microsoft.WindowsTerminal -e\n"; code != 1 || stderr != want || stdout != "" {
-			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
-		}
-		if len(*argvs) != 0 {
-			t.Errorf("commands = %q, want none", *argvs)
-		}
-	})
+			code, stdout, stderr := runNextCode(e, "12")
+			if want := "bot-sessions: tmux is not installed; install it with: " + fix + "\n"; code != 1 || stderr != want || stdout != "" {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
+			}
+			if len(*argvs) != 0 {
+				t.Errorf("commands = %q, want none", *argvs)
+			}
+		})
+	}
 	t.Run("usage error before the tools", func(t *testing.T) {
 		e := testEnv(t, newStartRepo(t))
 		fakeStart(t, e, "windows")

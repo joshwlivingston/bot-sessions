@@ -24,7 +24,7 @@ func newRestartCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(restartSynopsis, "bot-sessions "),
 		Short:       summary,
 		Long:        summary + "\n\nThe new session starts a new conversation. Its tab closes the old session before the new session starts, so a session can restart itself. The worktree's branch, commits and uncommitted files stay as they are. To start an issue over from the default branch, run bot-sessions replan. A new build session starts without the pull request draft plans/N.pr.md, and writes its own. A session that already stopped restarts too.\n\n" + restartHelp + "\n\n" + autoHelp,
-		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "wt", "tmux")),
+		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "tmux")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runRestart(mode, reason, all, kinds, args, stdout, stderr)
 		}),

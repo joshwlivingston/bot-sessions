@@ -172,8 +172,8 @@ func TestToolVersionUsesAdapters(t *testing.T) {
 			t.Errorf("toolVersion(%s) = %+v, %v, want %q", name, info, err, want)
 		}
 	}
-	if _, err := e.toolVersion(e, "wt"); err == nil {
-		t.Error("toolVersion(wt) succeeded, want an error because wt has no version command")
+	if _, err := e.toolVersion(e, "taskkill"); err == nil {
+		t.Error("toolVersion(taskkill) succeeded, want an error because bot-sessions runs no version command for it")
 	}
 }
 

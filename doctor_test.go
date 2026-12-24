@@ -924,3 +924,22 @@ func TestDoctorDefaultsFiles(t *testing.T) {
 		}
 	})
 }
+
+func TestDoctorMissingMultiplexer(t *testing.T) {
+	t.Parallel()
+	for system, fix := range map[string]string{
+		"windows": "winget install psmux",
+		"linux":   "https://github.com/tmux/tmux/wiki/Installing",
+		"darwin":  "brew install tmux",
+	} {
+		t.Run(system, func(t *testing.T) {
+			e := testEnv(t, newRepo(t))
+			fakeStart(t, e, system)
+			e.lookPath = missingTool("tmux")
+			code, out, stderr := runDoctorCode(t, e)
+			if want := "fail tmux: tmux is not installed\n     -> " + fix + "\n"; code != 1 || !strings.Contains(out, want) {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and %q", code, out, stderr, want)
+			}
+		})
+	}
+}

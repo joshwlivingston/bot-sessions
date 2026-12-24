@@ -152,19 +152,15 @@ var tools = []tool{
 	// default agent is missing.
 	agentTool(claude.Claude{}),
 	{
-		// wt --version opens a window, so doctor doesn't run it.
-		name:   "wt",
-		fix:    map[string]string{"windows": "winget install --id Microsoft.WindowsTerminal -e"},
-		system: "windows",
-	},
-	{
+		// Each session runs in a tmux session. On Windows, psmux installs a
+		// tmux command.
 		name:        "tmux",
 		versionArgs: []string{"-V"},
 		fix: map[string]string{
-			"darwin": "brew install tmux",
-			"linux":  "https://github.com/tmux/tmux/wiki/Installing",
+			"windows": "winget install psmux",
+			"darwin":  "brew install tmux",
+			"linux":   "https://github.com/tmux/tmux/wiki/Installing",
 		},
-		system: "!windows",
 	},
 }
 

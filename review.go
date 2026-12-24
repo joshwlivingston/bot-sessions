@@ -25,7 +25,7 @@ func newReviewCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(reviewSynopsis, "bot-sessions "),
 		Short:       summary,
 		Long:        summary + "\n\n" + reviewHelp + " " + reviewInsideHelp + "\n\n" + autoHelp,
-		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "wt", "tmux")),
+		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "tmux")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runReview(all, kinds, args, stdout, stderr)
 		}),

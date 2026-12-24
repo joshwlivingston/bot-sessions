@@ -16,7 +16,7 @@ func newReplanCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(replanSynopsis, "bot-sessions "),
 		Short:       summary,
 		Long:        summary + "\n\nFor each issue, the command deletes plans/N.md and plans/N.json, recreates each worktree of the issue from the default branch, and discards the worktree's uncommitted files. Then it opens a plan session, which starts a new conversation with the reason in its first prompt. The new session's tab closes the old session before the new session starts, so a session can replan its own issue.\n\n" + selectionArgsHelp + " " + prClosesHelp,
-		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "wt", "tmux")),
+		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "tmux")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runReplan(reason, kinds, args, stdout, stderr)
 		}),
