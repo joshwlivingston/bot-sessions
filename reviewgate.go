@@ -358,34 +358,35 @@ func (e *env) prGateLines(dir string, issue int, head string) ([]string, error) 
 	if h.SHA != head {
 		return []string{fmt.Sprintf("PR #%d's head is %s, and HEAD is %s. Run `%s` with "+runTool+" to push HEAD. If `bot-sessions submit` fails, ask the maintainer with a question that keeps the turn going, as the shared rules define it.", pr, shortSHA(h.SHA), shortSHA(head), fix.submit)}, nil
 	}
-	repo := e.handoverRepo(root, remote)
+	info := fmt.Sprintf("bot-sessions -C %s info %d", shellQuote(root), pr)
 	var lines []string
 	running, failed := h.CI()
 	if len(running) > 0 {
-		lines = append(lines, fmt.Sprintf("CI checks on HEAD %s are still running: %s. Wait for them with `gh pr checks %d --repo %s --watch`.", shortSHA(head), gh.CheckNames(running), pr, repo))
+		lines = append(lines, fmt.Sprintf("CI checks on HEAD %s are still running: %s. Wait for them with `%s --watch`.", shortSHA(head), gh.CheckNames(running), info))
 	}
 	if len(failed) > 0 {
-		lines = append(lines, fmt.Sprintf("CI checks on HEAD %s failed: %s. %s Fix each failure in new commits, and after each commit review is closed, %s", shortSHA(head), gh.CheckNames(failed), readFailures(pr, failed, repo), fix.text()))
+		lines = append(lines, fmt.Sprintf("CI checks on HEAD %s failed: %s. %s Fix each failure in new commits, and after each commit review is closed, %s", shortSHA(head), gh.CheckNames(failed), readFailures(info, failed), fix.text()))
 	}
 	switch h.Mergeable {
 	case "MERGEABLE":
 	case "CONFLICTING":
 		lines = append(lines, fmt.Sprintf("PR #%d conflicts with %s. Run `git fetch %s` and `git merge %s/%s`, and resolve each conflict in the merge commit. After the commit review is closed, %s", pr, h.Base, remote, remote, h.Base, fix.text()))
 	default:
-		lines = append(lines, fmt.Sprintf("GitHub is still checking PR #%d for conflicts with %s. Wait a minute, then run `gh pr view %d --repo %s --json mergeable`.", pr, h.Base, pr, repo))
+		lines = append(lines, fmt.Sprintf("GitHub is still checking PR #%d for conflicts with %s. Wait a minute, then run `%s` and read its Mergeable line.", pr, h.Base, info))
 	}
 	return lines, nil
 }
 
-// readFailures names the command that prints each failed Actions run's log,
-// or the details page of a check outside Actions.
-func readFailures(pr int, failed []gh.Check, repo string) string {
+// readFailures names the info command that prints each failed Actions
+// run's log, and the details page of each failed check outside Actions.
+// info is the bot-sessions info command for the pull request.
+func readFailures(info string, failed []gh.Check) string {
 	var reads []string
 	seen := map[string]bool{}
 	for _, c := range failed {
 		read := c.URL
-		if id := c.RunID(); id != "" {
-			read = fmt.Sprintf("`gh run view %s --repo %s --log-failed`", id, repo)
+		if c.RunID() != "" {
+			read = "`" + info + " --log-failed`"
 		}
 		if read != "" && !seen[read] {
 			seen[read] = true
@@ -393,7 +394,7 @@ func readFailures(pr int, failed []gh.Check, repo string) string {
 		}
 	}
 	if len(reads) == 0 {
-		return fmt.Sprintf("Read the failures with `gh pr checks %d --repo %s`.", pr, repo)
+		return fmt.Sprintf("Read the failures with `%s`.", info)
 	}
 	return "Read each failure at " + strings.Join(reads, ", ") + "."
 }

@@ -432,20 +432,20 @@ func TestReviewGateBranchChecksPR(t *testing.T) {
 			reason: []string{"- PR #20's head is 0123abc, and HEAD is HEADSHA. Run `bot-sessions -C MAIN submit 14` with the run tool of the bot-sessions MCP server to push HEAD. If `bot-sessions submit` fails, ask the maintainer"}},
 		{name: "running", change: func(h *gh.Head) {
 			h.Checks = append(h.Checks, gh.Check{Name: "check (ubuntu-latest)", Status: "IN_PROGRESS"})
-		}, reason: []string{"- CI checks on HEAD HEADSHA are still running: check (ubuntu-latest). Wait for them with `gh pr checks 20 --repo <owner>/<repo> --watch`."}},
+		}, reason: []string{"- CI checks on HEAD HEADSHA are still running: check (ubuntu-latest). Wait for them with `bot-sessions -C MAIN info 20 --watch`."}},
 		{name: "failed", change: func(h *gh.Head) {
 			h.Checks = append(h.Checks, gh.Check{Name: "check (windows-latest)", Status: "COMPLETED", Conclusion: "FAILURE", URL: "https://github.com/o/r/actions/runs/77/job/8"})
 		}, reason: []string{
-			"- CI checks on HEAD HEADSHA failed: check (windows-latest). Read each failure at `gh run view 77 --repo <owner>/<repo> --log-failed`. Fix each failure in new commits, and after each commit review is closed, ",
+			"- CI checks on HEAD HEADSHA failed: check (windows-latest). Read each failure at `bot-sessions -C MAIN info 20 --log-failed`. Fix each failure in new commits, and after each commit review is closed, ",
 			"run `bot-sessions -C MAIN submit 14` with the run tool of the bot-sessions MCP server, then show `bot-sessions -C MAIN restart 14 --reason \"<what was fixed>\"`",
 		}},
 		{name: "failed outside Actions", change: func(h *gh.Head) {
 			h.Checks = append(h.Checks, gh.Check{Name: "ci/external", State: "ERROR"})
-		}, reason: []string{"- CI checks on HEAD HEADSHA failed: ci/external. Read the failures with `gh pr checks 20 --repo <owner>/<repo>`. Fix each failure"}},
+		}, reason: []string{"- CI checks on HEAD HEADSHA failed: ci/external. Read the failures with `bot-sessions -C MAIN info 20`. Fix each failure"}},
 		{name: "conflict", change: func(h *gh.Head) { h.Base, h.Mergeable = "dev", "CONFLICTING" },
 			reason: []string{"- PR #20 conflicts with dev. Run `git fetch origin` and `git merge origin/dev`, and resolve each conflict in the merge commit. After the commit review is closed, "}},
 		{name: "conflicts unknown", change: func(h *gh.Head) { h.Mergeable = "UNKNOWN" },
-			reason: []string{"- GitHub is still checking PR #20 for conflicts with main. Wait a minute, then run `gh pr view 20 --repo <owner>/<repo> --json mergeable`."}},
+			reason: []string{"- GitHub is still checking PR #20 for conflicts with main. Wait a minute, then run `bot-sessions -C MAIN info 20` and read its Mergeable line."}},
 		{name: "gh fails", err: errors.New("gh pr view: exit status 1"), stderr: "bot-sessions review-gate: PR #20: gh pr view: exit status 1\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

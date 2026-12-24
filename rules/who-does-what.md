@@ -8,18 +8,19 @@ Every `gh issue` and `gh pr` command names the repository with `--repo {upstream
 
 The agent writes issues and pull requests, and pushes with `bot-sessions submit N`. The maintainer merges, unless `merge` runs automatically.
 
-- The agent may run read-only commands, such as `gh issue view` and `gh api --method GET`, at any time. A `gh api` call with `-f` or `-F` and without a method is a POST.
+- The agent may run read-only commands, such as `bot-sessions info` and `bot-sessions search`, at any time. Both read the local copy of GitHub. A `gh api` call with `-f` or `-F` and without a method is a POST.
 - When Claude Code refuses a call because nobody answered its prompt, or because its auto permission mode blocked the call, name the command and the reason in chat. Then ask whether to run it with a [question that keeps the turn going](#questions-that-keep-the-turn-going), and wait for the answer. Don't rewrite the command to get around the block.
 - The agent may run `bot-sessions gh issue edit`, `bot-sessions gh issue comment`, `bot-sessions gh issue close`, `bot-sessions gh pr create`, `bot-sessions gh pr edit` and `bot-sessions gh pr comment` with the run tool, as [Drafts and writes](#drafts-and-writes) describes. In a session that `bot-sessions draft` opened, it may also run `bot-sessions issue` with the run tool. The run tool refuses `bot-sessions issue` in every other session.
     - Keep each body in a file outside the repository.
     - Show a comment's exact text first. Show a revised comment's diff too.
-    - After writing, read it back with `gh issue view` or `gh pr view` and report what it shows.
+    - After writing, read it back with `bot-sessions info <n>` and report what it shows.
 - The agent may set a blocker or a parent, move an issue to the top level, and reopen an issue, as [Drafts and writes](#drafts-and-writes) describes.
 - A build or review session runs `bot-sessions submit N` with the run tool, and the run tool's prompt is the approval. The command pushes issue N's branch to `{pushRemote}`, and opens or updates its pull request from `plans/N.pr.md` in the main worktree. When GitHub refuses the push, hand the maintainer the exact command. Push only with `bot-sessions submit N`, or when the maintainer asks.
 - The maintainer merges the pull request with `bot-sessions merge N` in a terminal, after both branch reviews are done and closed, the CI run on the PR's head passed, and the PR merges without conflicts. The command refuses a PR that fails any of these checks, and names the reason. Hand over the exact command. Ask what it printed. When the auto file that applies to #N lists `merge`, the review session runs `bot-sessions merge N` itself with the run tool after both branch reviews pass and are closed.
 - A handed-over command works from any folder and branch.
     - A git command names the worktree's full path with `-C` and names the branch, e.g. `git -C C:\projects\app\.bot-sessions\worktrees\x log --oneline {upstreamRemote}/{baseBranch}..feat/csv-export`.
-    - A gh command names the repository with `--repo`, and the PR or issue number when the command acts on one, e.g. `gh pr checks 12 --repo {upstreamRepo} --watch`.
+    - A gh command names the repository with `--repo`, and the PR or issue number when the command acts on one, e.g. `gh issue comment 12 --repo {upstreamRepo} --body-file c.md`.
+    - A bot-sessions command names the main worktree's full path with `-C`, e.g. `bot-sessions -C C:\projects\app info 12 --watch`.
 
 ### The run tool
 
@@ -58,4 +59,4 @@ A draft for a close names the issue and the reason. A draft for setting a blocke
 
 When the maintainer denies the prompt for `bot-sessions issue`, ask what to change with a [question that keeps the turn going](#questions-that-keep-the-turn-going). Then update the draft with their changes, and run `bot-sessions show` again.
 
-Run each GitHub write as `bot-sessions gh` followed by the gh command, with the run tool, one write per call. In a session, a plain `gh` write fails and names that command. Don't write to GitHub from a script. When a write fails, read the target back with `gh issue view` or `gh pr view`, and report what it shows.
+Run each GitHub write as `bot-sessions gh` followed by the gh command, with the run tool, one write per call. In a session, a plain `gh` write fails and names that command. Don't write to GitHub from a script. When a write fails, read the target back with `bot-sessions info <n>`, and report what it shows.
