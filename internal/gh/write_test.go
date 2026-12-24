@@ -99,6 +99,8 @@ func TestParseRead(t *testing.T) {
 		{"issue list 9", "", Read{}, false},
 		{"issue list --label bug", "", Read{}, false},
 		{"pr list --search x", "", Read{}, false},
+		{"pr checks 30", "", Read{Command: "pr checks", Arg: "30"}, true},
+		{"pr checks 30 --watch", "", Read{}, false},
 		{"issue comment 9 --body x", "", Read{}, false},
 		{"api repos/o/r/issues/9", "", Read{}, false},
 		{"search issues x", "", Read{}, false},

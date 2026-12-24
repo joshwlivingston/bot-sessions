@@ -37,6 +37,7 @@ var readForms = map[string]struct {
 }{
 	"issue view": {[]readFlag{repoFlag}, true},
 	"pr view":    {[]readFlag{repoFlag}, true},
+	"pr checks":  {[]readFlag{repoFlag}, true},
 	"issue list": {[]readFlag{repoFlag, stateFlag, limitFlag}, false},
 	"pr list":    {[]readFlag{repoFlag, stateFlag, limitFlag}, false},
 }

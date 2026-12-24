@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +60,8 @@ func (e *env) answerRead(args []string, stdout io.Writer) (code int, ok bool) {
 		ok = viewPR(&out, db, r, rd)
 	case "issue list", "pr list":
 		ok = listItems(&out, db, r, rd)
+	case "pr checks":
+		code, ok = prChecks(&out, db, r, rd)
 	}
 	if !ok {
 		return 0, false
@@ -263,4 +266,98 @@ func listItems(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) bool {
 		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", it.Number, title, head, prState(it), it.CreatedAt.Format(time.RFC3339))
 	}
 	return true
+}
+
+// prCheck is one check as gh pr checks reads it.
+type prCheck struct {
+	gh.Check
+	started, completed time.Time
+	bucket             string
+}
+
+// prChecks prints the checks on the head of the pull request that rd names
+// as gh pr checks prints them to a pipe, and returns gh's exit code: 1 when
+// a check failed, 8 when a check is pending, and 0 otherwise. A pull
+// request without checks goes to gh, which reports it.
+func prChecks(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) (int, bool) {
+	it, ok := findPR(db, r, rd.Arg)
+	if !ok || len(it.Head.Checks) == 0 {
+		return 0, false
+	}
+	var all []prCheck
+	for _, c := range it.Head.Checks {
+		pc := prCheck{Check: c}
+		pc.started, _ = time.Parse(time.RFC3339, c.StartedAt)
+		pc.completed, _ = time.Parse(time.RFC3339, c.CompletedAt)
+		all = append(all, pc)
+	}
+	// gh's eliminateDuplicates and printTable sort with sort.Slice. The same
+	// input order and the same less functions give the same order.
+	sort.Slice(all, func(i, j int) bool { return all[i].started.After(all[j].started) })
+	seen := map[string]bool{}
+	var checks []prCheck
+	failed, pending := 0, 0
+	for _, c := range all {
+		key := "context:" + c.Name
+		if c.State == "" {
+			key = c.Name + "/" + c.Workflow + "/" + c.Event
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		state := c.State
+		if state == "" {
+			state = c.Status
+			if c.Status == "COMPLETED" {
+				state = c.Conclusion
+			}
+		}
+		switch state {
+		case "SUCCESS":
+			c.bucket = "pass"
+		case "SKIPPED", "NEUTRAL":
+			c.bucket = "skipping"
+		case "ERROR", "FAILURE", "TIMED_OUT", "ACTION_REQUIRED":
+			c.bucket = "fail"
+			failed++
+		case "CANCELLED":
+			c.bucket = "cancel"
+		default:
+			c.bucket = "pending"
+			pending++
+		}
+		checks = append(checks, c)
+	}
+	sort.Slice(checks, func(i, j int) bool {
+		b0, b1 := checks[i].bucket, checks[j].bucket
+		if b0 == b1 {
+			if checks[i].Name == checks[j].Name {
+				return checks[i].URL < checks[j].URL
+			}
+			return checks[i].Name < checks[j].Name
+		}
+		// gh compares with success, a bucket that never occurs, so a
+		// pending check stays among the passing ones.
+		return b0 == "fail" || b0 == "pending" && b1 == "success"
+	})
+	for _, c := range checks {
+		bucket, elapsed := c.bucket, "0"
+		if bucket == "cancel" {
+			bucket = "fail"
+		}
+		if !c.started.IsZero() && !c.completed.IsZero() {
+			if d := c.completed.Sub(c.started); d > 0 {
+				elapsed = d.String()
+			}
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", c.Name, bucket, elapsed, c.URL, c.Description)
+	}
+	switch {
+	case failed > 0:
+		return 1, true
+	case pending > 0:
+		return 8, true
+	}
+	return 0, true
 }
