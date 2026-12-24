@@ -749,7 +749,7 @@ func (d *DB) Unread(r Repo) ([]int, error) {
 // likeEscape escapes LIKE's wildcards in s, for a pattern with ESCAPE '\'.
 var likeEscape = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-func (s snap) search(r Repo, keywords []string, state string, prs bool) ([]Item, error) {
+func (s snap) search(r Repo, keywords []string, state string, prs bool, noLabels []string) ([]Item, error) {
 	if err := s.need(r); err != nil {
 		return nil, err
 	}
@@ -766,6 +766,10 @@ func (s snap) search(r Repo, keywords []string, state string, prs bool) ([]Item,
 			WHERE c.host = items.host AND c.repo = items.repo AND c.number = items.number AND c.body LIKE ? ESCAPE '\'))`
 		pattern := "%" + likeEscape.Replace(k) + "%"
 		args = append(args, pattern, pattern, pattern)
+	}
+	for _, l := range noLabels {
+		query += " AND NOT EXISTS (SELECT 1 FROM json_each(items.labels) WHERE lower(value) = lower(?))"
+		args = append(args, l)
 	}
 	rows, err := s.tx.Query(query+" ORDER BY number DESC", args...)
 	if err != nil {
@@ -789,7 +793,8 @@ func (s snap) search(r Repo, keywords []string, state string, prs bool) ([]Item,
 
 // Search lists r's issues, or its pull requests with prs, newest first, in
 // state: open, closed or all. Each keyword appears, ignoring case, in the
-// title, the body or a comment of each item listed.
-func (d *DB) Search(r Repo, keywords []string, state string, prs bool) ([]Item, error) {
-	return view(d, func(s snap) ([]Item, error) { return s.search(r, keywords, state, prs) })
+// title, the body or a comment of each item listed. Each item listed lacks
+// every label in noLabels, ignoring case.
+func (d *DB) Search(r Repo, keywords []string, state string, prs bool, noLabels []string) ([]Item, error) {
+	return view(d, func(s snap) ([]Item, error) { return s.search(r, keywords, state, prs, noLabels) })
 }

@@ -35,6 +35,12 @@ func newInfoCmd(e *env) *cobra.Command {
 
 const infoUsage = "bot-sessions info [--log-failed] [--watch] N"
 
+// infoCommand is the command line that prints pull request pr, for the main
+// worktree root.
+func infoCommand(root string, pr int) string {
+	return fmt.Sprintf("bot-sessions -C %s info %d", shellQuote(root), pr)
+}
+
 const infoHelp = `N is an issue or pull request number in this repository.
 
 For an issue, info prints its title, state, numeric id, labels, parent, blockers and sub-issues with their states, its body, and its comments. For a pull request, info prints its title, state, numeric id, labels, head branch and commit, base branch, whether it merges without conflicts, the issues that it closes with their states, its body, its comments, each CI check on its head, and a line that says whether CI on the head passed, failed, is running, or has no checks.

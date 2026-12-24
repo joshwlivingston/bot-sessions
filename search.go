@@ -25,20 +25,22 @@ func newSearchCmd(e *env) *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVarP(&opts.state, "state", "s", "all", "list items in this state: open, closed or all")
 	flags.BoolVar(&opts.prs, "prs", false, "list pull requests instead of issues")
+	flags.StringArrayVar(&opts.noLabels, "no-label", nil, "leave out items with this label, ignoring case; repeat it for more")
 	return cmd
 }
 
-const searchUsage = "bot-sessions search [--state open|closed|all] [--prs] [KEYWORD...]"
+const searchUsage = "bot-sessions search [--state open|closed|all] [--prs] [--no-label LABEL]... [KEYWORD...]"
 
-const searchHelp = `search lists this repository's issues, or its pull requests with --prs, newest first. Each KEYWORD must appear, ignoring case, in an item's title, body or one of its comments. Without KEYWORD, search lists every item in the state.
+const searchHelp = `search lists this repository's issues, or its pull requests with --prs, newest first. Each KEYWORD must appear, ignoring case, in an item's title, body or one of its comments. Without KEYWORD, search lists every item in the state. With --no-label, search leaves out each item that has LABEL, ignoring case.
 
 Each issue gets one line with its number, state and title, and then a line each for its parent, its blockers and its sub-issues, with their states. Each pull request gets one line with its number, state and title, and then a line for the issues that it closes.
 
 search reads only the local copy of GitHub and the files in the clone, and starts no other program. The background refresh reads GitHub. search exits 2 on a usage error.`
 
 type searchOptions struct {
-	state string
-	prs   bool
+	state    string
+	prs      bool
+	noLabels []string
 }
 
 func (e *env) runSearch(opts searchOptions, args []string, stdout, stderr io.Writer) int {
@@ -59,7 +61,7 @@ func (e *env) runSearch(opts searchOptions, args []string, stdout, stderr io.Wri
 		items []ghcopy.Item
 	}
 	f, err := withCopy(e, root, e.upstreamRemote(root), func(db *ghcopy.DB, r ghcopy.Repo) (found, error) {
-		items, err := db.Search(r, args, opts.state, opts.prs)
+		items, err := db.Search(r, args, opts.state, opts.prs, opts.noLabels)
 		return found{r.Name, items}, err
 	})
 	if err != nil {
