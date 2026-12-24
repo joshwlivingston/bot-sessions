@@ -2,6 +2,7 @@ package ghcopy
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -373,6 +374,37 @@ func TestOldVersionEmptiesTables(t *testing.T) {
 	}
 	if repos, err := d.Repos(); err != nil || len(repos) != 0 {
 		t.Errorf("Repos after an old version = %v, %v, want none", repos, err)
+	}
+}
+
+func TestNewerVersionLeavesTables(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), FileName)
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	save(t, d, app, Item{Number: 1, State: "OPEN"})
+	if _, err := d.db.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion+1)); err != nil {
+		t.Fatal(err)
+	}
+
+	want := fmt.Sprintf("the local copy has schema version %d, and this bot-sessions has schema version %d; restart the process that runs the older bot-sessions", schemaVersion+1, schemaVersion)
+	if _, err := Open(path); err == nil || err.Error() != path+": "+want {
+		t.Fatalf("Open = %v, want %q", err, path+": "+want)
+	} else if ne := (*NewerError)(nil); !errors.As(err, &ne) || ne.Copy != schemaVersion+1 || ne.Binary != schemaVersion {
+		t.Errorf("Open's error = %#v, want a *NewerError with both versions", err)
+	}
+	if err := d.CheckVersion(); err == nil || err.Error() != want {
+		t.Errorf("CheckVersion = %v, want %q", err, want)
+	}
+	if _, ok, err := d.Item(app, 1); err != nil || !ok {
+		t.Errorf("Item after a newer version = %v, %v, want kept", ok, err)
+	}
+	var v int
+	if err := d.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != schemaVersion+1 {
+		t.Errorf("user_version = %d, %v, want %d", v, err, schemaVersion+1)
 	}
 }
 
