@@ -632,8 +632,6 @@ func (s snap) refNumbers(r Repo, cond string) ([]int, error) {
 	return numbers, rows.Err()
 }
 
-func marshalLabels(labels []string) (string, error) { return marshalList(labels) }
-
 // marshalList is the slice v as a JSON array, and [] for a nil slice.
 func marshalList(v any) (string, error) {
 	b, err := json.Marshal(v)
