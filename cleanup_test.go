@@ -401,6 +401,26 @@ func TestEndSessionInterruptsClaudeCodeThroughTheMultiplexer(t *testing.T) {
 	}
 }
 
+func TestEndAgentInterruptsOnTheWrappersConsole(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Claude Code gets Ctrl+C before it ends only on Windows")
+	}
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	e.goos = "windows"
+	e.killWait = 100 * time.Millisecond
+	fake := &endingRunner{session: runner.Info{Name: "app#14", Options: map[string]string{"worktree": "/w/14"}}}
+	e.newRunner = func(*env) runner.Runner { return fake }
+	// The wrapper shares Claude Code's console on a hand-off, and ignores
+	// the Ctrl+C.
+	e.sharesConsole = func(int) bool { return true }
+	agent := startSleeper(t)
+	rec := session.Session{AgentPID: agent.pid, Started: agent.started, Worktree: "/w/14"}
+	if err := e.endAgent(rec); err != nil || !slices.Equal(fake.interrupted, []string{fmt.Sprintf("app#14 %d", agent.pid)}) {
+		t.Errorf("endAgent = %v and interrupted %q, want Ctrl+C to app#14 for %d", err, fake.interrupted, agent.pid)
+	}
+}
+
 func TestEndSessionSendsNoCtrlCOnLinux(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())

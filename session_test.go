@@ -1149,7 +1149,6 @@ func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {
 			}
 			e, wt := startedSession(t)
 			e.selfPath = func() (string, error) { return os.Args[0], nil }
-			// Ctrl+C on the test's console would reach go test too.
 			began := time.Now()
 			code, _, stderr := runAgentSession(t, e, wt, tc.helper, tc.program, tc.args...)
 			if code != 0 || stderr != "" {
