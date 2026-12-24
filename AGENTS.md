@@ -38,7 +38,7 @@ Commands live in `package main`. Code that wraps one external program or forms i
 
 ### README
 
-The README shows the workflow as a Mermaid diagram before the first step section. Each step of the workflow gets a section in the README with one code block, one command and at most one sentence. Flags and command details stay in `bot-sessions <command> -h`. The README stays under 100 lines, leaving out the Supported agents table.
+The README shows the workflow as a Mermaid diagram before the Install section. After Install and Supported agents, the README has one command section each for `bot-sessions setup`, `bot-sessions doctor`, `bot-sessions draft` and `bot-sessions N`, in that order, and no other sections. Each command section has its own heading, one code block with its command, and at most one sentence. Flags and command details stay in `bot-sessions <command> -h`. README.md has at most 70 lines, leaving out the Mermaid block with its fences and the Supported agents table.
 
 ### Cutting a release
 
