@@ -17,7 +17,7 @@ func TestAttach(t *testing.T) {
 	addRecord(t, e, session.Session{Name: "app#14", Issue: 14, Mode: "build", Worktree: dir + "/issue-14", Error: "boom"})
 	for _, tc := range []struct {
 		label, stderr, call string
-		code               int
+		code                int
 	}{
 		{"12", "", "attach app#12", 0},
 		{"draft-1", "", "attach app#draft-1", 0},
