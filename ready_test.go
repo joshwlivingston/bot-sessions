@@ -68,6 +68,22 @@ func TestReadyFailedEditContinues(t *testing.T) {
 	}
 }
 
+func TestReadyLabelFailureEditsNothing(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, fail, stderr string }{
+		{"list", readyList, "bot-sessions ready: gh label list: gh: HTTP 502\n"},
+		{"create", readyCreate, "bot-sessions ready: gh label create: gh: HTTP 502\n"},
+	} {
+		code, stdout, stderr, calls := runReadyArgs(t, nil, map[string]string{tt.fail: "gh: HTTP 502"}, "12")
+		if code != 1 || stdout != "" || stderr != tt.stderr {
+			t.Errorf("%s: exit code = %d, stdout = %q, stderr = %q, want 1, nothing and %q", tt.name, code, stdout, stderr, tt.stderr)
+		}
+		if last := calls[len(calls)-1]; last != tt.fail {
+			t.Errorf("%s: last call = %q, want %q", tt.name, last, tt.fail)
+		}
+	}
+}
+
 func TestReadyRefusesBadArguments(t *testing.T) {
 	t.Parallel()
 	for _, args := range [][]string{nil, {"abc"}, {"12", "0"}} {
