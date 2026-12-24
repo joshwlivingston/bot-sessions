@@ -139,7 +139,7 @@ This command shows issue N's session in your terminal.
 bot-sessions resume N
 ```
 
-This command continues issue N's latest session and its conversation, after bot-sessions end N or a restart of your machine.
+This command continues issue N's latest session and its conversation, after `bot-sessions end N` or a restart of your machine.
 
 ## Prompts in a session
 
