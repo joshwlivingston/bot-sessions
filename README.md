@@ -115,10 +115,27 @@ Each session runs in tmux. On Windows, install [psmux](https://github.com/psmux/
 | Claude Code | 2.1.332 | [Setup page](https://code.claude.com/docs/en/setup) | `bot-sessions setup` |
 | Codex CLI | 0.176.0 | [CLI page](https://developers.openai.com/codex/cli/) | `bot-sessions setup --agent codex` |
 
+
 ## Get started
 ```sh
 bot-sessions setup
 ```
+
+This command opens a session that checks this repository before it adopts bot-sessions.
+
+## Check your tools
+```sh
+bot-sessions doctor
+```
+
+This command checks the tools that bot-sessions needs, and names how to fix each one.
+
+## Draft an issue
+```sh
+bot-sessions draft "<finding>"
+```
+
+This command opens a session that drafts an issue from your message and files it.
 
 ## Run the next step
 ```sh
@@ -126,19 +143,3 @@ bot-sessions N
 ```
 
 This command runs whichever of plan, build, review, merge and end comes next for issue N.
-
-## Watch a session
-```sh
-bot-sessions attach N
-```
-
-This command shows issue N's session in your terminal.
-
-## Prompts in a session
-
-A Claude Code session that bot-sessions starts can ask you for a decision in four ways:
-
-- The run tool asks before a bot-sessions command runs. You answer in the Claude app.
-- The agent asks a question with `AskUserQuestion`. You answer in the Claude app.
-- Claude Code's auto permission mode blocks a call. The agent names the command and the reason in chat, and you answer its question in the Claude app.
-- A prompt shows only in the session's terminal, which `bot-sessions attach N` shows. Claude Code refuses the call after its countdown, and the agent asks you in the Claude app.
