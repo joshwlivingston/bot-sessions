@@ -138,6 +138,10 @@ func (e *env) addResumeWorktree(root string, n int, c conversation) error {
 		if !holds(ref) {
 			return fmt.Errorf("#%d's branch %s with commit %s is gone locally and on %s", n, c.Branch, c.Commit, remote)
 		}
+		// git worktree add -b refuses a branch that exists.
+		if e.git.Cmd(root, "rev-parse", "--verify", "-q", "refs/heads/"+c.Branch).Run() == nil {
+			return fmt.Errorf("#%d's local branch %s lacks commit %s, which %s/%s holds; delete or reset the local branch, then run %s", n, c.Branch, c.Commit, remote, c.Branch, e.selfCommand("resume", strconv.Itoa(n)))
+		}
 		add = []string{"-b", c.Branch, c.Worktree, remote + "/" + c.Branch}
 	}
 	// The worktree is added under the lock, so a start for the same issue

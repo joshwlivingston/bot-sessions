@@ -167,3 +167,17 @@ func TestResumeRefusesARunningSession(t *testing.T) {
 		t.Errorf("tabs = %q, want none", *argvs)
 	}
 }
+
+func TestResumeNamesALocalBranchThatLacksTheCommit(t *testing.T) {
+	e, dir, wt, head, argvs := resumeRepo(t, "feat/x")
+	mustGit(t, wt, "push", "-q", "origin", "feat/x")
+	mustGit(t, dir, "worktree", "remove", "--force", wt)
+	mustGit(t, dir, "branch", "-f", "feat/x", "refs/remotes/origin/main")
+	code, _, stderr := runResumeCode(e, "14")
+	if want := "bot-sessions resume: #14's local branch feat/x lacks commit " + head + ", which origin/feat/x holds; delete or reset the local branch, then run bot-sessions resume 14\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("tabs = %q, want none", *argvs)
+	}
+}
