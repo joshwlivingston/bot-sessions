@@ -281,7 +281,10 @@ func TestGhIssueViewFromCopy(t *testing.T) {
 	if len(*calls) != 0 {
 		t.Errorf("gh got %q, want no gh run", *calls)
 	}
-	for _, line := range []string{"issue view 9 --json title", "issue view 9 --jq .title", "issue view 9 --web", "issue view 99", "issue view 30", "issue view 9 --repo o/other", "terminal"} {
+	if err := openTestCopy(t, e).Save(ghcopy.Repo{Host: "github.com", Name: "o/lib"}, []ghcopy.Item{{Number: 40, State: "OPEN", Title: "referenced"}}, nil, &ghcopy.Refresh{At: infoAt(9, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"issue view 9 --json title", "issue view 9 --jq .title", "issue view 9 --web", "issue view 99", "issue view 30", "issue view 9 --repo o/other", "issue view 40 --repo o/lib", "terminal"} {
 		*calls = nil
 		args := line
 		if line == "terminal" {
