@@ -520,7 +520,7 @@ func (e *env) endAgentWith(rec session.Session, skipShared bool) error {
 	r := e.newRunner(e)
 	a := agentOrDefault(agentList(e.claude), recordedAgent(rec.Agent))
 	p := agent.Process{PID: rec.AgentPID, Started: rec.Started, KillWait: e.killWait, End: r.End}
-	if e.goos == "windows" && a.Interruptible() && !(skipShared && e.sharesConsole(rec.AgentPID)) {
+	if e.goos == "windows" && a.Interruptible() && (!skipShared || !e.sharesConsole(rec.AgentPID)) {
 		if rec.Name != "" {
 			p.Interrupt = func(pid int) error { return r.Interrupt(rec.Name, pid, rec.Started) }
 		}
