@@ -849,3 +849,27 @@ func TestPruneKeepsSessionForIssue(t *testing.T) {
 		t.Error("the session for #14 was ended")
 	}
 }
+
+func TestEndKeepsAnEndedWorktreeThatAProgramUses(t *testing.T) {
+	t.Parallel()
+	e, wt := startedSession(t)
+	setPRs(t, e, nil, nil)
+	// The session's multiplexer session ends without bot-sessions.
+	if err := fakeRunnerOf(t, e).update(func([]runner.Info) []runner.Info { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	plain := helperCommand("sleep")
+	plain.Dir = wt
+	if err := plain.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = plain.Process.Kill(); _ = plain.Wait() })
+	waitForProcessIn(t, e, wt, plain.Process.Pid)
+	code, _, stderr := runEndCode(t, e, "14")
+	if want := wt + " stays, because other programs work in it"; code != 1 || !strings.Contains(stderr, want) {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("%s went while a program worked in it: %v", wt, err)
+	}
+}

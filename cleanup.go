@@ -167,7 +167,7 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 // removeEnded removes the worktree of an ended session, which lacks a
 // record. As closeSession does, it waits for the worktree's reviews, asks
 // before removing uncommitted or unpushed work, and refuses while other
-// programs work in the worktree. It decides under the lock, and leaves a
+// programs work in the worktree. It decides under the lock, and keeps a
 // worktree that has gained a record, such as a new session's.
 func (e *env) removeEnded(root, worktree string, confirm func(string) bool, stdout io.Writer) error {
 	if err := e.awaitReviews(root, worktree, stdout); err != nil {
@@ -185,24 +185,31 @@ func (e *env) removeEnded(root, worktree string, confirm func(string) bool, stdo
 		}
 		args = append(args, "--force")
 	}
-	removed := false
+	used := false
 	err = e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, worktree) }) {
+			used = true
 			return records, nil
 		}
 		if others := e.remainingProcesses(session.Session{Worktree: worktree}); len(others) > 0 {
 			return nil, fmt.Errorf("%s stays, because other programs work in it: %s; %s, then run the command again", worktree, describeProcesses(others), stopHint(root, others))
 		}
-		if out, err := e.git.Cmd(root, append(args, worktree)...).CombinedOutput(); err != nil {
-			return nil, fmt.Errorf("git worktree remove %s: %v: %s", worktree, err, strings.TrimSpace(string(out)))
-		}
-		removed = true
 		return records, nil
 	})
-	if removed {
-		fmt.Fprintf(stdout, "removed %s\n", worktree)
+	switch {
+	case err != nil:
+		return err
+	case used:
+		fmt.Fprintf(stdout, "kept %s, which a new session now uses\n", worktree)
+		return nil
 	}
-	return err
+	// git can take seconds to remove a large worktree, so it runs after the
+	// lock's release.
+	if out, err := e.git.Cmd(root, append(args, worktree)...).CombinedOutput(); err != nil {
+		return fmt.Errorf("git worktree remove %s: %v: %s", worktree, err, strings.TrimSpace(string(out)))
+	}
+	fmt.Fprintf(stdout, "removed %s\n", worktree)
+	return nil
 }
 
 // handOver ends a running session and keeps its worktree, so another
