@@ -246,9 +246,9 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 				if !loaded {
 					records, loadErr = e.loadSessions()
 					loaded = true
-					closeErrs = append(closeErrs, loadErr)
 				}
-				// Only a worktree known to lack a record goes.
+				// Only a worktree known to lack a record goes. The wait
+				// already reports a failed read.
 				if loadErr == nil && !slices.ContainsFunc(records, func(rec session.Session) bool { return e.samePath(rec.Worktree, s.Worktree) }) {
 					if rerr := e.removeUnstarted(root, s.Worktree, stdout); rerr != nil {
 						closeErrs = append(closeErrs, rerr)
