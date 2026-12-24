@@ -41,7 +41,7 @@ type fakeRunner struct {
 	killWait func() time.Duration
 	// listErr, when set, is the error of every List.
 	listErr error
-	mu       sync.Mutex
+	mu      sync.Mutex
 	// calls records the Interrupt, Kill and Attach calls, such as
 	// "kill app#12".
 	calls []string
