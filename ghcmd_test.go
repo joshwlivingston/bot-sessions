@@ -231,6 +231,8 @@ func fillViewCopy(t *testing.T, e *env) {
 			Reviews:        []gh.Review{{Author: "eve", State: "COMMENTED"}, {Author: "ann", State: "COMMENTED"}, {Author: "eve", State: "APPROVED"}, {State: "COMMENTED"}, {Author: "fay", State: "PENDING"}},
 			Head:           gh.Head{Branch: "feat/draft", Repo: "me/r", Base: "main"}},
 		ghcopy.Item{Number: 29, IsPR: true, State: "CLOSED", Title: "Old nine", CreatedAt: infoAt(2, 0), Head: gh.Head{Branch: "feat/nine", Repo: "o/r", Base: "main"}},
+		ghcopy.Item{Number: 26, IsPR: true, State: "OPEN", Title: "Older open", CreatedAt: infoAt(0, 1), Head: gh.Head{Branch: "feat/reopened", Repo: "o/r"}},
+		ghcopy.Item{Number: 27, IsPR: true, State: "CLOSED", Title: "Newer closed", CreatedAt: infoAt(0, 2), Head: gh.Head{Branch: "feat/reopened", Repo: "o/r"}},
 	)
 }
 
@@ -283,14 +285,12 @@ func TestGhPRViewFromCopy(t *testing.T) {
 	t.Parallel()
 	e, _ := viewEnv(t)
 	fillViewCopy(t, e)
-	mustGit(t, e.dir, "switch", "-q", "-c", "feat/nine")
 	calls := stubGhCommand(e, "from gh", false)
 	for line, golden := range map[string]string{
 		"pr view 30":                             "gh-pr-view",
 		"pr view #30":                            "gh-pr-view",
 		"pr view https://github.com/o/r/pull/30": "gh-pr-view",
 		"pr view feat/nine":                      "gh-pr-view",
-		"pr view":                                "gh-pr-view",
 		"pr view 31":                             "gh-pr-view-draft",
 		"pr view me:feat/draft":                  "gh-pr-view-draft",
 	} {
@@ -303,7 +303,7 @@ func TestGhPRViewFromCopy(t *testing.T) {
 	if len(*calls) != 0 {
 		t.Errorf("gh got %q, want no gh run", *calls)
 	}
-	for _, line := range []string{"pr view 9", "pr view feat/draft", "pr view feat/none", "pr view 30 --json title", "pr view 30 --comments"} {
+	for _, line := range []string{"pr view", "pr view 9", "pr view feat/draft", "pr view feat/none", "pr view feat/reopened", "pr view 30 --json title", "pr view 30 --comments"} {
 		*calls = nil
 		assertGhAnswers(t, e, calls, line, line)
 	}

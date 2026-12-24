@@ -56,7 +56,7 @@ func (e *env) answerRead(args []string, stdout io.Writer) (code int, ok bool) {
 	case "issue view":
 		ok = viewIssue(&out, db, r, rd)
 	case "pr view":
-		ok = e.viewPR(&out, db, r, rd)
+		ok = viewPR(&out, db, r, rd)
 	case "issue list", "pr list":
 		ok = listItems(&out, db, r, rd)
 	}
@@ -94,8 +94,8 @@ func viewIssue(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) bool {
 
 // viewPR prints the pull request that rd names as printRawPrPreview in gh's
 // pr view prints it.
-func (e *env) viewPR(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) bool {
-	it, ok := e.findPR(db, r, rd.Arg)
+func viewPR(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) bool {
+	it, ok := findPR(db, r, rd.Arg)
 	if !ok {
 		return false
 	}
@@ -123,73 +123,34 @@ func (e *env) viewPR(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) bool
 }
 
 // findPR finds the pull request that arg names in r, as gh's pr view finds
-// it: a number, a branch in r, OWNER:BRANCH for a branch in OWNER's fork, or
-// "" for the current branch's pull request. A branch names its newest open
-// pull request. ok is false when the copy can't tell which one gh finds.
-func (e *env) findPR(db *ghcopy.DB, r ghcopy.Repo, arg string) (ghcopy.Item, bool) {
-	if isDigits(arg) {
+// it: a number, a branch in r, or OWNER:BRANCH for a branch in OWNER's
+// fork. A branch names its newest pull request in any state. ok is false
+// when that one is closed, because gh then also checks whether the branch
+// is the default branch, which the copy lacks.
+func findPR(db *ghcopy.DB, r ghcopy.Repo, arg string) (ghcopy.Item, bool) {
+	if gh.IsNumber(arg) {
 		n, _ := strconv.Atoi(arg)
 		it, ok, err := db.Item(r, n)
 		return it, err == nil && ok && it.IsPR
 	}
 	owner, branch, qualified := strings.Cut(arg, ":")
 	if !qualified {
-		owner, branch = "", arg
-	}
-	if arg == "" {
-		var ok bool
-		if branch, ok = e.currentPRBranch(); !ok {
-			return ghcopy.Item{}, false
-		}
-		if n, isPR := strings.CutPrefix(branch, "#"); isPR {
-			return e.findPR(db, r, n)
-		}
+		branch = arg
 	}
 	prs, err := db.BranchPullRequests(r, branch)
 	if err != nil {
 		return ghcopy.Item{}, false
 	}
-	var open []ghcopy.Item
 	for _, it := range prs {
 		headOwner, _, _ := strings.Cut(it.Head.Repo, "/")
-		switch {
-		case it.State != "OPEN":
-		case qualified && !strings.EqualFold(headOwner, owner):
-		case !qualified && arg != "" && !strings.EqualFold(it.Head.Repo, r.Name):
-		default:
-			open = append(open, it)
+		if qualified && strings.EqualFold(headOwner, owner) || !qualified && strings.EqualFold(it.Head.Repo, r.Name) {
+			return it, it.State == "OPEN"
 		}
 	}
-	// gh resolves the current branch's head repository from git's config,
-	// so the copy answers only when one open pull request has the branch.
-	if len(open) == 0 || arg == "" && len(open) > 1 {
-		return ghcopy.Item{}, false
-	}
-	return open[0], true
+	return ghcopy.Item{}, false
 }
 
-// currentPRBranch names the current branch's head branch on GitHub, from
-// branch.NAME.merge when it is set, or #N when the branch tracks a pull
-// request's head ref.
-func (e *env) currentPRBranch() (string, bool) {
-	branch, err := e.git.Output(e.dir, "symbolic-ref", "--quiet", "--short", "HEAD")
-	if err != nil || branch == "" {
-		return "", false
-	}
-	merge, _ := e.git.Output(e.dir, "config", "branch."+branch+".merge")
-	if m := pullHead.FindStringSubmatch(merge); m != nil {
-		return "#" + m[1], true
-	}
-	if head, ok := strings.CutPrefix(merge, "refs/heads/"); ok {
-		return head, true
-	}
-	return branch, true
-}
-
-var (
-	pullHead = regexp.MustCompile(`^refs/pull/(\d+)/head$`)
-	spaces   = regexp.MustCompile(`\s+`)
-)
+var spaces = regexp.MustCompile(`\s+`)
 
 // prState is the pull request's state, or DRAFT for an open draft, as gh's
 // PrStateWithDraft names it.
@@ -198,10 +159,6 @@ func prState(it ghcopy.Item) string {
 		return "DRAFT"
 	}
 	return it.State
-}
-
-func isDigits(s string) bool {
-	return s != "" && strings.Trim(s, "0123456789") == ""
 }
 
 // reviewerList names each reviewer with the state of their latest review,

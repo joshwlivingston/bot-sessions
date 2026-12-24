@@ -89,7 +89,7 @@ func TestParseRead(t *testing.T) {
 		{"issue view", "", Read{}, false},
 		{"issue view 9 10", "", Read{}, false},
 		{"issue view feat/x", "", Read{}, false},
-		{"pr view", "", Read{Command: "pr view"}, true},
+		{"pr view", "", Read{}, false},
 		{"pr view feat/x", "", Read{Command: "pr view", Arg: "feat/x"}, true},
 		{"pr view https://github.com/o/r/pull/30", "", Read{Command: "pr view", Repo: "github.com/o/r", Arg: "30"}, true},
 		{"pr view 30 --web", "", Read{}, false},

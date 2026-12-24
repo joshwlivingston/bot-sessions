@@ -41,9 +41,6 @@ var readForms = map[string]struct {
 	"pr list":    {[]readFlag{repoFlag, stateFlag, limitFlag}, false},
 }
 
-// optionalArg lists the reads whose argument may be left out.
-var optionalArg = map[string]bool{"pr view": true}
-
 // ParseRead names the read in args, a gh command line without gh, that the
 // local copy answers. envRepo is GH_REPO's value. It reports false for any
 // other command line, such as a write, a read with --json, --jq, --web or
@@ -91,7 +88,7 @@ func ParseRead(args []string, envRepo string) (Read, bool) {
 	if repos := r.Flags["--repo"]; len(repos) > 0 {
 		r.Repo = repos[len(repos)-1]
 	}
-	if len(positional) > 1 || form.arg != (len(positional) == 1) && !(optionalArg[r.Command] && len(positional) == 0) {
+	if len(positional) > 1 || form.arg != (len(positional) == 1) {
 		return Read{}, false
 	}
 	if r.Repo == "" {
@@ -102,13 +99,14 @@ func ParseRead(args []string, envRepo string) (Read, bool) {
 		if m := itemURL.FindStringSubmatch(r.Arg); m != nil {
 			r.Repo, r.Arg = m[1]+"/"+m[2], m[3]
 		}
-		if !strings.HasPrefix(r.Command, "pr ") && !isNumber(r.Arg) {
+		if !strings.HasPrefix(r.Command, "pr ") && !IsNumber(r.Arg) {
 			return Read{}, false
 		}
 	}
 	return r, true
 }
 
-func isNumber(s string) bool {
+// IsNumber reports whether s is a number of decimal digits.
+func IsNumber(s string) bool {
 	return s != "" && strings.Trim(s, "0123456789") == ""
 }
