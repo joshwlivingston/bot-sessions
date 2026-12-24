@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -555,5 +556,38 @@ func TestEndDraftLabel(t *testing.T) {
 	}
 	if got := recordedIssues(t, e); !slices.Equal(got, []int{12, 14, 16}) {
 		t.Errorf("recorded issues = %v, want [12 14 16]", got)
+	}
+}
+
+func TestEndRemovesTheWorktreeOfAnEndedSession(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setPRs(t, e, nil, nil)
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	// The session's multiplexer session ends without bot-sessions.
+	if err := fakeRunnerOf(t, e).update(func([]runner.Info) []runner.Info { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	wt := worktreeOf(t, e, 14)
+	commitAll(t, wt, "unpushed work")
+	question := wt + " has 1 unpushed commit. Remove it anyway? [y/N] "
+	setStdin(e, "n\n")
+	code, stdout, stderr := runEndCode(t, e, "14")
+	if want := "removing the worktree of #14's ended session\n" + question + "kept " + wt + ", which has 1 unpushed commit\n"; code != 0 || stdout != want {
+		t.Errorf("end, answered no: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("%s went after a no: %v", wt, err)
+	}
+	setStdin(e, "y\n")
+	code, stdout, stderr = runEndCode(t, e, "14")
+	if want := "removing the worktree of #14's ended session\n" + question + "removed " + wt + "\n"; code != 0 || stdout != want {
+		t.Errorf("end, answered yes: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("%s stays after a yes: %v", wt, err)
 	}
 }

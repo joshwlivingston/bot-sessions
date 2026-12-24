@@ -660,7 +660,9 @@ func (e *env) endedSessions(root string, records []session.Session) map[int]bool
 
 // endedWorktrees maps each issue whose issue-N worktree lacks a record to
 // that worktree. The issue's session has ended, because a running session
-// has a multiplexer session, which holds its record.
+// has a multiplexer session, which holds its record. A folder that git no
+// longer lists as a worktree stays out. It runs git only when such a folder
+// exists.
 func (e *env) endedWorktrees(root string, records []session.Session) map[int]string {
 	ended := map[int]string{}
 	dir := filepath.Join(root, filepath.FromSlash(session.WorktreesFolder))
@@ -674,6 +676,18 @@ func (e *env) endedWorktrees(root string, records []session.Session) map[int]str
 		wt := filepath.Join(dir, d.Name())
 		if !slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wt) }) {
 			ended[n] = wt
+		}
+	}
+	if len(ended) == 0 {
+		return ended
+	}
+	paths, err := e.git.AllWorktreePaths(root)
+	if err != nil {
+		return map[int]string{}
+	}
+	for n, wt := range ended {
+		if !slices.ContainsFunc(paths, func(p string) bool { return e.samePath(filepath.FromSlash(p), wt) }) {
+			delete(ended, n)
 		}
 	}
 	return ended

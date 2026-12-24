@@ -620,3 +620,21 @@ func TestPruneRemovesTheWorktreeOfAnEndedSession(t *testing.T) {
 		t.Errorf("%s stays: %v", wt, err)
 	}
 }
+
+func TestPruneSkipsAFolderThatGitDoesNotTrack(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setIssueStates(t, e, nil)
+	// An emptied folder stays when a process holds it open after its
+	// worktree's removal.
+	if err := os.MkdirAll(worktreeOf(t, e, 14), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, stderr := runPruneCode(t, e); code != 0 || stdout != "nothing to prune\n" || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and nothing to prune", code, stdout, stderr)
+	}
+	if ended := e.endedWorktrees(e.dir, nil); len(ended) != 0 {
+		t.Errorf("endedWorktrees = %v, want none", ended)
+	}
+}

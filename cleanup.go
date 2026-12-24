@@ -165,9 +165,14 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 }
 
 // removeEnded removes the worktree of an ended session, which lacks a
-// record. It asks before removing uncommitted or unpushed work, as
-// closeSession does.
+// record. As closeSession does, it waits for the worktree's reviews, asks
+// before removing uncommitted or unpushed work, and refuses while other
+// programs work in the worktree. It decides under the lock, and leaves a
+// worktree that has gained a record, such as a new session's.
 func (e *env) removeEnded(root, worktree string, confirm func(string) bool, stdout io.Writer) error {
+	if err := e.awaitReviews(root, worktree, stdout); err != nil {
+		return err
+	}
 	work, err := e.unsavedWork(worktree)
 	if err != nil {
 		return err
@@ -180,11 +185,24 @@ func (e *env) removeEnded(root, worktree string, confirm func(string) bool, stdo
 		}
 		args = append(args, "--force")
 	}
-	if out, err := e.git.Cmd(root, append(args, worktree)...).CombinedOutput(); err != nil {
-		return fmt.Errorf("git worktree remove %s: %v: %s", worktree, err, strings.TrimSpace(string(out)))
+	removed := false
+	err = e.updateSessions(func(records []session.Session) ([]session.Session, error) {
+		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, worktree) }) {
+			return records, nil
+		}
+		if others := e.remainingProcesses(session.Session{Worktree: worktree}); len(others) > 0 {
+			return nil, fmt.Errorf("%s stays, because other programs work in it: %s; %s, then run the command again", worktree, describeProcesses(others), stopHint(root, others))
+		}
+		if out, err := e.git.Cmd(root, append(args, worktree)...).CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("git worktree remove %s: %v: %s", worktree, err, strings.TrimSpace(string(out)))
+		}
+		removed = true
+		return records, nil
+	})
+	if removed {
+		fmt.Fprintf(stdout, "removed %s\n", worktree)
 	}
-	fmt.Fprintf(stdout, "removed %s\n", worktree)
-	return nil
+	return err
 }
 
 // handOver ends a running session and keeps its worktree, so another

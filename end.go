@@ -229,6 +229,7 @@ func (e *env) end(targets []endTarget, stdout io.Writer) error {
 	confirm := newConfirm(e.stdin, stdout)
 	var errs []error
 	closing := make([]bool, len(records))
+	var ended map[int]string
 	for _, t := range targets {
 		found := false
 		for i, r := range records {
@@ -249,7 +250,10 @@ func (e *env) end(targets []endTarget, stdout io.Writer) error {
 		if found {
 			continue
 		}
-		if wt, ok := e.endedWorktrees(root, records)[t.issue]; ok && t.label == "" {
+		if ended == nil && t.label == "" {
+			ended = e.endedWorktrees(root, records)
+		}
+		if wt, ok := ended[t.issue]; ok && t.label == "" {
 			fmt.Fprintf(stdout, "removing the worktree of #%d's ended session\n", t.issue)
 			if err := e.removeEnded(root, wt, confirm, stdout); err != nil {
 				errs = append(errs, err)
