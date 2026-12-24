@@ -123,8 +123,6 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
 
-Each session runs in tmux. On Windows, install [psmux](https://github.com/psmux/psmux), which provides the `tmux` command, with `winget install psmux`.
-
 ## Supported agents
 
 | Agent | Minimum version | Install | Get started |
