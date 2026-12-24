@@ -233,6 +233,7 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 		var errs, closeErrs []error
 		var started []int
 		var records []session.Session
+		var loadErr error
 		loaded := false
 		for i, r := range results {
 			errs = append(errs, r.err)
@@ -243,10 +244,12 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 			// no record, and its new worktree would block the next start.
 			if s := waiting[i]; !r.started && !r.failed && !s.existing && !s.replace {
 				if !loaded {
-					records, _ = e.loadSessions()
+					records, loadErr = e.loadSessions()
 					loaded = true
+					closeErrs = append(closeErrs, loadErr)
 				}
-				if !slices.ContainsFunc(records, func(rec session.Session) bool { return e.samePath(rec.Worktree, s.Worktree) }) {
+				// Only a worktree known to lack a record goes.
+				if loadErr == nil && !slices.ContainsFunc(records, func(rec session.Session) bool { return e.samePath(rec.Worktree, s.Worktree) }) {
 					if rerr := e.removeUnstarted(root, s.Worktree, stdout); rerr != nil {
 						closeErrs = append(closeErrs, rerr)
 					}

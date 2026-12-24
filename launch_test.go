@@ -317,3 +317,19 @@ func TestLaunchRemovesTheWorktreeOfASessionThatExited(t *testing.T) {
 		t.Errorf("second plan: exit code = %d, stderr:\n%s", code, stderr)
 	}
 }
+
+func TestLaunchKeepsTheWorktreeWhenTheRecordsFailToLoad(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	fake := fakeRunnerOf(t, e)
+	e.launchWait = 50 * time.Millisecond
+	fake.run = func(runner.Spec) { fake.listErr = errors.New("no server") }
+	wt := worktreeOf(t, e, 12)
+	if code, _, stderr := runPlanCode(e, "12"); code != 1 || !strings.Contains(stderr, "no server") {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and the read's error", code, stderr)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("%s went while the records couldn't be read: %v", wt, err)
+	}
+}
