@@ -5,7 +5,7 @@ The local copy of GitHub answers these reads without a network call, and prints 
 - gh issue view N
 - gh pr view, with a number, a URL, a branch or OWNER:BRANCH
 - gh issue list and gh pr list, with --state and --limit
-- gh pr checks, with a number, a URL, a branch or OWNER:BRANCH, which exits 1 when a check failed and 8 when a check is pending
+- gh pr checks, with a number, a URL, a branch or OWNER:BRANCH, when every check on the head is a GitHub Actions check run. It exits 1 when a check failed and 8 when a check is pending
 - gh run view ID --log-failed, for a run whose log the copy saved
 
 The copy leaves projects out, so the projects line stays empty. gh answers instead when the read has --json, --jq, --web, --comments or another flag, when standard output is a terminal or GH_FORCE_TTY is set, when the background refresh is stopped, when a branch's newest pull request is closed or merged, and when the copy lacks the repository, the issue or the pull request.
