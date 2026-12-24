@@ -234,6 +234,9 @@ func TestInfoFailedLogNotes(t *testing.T) {
 			infoCheck("test", "FAILURE", "https://github.com/o/r/actions/runs/8/job/1"),
 			{Name: "lint", Workflow: "ci", Status: "IN_PROGRESS", URL: "https://github.com/o/r/actions/runs/8/job/2"},
 		}}},
+		ghcopy.Item{Number: 33, IsPR: true, State: "CLOSED", Title: "closed", Head: gh.Head{SHA: "c", Checks: []gh.Check{
+			infoCheck("test", "FAILURE", "https://github.com/o/r/actions/runs/9/job/1"),
+		}}},
 	)
 	// The saved log is the first attempt's, before the rerun.
 	if err := openTestCopy(t, e).SaveLog(infoRepo, "7", ghcopy.RunLog{Attempt: "2026-01-02T05:00:00Z", Text: "old failure\n"}); err != nil {
@@ -242,10 +245,20 @@ func TestInfoFailedLogNotes(t *testing.T) {
 	for n, want := range map[string]string{
 		"31": "\nThe local copy lacks the log of failed run 7; the background refresh saves it at its next pass.\n",
 		"32": "\nFailed run 8 is still running; the background refresh saves its log after it finishes.\n",
+		"33": "\nThe local copy lacks the log of failed run 9; the background refresh saves logs only for open pull requests.\n",
 	} {
 		code, stdout, stderr := runInfo(t, e, "--log-failed", n)
 		if code != 0 || stderr != "" || !strings.HasSuffix(stdout, want) {
 			t.Errorf("info --log-failed %s = %d, %q, %q, want it to end with %q", n, code, stdout, stderr, want)
 		}
+	}
+	// A closed pull request's watch ends when its checks finish, because the
+	// refresh saves no log for it.
+	e.sleep = func(context.Context, time.Duration) bool {
+		t.Error("the watch of a closed pull request waited")
+		return false
+	}
+	if code, stdout, _ := runInfo(t, e, "--watch", "--log-failed", "33"); code != 1 || !strings.Contains(stdout, "only for open pull requests") {
+		t.Errorf("info --watch --log-failed 33 = %d, %q, want 1 and the note on open pull requests", code, stdout)
 	}
 }

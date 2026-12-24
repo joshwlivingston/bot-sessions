@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -138,7 +137,8 @@ func (e *env) watchInfo(ctx context.Context, v infoView, read func() (infoView, 
 		if running, _ := v.it.Head.CI(); len(v.it.Head.Checks) == 0 || len(running) > 0 {
 			return false
 		}
-		return !logs || len(v.logs) == len(ghcopy.FailedRuns(v.it.Head)) || v.refreshError != ""
+		// The refresh reads logs only for open pull requests.
+		return !logs || v.it.State != "OPEN" || len(v.logs) == len(ghcopy.FailedRuns(v.it.Head)) || v.refreshError != ""
 	}
 	for !done(v) {
 		if !e.sleep(ctx, tick) {
@@ -299,20 +299,27 @@ func ciSummary(h gh.Head) string {
 // run with a check still running gets a line that says so.
 func writeFailedLogs(w io.Writer, v infoView) {
 	runs := ghcopy.FailedRuns(v.it.Head)
+	finished := map[string]bool{}
+	for _, run := range runs {
+		finished[run.ID] = true
+	}
+	noted := map[string]bool{}
 	_, failed := v.it.Head.CI()
 	for _, c := range failed {
-		id := c.RunID()
-		if id != "" && !slices.ContainsFunc(runs, func(r ghcopy.FailedRun) bool { return r.ID == id }) {
-			runs = append(runs, ghcopy.FailedRun{ID: id})
+		if id := c.RunID(); id != "" && !finished[id] && !noted[id] {
+			noted[id] = true
 			fmt.Fprintf(w, "\nFailed run %s is still running; the background refresh saves its log after it finishes.\n", id)
 		}
 	}
-	for _, run := range ghcopy.FailedRuns(v.it.Head) {
+	for _, run := range runs {
 		log, ok := v.logs[run.ID]
-		if !ok {
+		switch {
+		case ok:
+			fmt.Fprintf(w, "\nLog of failed run %s:\n%s\n", run.ID, strings.TrimRight(log, "\n"))
+		case v.it.State != "OPEN":
+			fmt.Fprintf(w, "\nThe local copy lacks the log of failed run %s; the background refresh saves logs only for open pull requests.\n", run.ID)
+		default:
 			fmt.Fprintf(w, "\nThe local copy lacks the log of failed run %s; the background refresh saves it at its next pass.\n", run.ID)
-			continue
 		}
-		fmt.Fprintf(w, "\nLog of failed run %s:\n%s\n", run.ID, strings.TrimRight(log, "\n"))
 	}
 }
