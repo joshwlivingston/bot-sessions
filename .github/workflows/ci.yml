@@ -55,6 +55,30 @@ jobs:
           git config --global gpg.program bot-sessions-missing-gpg
           git config --global core.hooksPath "$RUNNER_TEMP/hostile-hooks"
           git config --global init.templateDir "$RUNNER_TEMP/hostile-template"
+      # The test that closes a session inside its real multiplexer session
+      # needs psmux, which installs tmux.exe, on Windows.
+      - name: Install psmux
+        if: runner.os == 'Windows' && github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PSMUX_VERSION: v3.4.0
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $release = gh api "repos/marlocarlo/psmux/releases/tags/$env:PSMUX_VERSION" | ConvertFrom-Json
+          $arch = @{ X64 = 'x64'; ARM64 = 'arm64' }[$env:RUNNER_ARCH]
+          $name = "psmux-$env:PSMUX_VERSION-windows-$arch.zip"
+          $asset = $release.assets | Where-Object name -eq $name
+          if (!$asset) { throw "psmux release asset $name is missing." }
+          $archive = Join-Path $env:RUNNER_TEMP $name
+          $directory = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP psmux)
+          Invoke-WebRequest $asset.browser_download_url -OutFile $archive
+          if ("sha256:$((Get-FileHash -LiteralPath $archive).Hash)" -ne $asset.digest) {
+            throw "psmux archive digest verification failed."
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $directory.FullName
+          if (!(Test-Path (Join-Path $directory.FullName tmux.exe))) { throw "$name lacks tmux.exe." }
+          $directory.FullName >> $env:GITHUB_PATH
       - if: github.event_name != 'pull_request'
         run: go test ./...
 
