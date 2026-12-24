@@ -742,6 +742,23 @@ func TestPollRestartsForNewerCopy(t *testing.T) {
 	}
 }
 
+func TestRestartedPollRestartsForLaterNewerCopy(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	e.restarted = true
+	recordCommands(t, e)
+	starts := fakePoller(e)
+	setQueue(t, e, 40)
+	setPoller(t, e, &pollerState{PID: os.Getpid(), Started: time.Now(), Checked: time.Now()})
+	e.sleep = func(context.Context, time.Duration) bool {
+		raiseCopyVersion(t, e)
+		return true
+	}
+	if code, _, stderr := runQueueCode(e, "--poll"); code != 0 || *starts != 1 {
+		t.Errorf("exit code = %d, starts = %d, stderr = %q, want 0 and 1", code, *starts, stderr)
+	}
+}
+
 func TestRestartedPollExitsForNewerCopy(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)
