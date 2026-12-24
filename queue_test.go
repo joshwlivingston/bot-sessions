@@ -751,7 +751,7 @@ func TestRestartedPollRestartsForLaterNewerCopy(t *testing.T) {
 	setQueue(t, e, 40)
 	setPoller(t, e, &pollerState{PID: os.Getpid(), Started: time.Now(), Checked: time.Now()})
 	e.sleep = func(context.Context, time.Duration) bool {
-		raiseCopyVersion(t, e)
+		_ = raiseCopyVersion(t, e)
 		return true
 	}
 	if code, _, stderr := runQueueCode(e, "--poll"); code != 0 || *starts != 1 {

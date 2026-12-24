@@ -344,7 +344,7 @@ func TestRestartedRefreshLoopRestartsForLaterNewerCopy(t *testing.T) {
 		return 4321, time.Now(), nil
 	}
 	e.sleep = func(context.Context, time.Duration) bool {
-		raiseCopyVersion(t, e)
+		_ = raiseCopyVersion(t, e)
 		return true
 	}
 	var stdout, stderr bytes.Buffer
