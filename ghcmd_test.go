@@ -355,7 +355,10 @@ func TestGhListFromCopy(t *testing.T) {
 	if len(*calls) != 0 {
 		t.Errorf("gh got %q, want no gh run", *calls)
 	}
-	for _, line := range []string{"issue list --search x", "issue list --json number", "issue list --label bug", "issue list --state bogus", "issue list --limit 0", "pr list --author ann", "pr list --draft"} {
+	if err := openTestCopy(t, e).Save(ghcopy.Repo{Host: "github.com", Name: "o/lib"}, []ghcopy.Item{{Number: 40, State: "OPEN", Title: "referenced"}}, nil, &ghcopy.Refresh{At: infoAt(9, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"issue list --search x", "issue list --json number", "issue list --label bug", "issue list --state bogus", "issue list --limit 0", "pr list --author ann", "pr list --draft", "issue list --repo o/lib"} {
 		*calls = nil
 		assertGhAnswers(t, e, calls, line, line)
 	}

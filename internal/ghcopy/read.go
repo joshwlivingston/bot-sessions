@@ -687,23 +687,38 @@ func (d *DB) BranchPullRequests(r Repo, branch string) ([]Item, error) {
 }
 
 // List reads up to limit of r's issues, or its pull requests with prs, in
-// one of states, newest first.
+// one of states, newest first. Each item holds only the fields that gh
+// issue list and gh pr list print, which one query reads.
 func (d *DB) List(r Repo, prs bool, states []string, limit int) ([]Item, error) {
 	return view(d, func(s snap) ([]Item, error) {
 		if err := s.need(r); err != nil {
 			return nil, err
 		}
 		marks := strings.TrimSuffix(strings.Repeat("?, ", len(states)), ", ")
-		args := []any{prs}
+		args := []any{r.Host, r.Name, prs}
 		for _, st := range states {
 			args = append(args, st)
 		}
-		numbers, err := s.numbers(r, "is_pr = ? AND state IN ("+marks+")", args...)
+		rows, err := s.tx.Query(`SELECT number, state, title, labels, created, updated, is_draft, head_ref, head_repo FROM items
+			WHERE host = ? AND repo = ? AND is_pr = ? AND state IN (`+marks+`) ORDER BY number DESC LIMIT ?`, append(args, limit)...)
 		if err != nil {
 			return nil, err
 		}
-		slices.Reverse(numbers)
-		return s.items(r, numbers[:min(limit, len(numbers))])
+		defer rows.Close()
+		var items []Item
+		for rows.Next() {
+			it := Item{IsPR: prs}
+			var labels, created, updated string
+			if err := rows.Scan(&it.Number, &it.State, &it.Title, &labels, &created, &updated, &it.IsDraft, &it.Head.Branch, &it.Head.Repo); err != nil {
+				return nil, err
+			}
+			if it.Labels, err = unmarshalLabels(labels); err != nil {
+				return nil, err
+			}
+			it.CreatedAt, it.UpdatedAt = parseTime(created), parseTime(updated)
+			items = append(items, it)
+		}
+		return items, rows.Err()
 	})
 }
 

@@ -22,7 +22,8 @@ import (
 // a terminal, where gh prints another form, for a repository that gh would
 // pick another way, for a repository or item that the copy lacks, and
 // while the background refresh is stopped, because the copy then falls
-// behind GitHub without a notice.
+// behind GitHub without a notice. The copy answers only for a tracked
+// repository, because it holds only the referenced items of any other.
 func (e *env) answerRead(args []string, stdout io.Writer) (code int, ok bool) {
 	rd, ok := gh.ParseRead(args, os.Getenv("GH_REPO"))
 	if !ok || e.isTerminal(stdout) || os.Getenv("GH_FORCE_TTY") != "" {
@@ -49,7 +50,7 @@ func (e *env) answerRead(args []string, stdout io.Writer) (code int, ok bool) {
 		return 0, false
 	}
 	defer db.Close()
-	if filled, err := db.Filled(r); err != nil || !filled {
+	if s, ok, err := db.State(r); err != nil || !ok || !s.Tracked || s.Refreshed.IsZero() {
 		return 0, false
 	}
 	var out bytes.Buffer
