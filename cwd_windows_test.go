@@ -892,3 +892,31 @@ func TestMultiplexerProcess(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitMultiplexerGone(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	dir := t.TempDir()
+	cmd := exec.Command(copyTestBinary(t, "psmux.exe"))
+	cmd.Env = append(os.Environ(), "BOT_SESSIONS_HELPER=sleep")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	waitForProcessIn(t, e, dir, cmd.Process.Pid)
+	start := time.Now()
+	e.waitMultiplexerGone(dir, 300*time.Millisecond)
+	if d := time.Since(start); d < 300*time.Millisecond {
+		t.Errorf("waitMultiplexerGone returned after %s while psmux works in the folder, want 300ms", d)
+	}
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		_ = cmd.Process.Kill()
+	}()
+	start = time.Now()
+	e.waitMultiplexerGone(dir, 10*time.Second)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("waitMultiplexerGone returned after %s, want it soon after psmux exited", d)
+	}
+}
