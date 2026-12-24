@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -64,32 +65,27 @@ func (e *env) checkLabeled(issues []int, stderr io.Writer) bool {
 	}
 	root, remote, err := e.endRemote()
 	var unlabeled []int
-	var repo string
 	if err == nil {
-		unlabeled, repo, err = e.fetchUnlabeled(e, root, remote, issues)
+		unlabeled, err = e.fetchUnlabeled(e, root, remote, issues)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions plan: %v\n", err)
 		return false
 	}
 	for _, n := range unlabeled {
-		fmt.Fprintf(stderr, "bot-sessions plan: #%d lacks the %s label; add it with: gh issue edit %d --repo %s --add-label %s\n", n, gh.ReadyLabel, n, repo, gh.ReadyLabel)
+		fmt.Fprintf(stderr, "bot-sessions plan: #%d lacks the %s label; add it with: %s\n", n, gh.ReadyLabel, e.selfCommand("ready", strconv.Itoa(n)))
 	}
 	return len(unlabeled) == 0
 }
 
 // defaultFetchUnlabeled reads each issue's state and labels from the local
 // copy.
-func defaultFetchUnlabeled(e *env, root, remote string, issues []int) ([]int, string, error) {
-	_, repo, err := e.ghRepo(e, root, remote)
-	if err != nil {
-		return nil, "", err
-	}
+func defaultFetchUnlabeled(e *env, root, remote string, issues []int) ([]int, error) {
 	targets, err := withNumbers(e, root, remote, issues, func(db *ghcopy.DB, r ghcopy.Repo) (map[int]gh.MergeTarget, error) {
 		return db.MergeTargets(r, issues)
 	})
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	var unlabeled []int
 	for _, n := range issues {
@@ -98,7 +94,7 @@ func defaultFetchUnlabeled(e *env, root, remote string, issues []int) ([]int, st
 			unlabeled = append(unlabeled, n)
 		}
 	}
-	return unlabeled, strings.TrimPrefix(repo, "github.com/"), nil
+	return unlabeled, nil
 }
 
 // planCandidates lists each issue under Ready to plan in bot-sessions

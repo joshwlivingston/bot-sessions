@@ -150,6 +150,7 @@ func TestApprovalDeclarations(t *testing.T) {
 		"merge":         {},
 		"prune":         {},
 		"queue":         {HandOff: true},
+		"ready":         {},
 		"release":       {},
 		"show":          {},
 		"submit":        {},
@@ -278,6 +279,20 @@ func TestGhWriteNeedsRunTool(t *testing.T) {
 	}
 	if code, stdout, stderr := runGhArgs(e, "issue view 12"); code != 0 || stdout != "done\n" || len(*calls) != 1 {
 		t.Errorf("gh issue view 12: exit code = %d, stdout = %q, stderr = %q, want gh's output", code, stdout, stderr)
+	}
+}
+
+func TestReadyNeedsRunTool(t *testing.T) {
+	t.Setenv(runner.AgentEnv, "missing")
+	e := testEnv(t, newStartRepo(t))
+	stubGhRepo(t, e)
+	calls := fakeGh(t, e, nil, nil)
+	var stderr bytes.Buffer
+	if code := e.run([]string{"ready", "12"}, io.Discard, &stderr); code == 0 || !strings.Contains(stderr.String(), broker.ErrApproval.Error()) {
+		t.Errorf("ready 12: exit code = %d, stderr = %q, want a refusal that names %q", code, stderr.String(), broker.ErrApproval)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("ready 12: gh ran %q, want no run", *calls)
 	}
 }
 

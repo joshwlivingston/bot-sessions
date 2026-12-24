@@ -462,7 +462,7 @@ func TestNextStep(t *testing.T) {
 		{"ready to plan", stageFacts{open: true, labeled: true}, step{args: []string{"plan", "12"}}},
 		{"saved plan without a session", stageFacts{open: true, labeled: true, planReady: true}, step{args: []string{"build", "12"}}},
 		{"stale plan without a session", stageFacts{open: true, labeled: true, planStale: true}, step{args: []string{"plan", "12"}}},
-		{"unlabeled", stageFacts{open: true}, step{note: "#12 lacks the bot-sessions label"}},
+		{"unlabeled", stageFacts{open: true}, step{note: "#12 lacks the bot-sessions label; add it with bot-sessions ready 12"}},
 	}
 	for _, tt := range tests {
 		if got := e.nextStep(12, tt.f); !reflect.DeepEqual(got, tt.want) {
@@ -577,7 +577,7 @@ func TestNextSkipsUnlabeledIssues(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if want := "bot-sessions plan 12\n#14 lacks the bot-sessions label\n"; stdout != want {
+	if want := "bot-sessions plan 12\n#14 lacks the bot-sessions label; add it with bot-sessions ready 14\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if want := []string{"plan 12"}; !slices.Equal(*ran, want) {

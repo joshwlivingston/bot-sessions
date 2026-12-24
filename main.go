@@ -203,9 +203,8 @@ type env struct {
 	// since, oldest first.
 	fetchChanges func(e *env, root, remote string, n int, since time.Time) ([]gh.Change, error)
 	// fetchUnlabeled asks GitHub which of the issues are open and lack
-	// gh.ReadyLabel, and returns them with the repository as gh's --repo
-	// takes it: OWNER/NAME on github.com, and HOST/OWNER/NAME elsewhere.
-	fetchUnlabeled func(e *env, root, remote string, issues []int) (unlabeled []int, repo string, err error)
+	// gh.ReadyLabel.
+	fetchUnlabeled func(e *env, root, remote string, issues []int) ([]int, error)
 	// askOptIn asks whether to opt the repository in for an agent.
 	askOptIn func(e *env, root string, a agent.Agent, stdout io.Writer) error
 	// runCommand runs one command that bot-sessions N prints. With ask
@@ -567,6 +566,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newProjectHookCmd(e),
 		newPruneCmd(e),
 		newQueueCmd(e),
+		newReadyCmd(e),
 		newRefreshCmd(e),
 		newReleaseCmd(e),
 		newRenderPlanCmd(e),

@@ -167,7 +167,7 @@ func stubbedEnv(dir, copyDir string) *env {
 	// lookup.
 	e.fetchChanges = func(*env, string, string, int, time.Time) ([]gh.Change, error) { return nil, nil }
 	// Every issue has gh.ReadyLabel, unless a test sets its own lookup.
-	e.fetchUnlabeled = func(*env, string, string, []int) ([]int, string, error) { return nil, "o/r", nil }
+	e.fetchUnlabeled = func(*env, string, string, []int) ([]int, error) { return nil, nil }
 	// The developer's own rules would change what rules prints.
 	e.userRulesDir = func() (string, error) { return "", errors.New("tests have no user level") }
 	e.userAutoFile = func() (string, error) { return "", errors.New("tests have no user level") }
