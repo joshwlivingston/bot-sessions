@@ -762,7 +762,7 @@ func TestNextHandsOffInsidePlanSession(t *testing.T) {
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runNextCode(e, "14")
-	if want := "then bot-sessions 14 runs in its tab\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
+	if want := "then bot-sessions 14 runs\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {
@@ -868,7 +868,7 @@ func TestNextHandOffKeepsAgentArgs(t *testing.T) {
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runNextCode(e, "--agent-args", "--model opus", "14")
-	if want := `then bot-sessions 14 --agent-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
+	if want := `then bot-sessions 14 --agent-args "--model opus" runs` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
 	}
 	records, err := e.loadSessions()

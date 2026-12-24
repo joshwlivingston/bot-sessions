@@ -217,8 +217,8 @@ func TestDescribeSessionCommands(t *testing.T) {
 func TestDescribeHandOff(t *testing.T) {
 	t.Parallel()
 	repo := branchRepo(t, "main")
-	const line = "Session: when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once"
-	const endLine = "Session: when the command names this session, its step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once"
+	const line = "Session: when this session's step is done and no other command waits to run after it, the session closes after this turn and then the command runs; otherwise the command runs at once"
+	const endLine = "Session: when the command names this session, its step is done and no other command waits to run after it, the session closes after this turn and then the command runs; otherwise the command runs at once"
 	for _, tc := range []struct {
 		name, mode string
 		args       []string

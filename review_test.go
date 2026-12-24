@@ -165,7 +165,7 @@ func TestReviewHandsOffInsideBuildSession(t *testing.T) {
 	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runReviewCode(e, "14")
-	if want := "the build session for #14 closes after this turn when it is ready, and then bot-sessions review 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "the build session for #14 closes after this turn when it is ready, and then bot-sessions review 14 runs\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if !wrapper.running() || !claude.running() {
@@ -210,7 +210,7 @@ func TestReviewHandOffKeepsAgentArgs(t *testing.T) {
 	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runReviewCode(e, "14", "--agent-args", "--model opus")
-	if want := `then bot-sessions review 14 --agent-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
+	if want := `then bot-sessions review 14 --agent-args "--model opus" runs` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
 	}
 	records, err := e.loadSessions()
@@ -441,7 +441,7 @@ func TestReviewHandsOffInsideBuildSessionThatHasBranch(t *testing.T) {
 	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runReviewCode(e, "30")
-	if want := "PR #30 closes #14\nthe build session for #75 closes after this turn when it is ready, and then bot-sessions review 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "PR #30 closes #14\nthe build session for #75 closes after this turn when it is ready, and then bot-sessions review 14 runs\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if !wrapper.running() || len(*argvs) != 0 {
@@ -587,7 +587,7 @@ func TestReviewRefuses(t *testing.T) {
 				wt := branchWorktree(t, e, dir, 14, "feat/x")
 				addRecord(t, e, session.Session{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now()})
 			},
-			want: "bot-sessions review: #14's session in " + "WT" + " is still starting; run the command again after its tab opens\n",
+			want: "bot-sessions review: #14's session in " + "WT" + " is still starting; run the command again after it starts\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -686,7 +686,7 @@ func TestReviewInsideBuildSessionGoesLast(t *testing.T) {
 		wantNext []string
 	}{
 		{name: "other issue opens first", other: true,
-			stdout:   "started REPO/16 (review): review 16\nattach with: bot-sessions attach 16\nthe build session for #14 closes after this turn when it is ready, and then bot-sessions review 14 runs in its tab\n",
+			stdout:   "started REPO/16 (review): review 16\nattach with: bot-sessions attach 16\nthe build session for #14 closes after this turn when it is ready, and then bot-sessions review 14 runs\n",
 			wantNext: []string{"review", "14"}},
 		{name: "other issue fails",
 			stderr: "bot-sessions review: #16 has no branch: WT16 is missing, and no open pull request closes the issue\n#14's session stays open, so these errors stay readable; run the command again for #14\n"},

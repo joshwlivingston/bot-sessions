@@ -71,7 +71,7 @@ With --stop, queue stops the poller, and the queue stays as it is. Only queue N.
 
 With --log, queue prints the poller's log.
 
-Inside a session whose step is done and that waits for no other command, queue N... and queue --all --yes wait for the session's turn to end, close the session, and then run in the session's tab. Otherwise they run at once. Inside a draft session that has filed no issue, queue runs at once.`
+Inside a session whose step is done and that waits for no other command, queue N... and queue --all --yes wait for the session's turn to end, close the session, and then run. Otherwise they run at once. Inside a draft session that has filed no issue, queue runs at once.`
 
 const queueSynopsis = "bot-sessions queue [[N... | --all [--yes]] [--interval DURATION] | --remove (N... | --all) | --refresh | --stop | --log]"
 

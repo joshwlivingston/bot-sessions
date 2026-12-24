@@ -648,7 +648,7 @@ func (e *env) sessionRunning(r session.Session) bool {
 // run next to the new one.
 func (e *env) checkStarted(r session.Session) error {
 	if r.WrapperPID == 0 && e.sessionRunning(r) {
-		return fmt.Errorf("#%d's session in %s is still starting; run the command again after its tab opens", r.Issue, r.Worktree)
+		return fmt.Errorf("#%d's session in %s is still starting; run the command again after it starts", r.Issue, r.Worktree)
 	}
 	return nil
 }

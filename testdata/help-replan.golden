@@ -1,6 +1,6 @@
 start each issue over in a new plan session, and close the old session
 
-For each issue, the command deletes plans/N.md and plans/N.json, recreates each worktree of the issue from the default branch, and discards the worktree's uncommitted files. Then it opens a plan session, which starts a new conversation with the reason in its first prompt. The new session's tab closes the old session before the new session starts, so a session can replan its own issue.
+For each issue, the command deletes plans/N.md and plans/N.json, recreates each worktree of the issue from the default branch, and discards the worktree's uncommitted files. Then it opens a plan session, which starts a new conversation with the reason in its first prompt. bot-sessions closes the old session before the new session starts, so a session can replan its own issue.
 
 Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. A pull request number names the issues in this repository that the pull request closes.
 

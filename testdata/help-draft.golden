@@ -1,6 +1,6 @@
 open a session that drafts an issue, or a set of linked issues, from a message and files them
 
-The session opens in a new tab and worktree, as bot-sessions plan does. bot-sessions approval lets only a session that bot-sessions draft opened file an issue.
+The session opens in a new worktree, as bot-sessions plan does. bot-sessions approval lets only a session that bot-sessions draft opened file an issue.
 
 Auto mode: an auto file lists the bot-sessions commands that run without the approval prompt, one command name per line, such as merge. A file at one of three levels sets them. The first level that holds a file wins whole, and the levels never merge:
 

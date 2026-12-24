@@ -385,8 +385,8 @@ func commandAfterFlags(args []string) bool {
 	return slices.ContainsFunc(flags.Args(), func(a string) bool { return !issuerange.IsArg(a) })
 }
 
-// addHandOff says when a session that runs bot-sessions sub hands its tab
-// to the command. sub is "" for bot-sessions N. bot-sessions end hands off
+// addHandOff says when a session that runs bot-sessions sub hands off to
+// the command. sub is "" for bot-sessions N. bot-sessions end hands off
 // only when it names the session. Outside a session, the command runs at
 // once.
 func addHandOff(p *promptLines, sub, mode string, commands Commands) {
@@ -394,10 +394,10 @@ func addHandOff(p *promptLines, sub, mode string, commands Commands) {
 		return
 	}
 	if sub == "end" {
-		p.add("Session", "when the command names this session, its step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
+		p.add("Session", "when the command names this session, its step is done and no other command waits to run after it, the session closes after this turn and then the command runs; otherwise the command runs at once")
 		return
 	}
-	p.add("Session", "when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
+	p.add("Session", "when this session's step is done and no other command waits to run after it, the session closes after this turn and then the command runs; otherwise the command runs at once")
 }
 
 // draftPrompt describes bot-sessions draft in a setup session, or with

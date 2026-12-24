@@ -1,6 +1,6 @@
 open a new session in each issue's worktree and mode, and close the old one
 
-The new session starts a new conversation. Its tab closes the old session before the new session starts, so a session can restart itself. The worktree's branch, commits and uncommitted files stay as they are. To start an issue over from the default branch, run bot-sessions replan. A new build session starts without the pull request draft plans/N.pr.md, and writes its own. A session that already stopped restarts too.
+The new session starts a new conversation. bot-sessions closes the old session before the new session starts, so a session can restart itself. The worktree's branch, commits and uncommitted files stay as they are. To start an issue over from the default branch, run bot-sessions replan. A new build session starts without the pull request draft plans/N.pr.md, and writes its own. A session that already stopped restarts too.
 
 Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. A pull request number names the issues in this repository that the pull request closes. --all names every recorded plan, build and review session.
 
