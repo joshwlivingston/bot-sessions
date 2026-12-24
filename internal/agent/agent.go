@@ -169,8 +169,12 @@ type Launch struct {
 	Token string
 	// Mode is the session's mode, or "" for a session without one.
 	Mode string
-	// Argv is the agent's command line, with the first prompt last.
+	// Argv is the agent's command line, with the first prompt last. A
+	// resumed session lacks a first prompt.
 	Argv []string
+	// Resume is the agent's ID for the conversation that the session
+	// continues, or "" for a new conversation.
+	Resume string
 	// Step is the session's step. A session without a mode lacks one.
 	Step session.Step
 	// InPlace reports whether the session runs in a folder that

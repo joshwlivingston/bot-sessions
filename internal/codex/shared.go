@@ -49,11 +49,12 @@ var approvalsReviewer = []string{"-c", `approvals_reviewer="auto_review"`}
 // returns the start of a session that runs its thread there.
 func sharedStart(l agent.Launch, set flagSet) (agent.Start, error) {
 	own := set.own
-	if slices.Contains(l.Argv[1:len(l.Argv)-1], "--approve-for-me") {
+	options := sessionOptions(l)
+	if slices.Contains(options, "--approve-for-me") {
 		own = slices.Concat(own, approvalsReviewer)
 	}
 	// The first turn starts before the TUI, so the thread carries the model.
-	if model := modelOption(l.Argv[1 : len(l.Argv)-1]); model != "" {
+	if model := modelOption(options); model != "" {
 		own = slices.Concat(own, []string{"-c", "model=" + quote(model)})
 	}
 	config, err := threadConfig(slices.Concat(own, set.added, set.trust))
@@ -68,15 +69,27 @@ func sharedStart(l agent.Launch, set flagSet) (agent.Start, error) {
 	if err != nil {
 		return agent.Start{}, err
 	}
-	tui := tuiArgs(l.Argv)
-	prompt, _ := firstPrompt(l.Argv)
+	tui := tuiArgs(l.Argv[0], options)
+	var prompt string
+	if l.Resume == "" {
+		prompt, _ = firstPrompt(l.Argv)
+	}
 	return agent.Start{ServerPID: pid, Open: func() ([]string, string, func(), error) {
-		t, err := openThread(l.Worktree, l.Root, prompt, config)
+		t, err := openThread(l.Worktree, l.Root, l.Resume, prompt, config)
 		if err != nil {
 			return nil, "", nil, err
 		}
 		return slices.Insert(slices.Clone(tui), 2, t.id), t.id, t.leave, nil
 	}}, nil
+}
+
+// sessionOptions returns the options in l.Argv after the program: every
+// word but the first prompt, which a resumed session lacks.
+func sessionOptions(l agent.Launch) []string {
+	if l.Resume != "" {
+		return l.Argv[1:]
+	}
+	return l.Argv[1 : len(l.Argv)-1]
 }
 
 func (b base) threadWorkspace(folders []string) map[string]any {
@@ -231,14 +244,13 @@ func modelOption(options []string) string {
 	return model
 }
 
-// tuiArgs is the command line of the TUI that joins the session's thread
-// in Codex's default control socket, before the thread's ID is inserted
-// after resume. The thread already holds the session's settings and
-// model, so the TUI keeps only argv's other options, and the title setting
-// of a named session.
-func tuiArgs(argv []string) []string {
-	tui := []string{argv[0], "resume", "--remote", "unix://"}
-	options := argv[1 : len(argv)-1]
+// tuiArgs is the command line of the TUI that program runs to join the
+// session's thread in Codex's default control socket, before the thread's
+// ID is inserted after resume. The thread already holds the session's
+// settings and model, so the TUI keeps only the other options, and the
+// title setting of a named session.
+func tuiArgs(program string, options []string) []string {
+	tui := []string{program, "resume", "--remote", "unix://"}
 	titled := false
 	for i := 0; i < len(options); i++ {
 		option, value, inline := strings.Cut(options[i], "=")
@@ -284,8 +296,9 @@ const setupWait = time.Minute
 var errLate = errors.New("codex app-server proxy: the thread started after the one-minute deadline, which ended the proxy")
 
 // openThread starts a thread through codex app-server proxy, as
-// startThread describes.
-func openThread(dir, root, prompt string, config map[string]any) (t *thread, err error) {
+// startThread describes, or with resume, a thread's ID, resumes that thread
+// as resumeThread describes.
+func openThread(dir, root, resume, prompt string, config map[string]any) (t *thread, err error) {
 	proxy := command(context.Background(), []string{Program, "app-server", "proxy"})
 	proxy.Dir = dir
 	in, err := proxy.StdinPipe()
@@ -327,7 +340,12 @@ func openThread(dir, root, prompt string, config map[string]any) (t *thread, err
 	if err != nil {
 		return nil, err
 	}
-	id, turn, err := startThread(a, dir, root, prompt, config)
+	var id, turn string
+	if resume != "" {
+		id, err = resumeThread(a, resume, dir, config)
+	} else {
+		id, turn, err = startThread(a, dir, root, prompt, config)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -369,6 +387,20 @@ func startThread(a *appServer, dir, root, prompt string, config map[string]any) 
 		return "", "", err
 	}
 	return started.Thread.ID, turn.Turn.ID, nil
+}
+
+// resumeThread loads the thread id in dir with config, the session's
+// settings, so the thread runs the session's hooks and MCP server. The
+// thread keeps its project and its turns, which the reply leaves out.
+func resumeThread(a *appServer, id, dir string, config map[string]any) (string, error) {
+	var resumed struct{ Thread struct{ ID string } }
+	if err := a.call("thread/resume", map[string]any{"threadId": id, "cwd": dir, "config": config, "excludeTurns": true}, &resumed); err != nil {
+		return "", err
+	}
+	if resumed.Thread.ID != id {
+		return "", fmt.Errorf("codex thread/resume returned the thread %q instead of %q", resumed.Thread.ID, id)
+	}
+	return id, nil
 }
 
 // read follows the thread's turns, and passes on the ID of each reply,

@@ -41,7 +41,11 @@ func (Claude) Settings(l agent.Launch) (agent.Start, error) {
 	var conversation string
 	// An issue's session names its conversation, so bot-sessions resume
 	// can continue it. The flag follows --settings and its value.
-	if l.Step != nil && l.Step.HasIssue() {
+	switch {
+	case l.Resume != "":
+		conversation = l.Resume
+		argv = slices.Insert(argv, 3, "--resume", conversation)
+	case l.Step != nil && l.Step.HasIssue():
 		conversation = newSessionID()
 		argv = slices.Insert(argv, 3, "--session-id", conversation)
 	}

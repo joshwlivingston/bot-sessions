@@ -629,6 +629,10 @@ func fakeCodexProxy() int {
 			}
 		case "turn/start":
 			reply["result"] = map[string]any{"turn": map[string]string{"id": "turn-1"}}
+		case "thread/resume":
+			var resume struct{ Params struct{ ThreadID string } }
+			_ = json.Unmarshal(message, &resume)
+			reply["result"] = map[string]any{"thread": map[string]string{"id": resume.Params.ThreadID}}
 		}
 		data, _ := json.Marshal(reply)
 		// A server sends each message unmasked, with a 16-bit length.
