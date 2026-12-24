@@ -168,6 +168,20 @@ func TestSessionHookBuild(t *testing.T) {
 	}
 }
 
+func TestStepChecksMergedLocalCopyFails(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	e := testEnv(t, dir)
+	e.mergedPR = func(_ *env, _, _ string) (bool, error) {
+		return false, errors.New("database is locked")
+	}
+	merged, err := (&stepChecks{e: e}).Merged(dir, "feat/x")
+	want := "reading feat/x's merged pull request from the local copy: database is locked"
+	if merged || err == nil || err.Error() != want {
+		t.Errorf("Merged = %v, %v, want false, %q", merged, err, want)
+	}
+}
+
 func TestSessionHookReview(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
