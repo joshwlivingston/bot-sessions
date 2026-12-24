@@ -10,7 +10,7 @@
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 50, 'rankSpacing': 50, 'subGraphTitleMargin': {'top': 10, 'bottom': 15}}}}%%
 
-flowchart TD
+flowchart LR
 
     main(["main"])
     maintainer{"You"}
