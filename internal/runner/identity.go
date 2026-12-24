@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
 	"time"
 )
 
@@ -33,7 +34,27 @@ func (p Process) SameProgram(other Process) bool {
 	return err == nil && e == nil && os.SameFile(x, y)
 }
 
+// TestRootEnv names the test binary that go test started, as its Key. In a
+// test binary, Ancestry stops there, so a test sees only its own processes
+// and never the session or shell that ran go test.
+const TestRootEnv = "BOT_SESSIONS_TEST_ROOT"
+
+func init() {
+	if !testing.Testing() || os.Getenv(TestRootEnv) != "" {
+		return
+	}
+	if self, err := Self(); err == nil {
+		os.Setenv(TestRootEnv, self.Key())
+	}
+}
+
+// Ancestry lists pid's process and its ancestors, nearest first. A binary
+// from go build ignores TestRootEnv, so an agent can't cut its own chain.
 func Ancestry(pid int) ([]Process, error) {
+	root := ""
+	if testing.Testing() {
+		root = os.Getenv(TestRootEnv)
+	}
 	var chain []Process
 	for pid > 0 {
 		p, err := identify(pid)
@@ -47,7 +68,7 @@ func Ancestry(pid int) ([]Process, error) {
 			return chain, errors.New("couldn't verify process ancestry")
 		}
 		chain = append(chain, p)
-		if p.Parent <= 1 || p.Parent == pid {
+		if p.Parent <= 1 || p.Parent == pid || p.Key() == root {
 			break
 		}
 		pid = p.Parent

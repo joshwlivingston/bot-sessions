@@ -1,0 +1,27 @@
+#30 Fix nine
+State: OPEN
+ID: 2030
+Labels: feat
+Head: feat/nine in me/r
+Head commit: abc123
+Base: main
+Mergeable: MERGEABLE
+Closes:
+  #9 OPEN
+
+Closes #9.
+
+--- bob commented at 2026-01-02 06:00 UTC
+Looks good.
+
+Checks:
+  ci / test (ubuntu)  COMPLETED FAILURE  https://github.com/o/r/actions/runs/77/job/1
+  ci / lint  COMPLETED SUCCESS  https://github.com/o/r/actions/runs/77/job/2
+  ci / vet  COMPLETED FAILURE  https://github.com/o/r/actions/runs/78/job/3
+  cla  SUCCESS  https://cla.example/1
+CI on the head failed: test (ubuntu), vet.
+
+Log of failed run 77:
+test (ubuntu)	go test	FAIL TestNine
+
+The local copy lacks the log of failed run 78; the background refresh saves it at its next pass.

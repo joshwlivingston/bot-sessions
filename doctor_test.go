@@ -319,6 +319,7 @@ func TestDoctorCodexSandbox(t *testing.T) {
 		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", 0, "ok   codex sandbox: sessions can save their drafts in ", "\n"},
 		{"managed", "", "permissions", 1, "fail codex sandbox: A device policy replaces the session's permissions profile.\n     -> Fix:    Ask the administrator who manages it.\n", ""},
 		{"denied", "", "denied", 1, "fail codex sandbox: Codex's sandbox refused a test file in ", ".\n     -> File:   " + config + "\n     -> Fix:    " + fix + "\n     -> Output: Access is denied.\n"},
+		{"provisioning", "", "provisioning", 1, "fail codex sandbox: Codex's Windows sandbox runtime is unavailable.\n     -> Output: windows sandbox failed: app runtime provisioning service is unavailable; refusing helper fallback\n", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newRepo(t)

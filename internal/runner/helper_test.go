@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
@@ -17,6 +18,19 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	case "sleep":
 		time.Sleep(time.Minute)
+	case "ancestry":
+		// Write this process's Ancestry to the file that BOT_SESSIONS_MARKER
+		// names, one key per line. An ancestor above go test may have
+		// exited, so the chain counts even with an error.
+		chain, _ := Ancestry(os.Getpid())
+		var keys []string
+		for _, p := range chain {
+			keys = append(keys, p.Key())
+		}
+		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_MARKER"), []byte(strings.Join(keys, "\n")), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "tree":
 		child := helperCommand("sleep")
 		if err := child.Start(); err != nil {

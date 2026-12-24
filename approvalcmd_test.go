@@ -285,10 +285,6 @@ func TestGhWriteNeedsRunTool(t *testing.T) {
 // and as bot-sessions in a session that bot-sessions didn't start, and so
 // lacks the bot-sessions MCP server.
 func TestDraftWithoutMCPServer(t *testing.T) {
-	// A bot-sessions process above the test would count as a session's wrapper.
-	if chain, _ := runner.Ancestry(os.Getpid()); slices.ContainsFunc(chain, func(p runner.Process) bool { return p.Program() == "bot-sessions" }) {
-		t.Skip("a bot-sessions process runs above the test")
-	}
 	t.Setenv(runner.AgentEnv, "")
 	t.Setenv("BOT_SESSIONS_HELPER", "shell")
 	code, self := copyTestBinary(t, claude.Program), copyTestBinary(t, "bot-sessions")

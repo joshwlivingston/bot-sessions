@@ -500,7 +500,12 @@ func TestSessionHookRemindsHandOff(t *testing.T) {
 				}
 				return records[0], result.Reason
 			}
-			command := "bot-sessions -C " + root + " build 14"
+			// A temporary folder can hold a space, such as one under C:\Users\Jo Smith.
+			dir := root
+			if strings.Contains(dir, " ") {
+				dir = `"` + dir + `"`
+			}
+			command := "bot-sessions -C " + dir + " build 14"
 			shown := "The plan is ready.\n\n```\n" + command + "\n```\n"
 			if _, reason := stop("Stop", "Next, run "+command+"."); reason != "" {
 				t.Errorf("the command in prose blocked the turn: %q", reason)
@@ -512,7 +517,7 @@ func TestSessionHookRemindsHandOff(t *testing.T) {
 			if rec.Ready() || rec.Next() != nil {
 				t.Errorf("reminded record: ready %v, next %q", rec.Ready(), rec.Next())
 			}
-			assertGolden(t, "handoff-stop-reason", strings.ReplaceAll(reason, root, "<root>"))
+			assertGolden(t, "handoff-stop-reason", strings.ReplaceAll(reason, dir, "<root>"))
 			if rec, reason := stop("Stop", shown); reason != "" || rec.Worktree != root || rec.Next() != nil {
 				t.Errorf("second end of the turn: reason %q, worktree %q, next %q", reason, rec.Worktree, rec.Next())
 			}

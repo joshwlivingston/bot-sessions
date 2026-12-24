@@ -6,16 +6,23 @@
 package gittest
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 )
 
-// Run isolates git from the developer's configuration, then calls run and
-// returns its exit code. It returns 1 when the isolation fails.
+// Run moves the temporary folder to one the user can list, isolates git from
+// the developer's configuration, then calls run and returns its exit code. It
+// returns 1 when either step fails.
 func Run(run func() int) int {
+	if err := listableTemp(); err != nil {
+		fmt.Fprintln(os.Stderr, "gittest:", err)
+		return 1
+	}
 	cleanup, err := isolate()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "gittest:", err)
@@ -23,6 +30,34 @@ func Run(run func() int) int {
 	}
 	defer cleanup()
 	return run()
+}
+
+// listableTemp points TEMP, TMP and TMPDIR at a Temp folder in the account's
+// cache folder when the user can't list the folder that os.TempDir names, such
+// as C:\WINDOWS\TEMP in a Claude Code session. filepath.EvalSymlinks, git and
+// Codex's sandbox each read such a folder's parents, and tests that run there
+// fail with "Access is denied.".
+func listableTemp() error {
+	f, err := os.Open(os.TempDir())
+	if err == nil {
+		_, err = f.Readdirnames(1)
+		f.Close()
+	}
+	if !errors.Is(err, fs.ErrPermission) {
+		return nil
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return err
+	}
+	folder := filepath.Join(cache, "Temp")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return err
+	}
+	for _, name := range []string{"TEMP", "TMP", "TMPDIR"} {
+		os.Setenv(name, folder)
+	}
+	return nil
 }
 
 // isolate points git's global configuration at a file without the developer's

@@ -410,7 +410,9 @@ func tempVars() string {
 // BOT_SESSIONS_ARGS names plus .probe-temp. It runs the command after --
 // when the permissions profile that -P names makes a folder in the command
 // writable, and refuses it otherwise, as Codex's sandbox does.
-// :danger-full-access runs every command.
+// :danger-full-access runs every command. With BOT_SESSIONS_HOOK_FAILURE set
+// to provisioning, it fails as Codex does when its Windows sandbox runtime
+// is unavailable.
 func fakeCodexSandbox(args []string) int {
 	i := slices.Index(args, "--")
 	p := slices.Index(args, "-P")
@@ -452,6 +454,10 @@ func fakeCodexSandbox(args []string) int {
 			return 1
 		}
 		allowed = false
+	}
+	if os.Getenv("BOT_SESSIONS_HOOK_FAILURE") == "provisioning" {
+		fmt.Fprintln(os.Stderr, "windows sandbox failed: app runtime provisioning service is unavailable; refusing helper fallback")
+		return 1
 	}
 	if !allowed {
 		fmt.Fprintln(os.Stderr, "Access is denied.")

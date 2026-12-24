@@ -243,10 +243,10 @@ func TestCodexSessionDraftPermissions(t *testing.T) {
 
 func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 	installCodexHelper(t)
-	for _, tc := range []struct{ mode, draft string }{
-		{"plan", "14.draft.md"}, {"build", "14.pr.md"}, {"review", "14.pr.md"}, {"draft", ""},
+	for _, tc := range []struct{ mode, draft, failure string }{
+		{"plan", "14.draft.md", "denied"}, {"build", "14.pr.md", "denied"}, {"review", "14.pr.md", "denied"}, {"draft", "", "denied"}, {"draft", "", "provisioning"},
 	} {
-		t.Run(tc.mode, func(t *testing.T) {
+		t.Run(tc.mode+"/"+tc.failure, func(t *testing.T) {
 			e, wt := startedSession(t)
 			root := e.dir
 			s := opening{Session: &session.Session{Agent: "codex", Mode: tc.mode, Issue: 14, Worktree: wt}}
@@ -268,7 +268,7 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 			}
 			file := filepath.Join(t.TempDir(), "args")
 			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
-			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", "denied")
+			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", tc.failure)
 			t.Setenv("BOT_SESSIONS_ARGS", file)
 			args := sessionArgs(root, sessionSelf, s)
 			e.moveTo(wt)
@@ -294,6 +294,10 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 				fix = "Check windows.sandbox and the [permissions] tables in the file, then retry."
 			}
 			end := ".\n  File:   " + filepath.Join(os.Getenv("CODEX_HOME"), "config.toml") + "\n  Fix:    " + fix + "\n  Output: Access is denied.\n  Retry:  " + retry + "\n"
+			if tc.failure == "provisioning" {
+				want = "bot-sessions session: the session can't save its drafts\n  Cause:  Codex's Windows sandbox runtime is unavailable.\n  Output: windows sandbox failed: app runtime provisioning service is unavailable; refusing helper fallback\n  Retry:  " + retry + "\n"
+				end = want
+			}
 			if !strings.HasPrefix(got, want) || !strings.HasSuffix(got, end) {
 				t.Fatalf("stderr %q, want %q and %q", got, want, end)
 			}

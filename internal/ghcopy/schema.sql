@@ -46,11 +46,13 @@ CREATE TABLE gone (
 	PRIMARY KEY (host, repo, number)
 );
 
+-- id is GitHub's numeric id for the item, as text because it passes 2^31.
 -- labels is a JSON array of names. The head fields are a pull request's.
 CREATE TABLE items (
 	host TEXT NOT NULL,
 	repo TEXT NOT NULL COLLATE NOCASE,
 	number INTEGER NOT NULL,
+	id TEXT NOT NULL,
 	is_pr INTEGER NOT NULL,
 	state TEXT NOT NULL,
 	title TEXT NOT NULL,
@@ -121,4 +123,17 @@ CREATE TABLE checks (
 	state TEXT NOT NULL,
 	url TEXT NOT NULL,
 	PRIMARY KEY (host, repo, number, position)
+);
+
+-- logs holds the log of the failed steps of each failed CI run on an open
+-- pull request's head, as gh run view --log-failed prints it. attempt is
+-- the latest start of the run's failed checks, which a rerun changes under
+-- the same run id.
+CREATE TABLE logs (
+	host TEXT NOT NULL,
+	repo TEXT NOT NULL COLLATE NOCASE,
+	run TEXT NOT NULL,
+	attempt TEXT NOT NULL,
+	log TEXT NOT NULL,
+	PRIMARY KEY (host, repo, run)
 );

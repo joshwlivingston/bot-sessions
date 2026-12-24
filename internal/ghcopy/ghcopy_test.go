@@ -58,7 +58,7 @@ func filled(t *testing.T) *DB {
 	d := openTest(t)
 	save(t, d, lib, Item{Number: 9, State: "OPEN", Title: "lib blocker"})
 	save(t, d, app,
-		Item{Number: 1, State: "OPEN", Title: "first", Body: "b1", Labels: []string{"bot-sessions"},
+		Item{Number: 1, ID: "3141592653", State: "OPEN", Title: "first", Body: "b1", Labels: []string{"bot-sessions"},
 			LastEditedAt: at(1), TimelineUpdatedAt: at(5),
 			Parent:    &Ref{Number: 2},
 			BlockedBy: []Ref{gh.Ref("o/app", 3, "OPEN"), gh.Ref("o/lib", 9, "OPEN")},
@@ -212,6 +212,20 @@ func TestReads(t *testing.T) {
 	}
 	if want := []int{5}; !reflect.DeepEqual(prs, want) {
 		t.Errorf("PullRequestNumbers = %v, want %v", prs, want)
+	}
+}
+
+func TestItemID(t *testing.T) {
+	t.Parallel()
+	d := filled(t)
+	for n, want := range map[int]string{1: "3141592653", 2: ""} {
+		it, ok, err := d.Item(app, n)
+		if err != nil || !ok {
+			t.Fatalf("Item(%d) = %v, %v", n, ok, err)
+		}
+		if it.ID != want {
+			t.Errorf("Item(%d).ID = %q, want %q", n, it.ID, want)
+		}
 	}
 }
 
@@ -457,5 +471,51 @@ func TestRefreshClearsErrorAndSavesFeeds(t *testing.T) {
 	}
 	if len(prs) != 1 || prs[0].Number != 5 || prs[0].Head.SHA != "abc" || len(prs[0].Head.Checks) != 1 {
 		t.Errorf("OpenPRs = %+v, want #5 with its head", prs)
+	}
+}
+
+func TestSearch(t *testing.T) {
+	t.Parallel()
+	d := filled(t)
+	save(t, d, app,
+		Item{Number: 7, State: "OPEN", Title: "100% done", Labels: []string{"bot-sessions"}},
+		Item{Number: 8, State: "OPEN", Title: "100 done", Labels: []string{"bug"}, Comments: []gh.ItemComment{{Body: "A WIDGET broke"}}},
+	)
+	numbers := func(items []Item) []int {
+		var ns []int
+		for _, it := range items {
+			ns = append(ns, it.Number)
+		}
+		return ns
+	}
+	for _, tc := range []struct {
+		keywords []string
+		state    string
+		prs      bool
+		noLabels []string
+		want     []int
+	}{
+		{[]string{"100%"}, "all", false, nil, []int{7}},
+		{[]string{"100"}, "all", false, nil, []int{8, 7}},
+		{[]string{"widget"}, "all", false, nil, []int{8}},
+		{[]string{"100", "widget"}, "all", false, nil, []int{8}},
+		{[]string{"o"}, "closed", false, nil, []int{4}},
+		{nil, "open", true, nil, []int{5}},
+		{nil, "closed", true, nil, []int{6}},
+		{[]string{"100"}, "all", false, []string{"BOT-SESSIONS"}, []int{8}},
+		{[]string{"100"}, "all", false, []string{"bot-sessions", "bug"}, nil},
+		{[]string{"100"}, "all", false, []string{"docs"}, []int{8, 7}},
+	} {
+		items, err := d.Search(app, tc.keywords, tc.state, tc.prs, tc.noLabels)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := numbers(items); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("Search(%q, %s, prs %v, no labels %q) = %v, want %v", tc.keywords, tc.state, tc.prs, tc.noLabels, got, tc.want)
+		}
+	}
+	items, err := d.Search(app, []string{"first"}, "all", false, nil)
+	if err != nil || len(items) != 1 || len(items[0].BlockedBy) != 2 || items[0].Parent == nil {
+		t.Errorf("Search(first) = %+v, %v, want #1 with its parent and blockers", items, err)
 	}
 }
