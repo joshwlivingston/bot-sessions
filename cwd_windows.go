@@ -323,7 +323,7 @@ func (t processTable) process(pid int) process {
 // The worktree variable cannot distinguish threads in a shared server.
 // A missing parent also leaves ownership uncertain.
 func (e *env) sharedHelper(p process) bool {
-	return e.closingCodexPlan && strings.EqualFold(p.name, "node_repl.exe")
+	return e.closingCodex && strings.EqualFold(p.name, "node_repl.exe")
 }
 
 // session finds the bot-sessions session that pid belongs to: pid is the

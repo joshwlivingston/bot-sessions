@@ -191,9 +191,9 @@ type env struct {
 	sharesConsole func(pid int) bool
 	// killWait is how long ending a session waits for a process to end.
 	killWait time.Duration
-	// The shared Codex server can keep helpers in a plan's worktree until unsubscribe finishes.
-	closingCodexPlan bool
-	codexUnloadWait  time.Duration
+	// The shared Codex server can keep helpers in a Codex session's worktree, in any step, until unsubscribe finishes.
+	closingCodex    bool
+	codexUnloadWait time.Duration
 	// fetchNumbers asks GitHub which numbers name pull requests, and
 	// returns each one's closing issues.
 	fetchNumbers func(e *env, root, remote string, numbers []int) (map[int][]int, error)
