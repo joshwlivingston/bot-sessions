@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -631,5 +633,42 @@ func TestEndKeepsAnEndedWorktreeThatANewSessionTook(t *testing.T) {
 	}
 	if _, err := os.Stat(wt); err != nil {
 		t.Errorf("%s went after a new session took it: %v", wt, err)
+	}
+}
+
+func TestEndPutsBackAnEndedWorktreeThatFailsToGo(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setPRs(t, e, nil, nil)
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if err := fakeRunnerOf(t, e).update(func([]runner.Info) []runner.Info { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	// git fails to remove the worktree, as it does on Windows when another
+	// program holds one of its files.
+	e.git.Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		if i := slices.Index(args, "worktree"); i >= 0 && i+1 < len(args) && args[i+1] == "remove" {
+			args = []string{"no-such-command"}
+		}
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = dir
+		return cmd
+	}
+	wt := worktreeOf(t, e, 14)
+	code, _, stderr := runEndCode(t, e, "14")
+	if code != 1 || !strings.Contains(stderr, "git worktree remove "+wt+removingSuffix) {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and the removal's error", code, stderr)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("%s is missing after the failed removal: %v", wt, err)
+	}
+	if _, err := os.Stat(wt + removingSuffix); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s stays: %v", wt+removingSuffix, err)
+	}
+	if ended := e.endedWorktrees(e.dir, nil); ended[14] != wt {
+		t.Errorf("endedWorktrees = %v, want #14 in %s", ended, wt)
 	}
 }

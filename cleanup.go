@@ -217,7 +217,13 @@ func (e *env) removeEnded(root, worktree string, confirm func(string) bool, stdo
 	// git can take seconds to remove a large worktree, so it runs after the
 	// lock's release.
 	if out, err := e.git.Cmd(root, append(args, moved)...).CombinedOutput(); err != nil {
-		return fmt.Errorf("git worktree remove %s: %v: %s", moved, err, strings.TrimSpace(string(out)))
+		err = fmt.Errorf("git worktree remove %s: %v: %s", moved, err, strings.TrimSpace(string(out)))
+		// Back at its own path, the worktree is one that end and prune
+		// find again.
+		if out, merr := e.git.Cmd(root, "worktree", "move", moved, worktree).CombinedOutput(); merr != nil {
+			return fmt.Errorf("%w; it stays at %s, which git worktree move %s %s fails to put back (%v: %s); remove it with: git worktree remove --force %s", err, moved, shellQuote(moved), shellQuote(worktree), merr, strings.TrimSpace(string(out)), shellQuote(moved))
+		}
+		return err
 	}
 	fmt.Fprintf(stdout, "removed %s\n", worktree)
 	return nil
