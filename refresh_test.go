@@ -333,6 +333,26 @@ func TestRefreshLoopRestartsForNewerCopy(t *testing.T) {
 	}
 }
 
+func TestRestartedRefreshLoopRestartsForLaterNewerCopy(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	stubEmptyGitHub(e)
+	e.restarted = true
+	starts := 0
+	e.startRefresher = func(*env, bool) (int, time.Time, error) {
+		starts++
+		return 4321, time.Now(), nil
+	}
+	e.sleep = func(context.Context, time.Duration) bool {
+		raiseCopyVersion(t, e)
+		return true
+	}
+	var stdout, stderr bytes.Buffer
+	if code := e.run([]string{"refresh", "--poll"}, &stdout, &stderr); code != 0 || starts != 1 {
+		t.Errorf("refresh --poll: exit code = %d, starts = %d, stderr = %q, want 0 and 1", code, starts, stderr.String())
+	}
+}
+
 func TestRestartedRefreshLoopExitsForNewerCopy(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())

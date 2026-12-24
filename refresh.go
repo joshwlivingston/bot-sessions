@@ -379,6 +379,9 @@ func (e *env) refreshLoop(stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	fmt.Fprintf(stdout, "the background refresh started as process %d\n", pid)
+	// A restart that reached a current copy is done, and a later newer copy
+	// may restart this process too.
+	e.restarted = false
 	for {
 		// A newer bot-sessions's rebuild clears the meta row too, so the
 		// version comes first.

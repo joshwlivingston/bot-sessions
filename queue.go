@@ -700,6 +700,9 @@ func (e *env) poll(stdout, stderr io.Writer) int {
 			return e.restartPoller(root, pid, ne, stdout, stderr)
 		} else if err == nil {
 			db.Close()
+			// A restart that reached a current copy is done, and a later
+			// newer copy may restart this poller too.
+			e.restarted = false
 		}
 		issues, done, err := e.beginCheck(pid)
 		switch {
