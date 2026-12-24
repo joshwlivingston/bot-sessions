@@ -115,30 +115,12 @@ Each session runs in tmux. On Windows, install [psmux](https://github.com/psmux/
 | Claude Code | 2.1.332 | [Setup page](https://code.claude.com/docs/en/setup) | `bot-sessions setup` |
 | Codex CLI | 0.176.0 | [CLI page](https://developers.openai.com/codex/cli/) | `bot-sessions setup --agent codex` |
 
-## Get started
-```sh
-bot-sessions setup
-```
-
-This command opens a session that checks this repository before it adopts bot-sessions.
-
-## Check your tools
-```sh
-bot-sessions doctor
-```
-
-This command checks the tools that bot-sessions needs, and names how to fix each one.
-
 ## Draft an issue
 ```sh
-bot-sessions draft "<finding>"
+bot-sessions draft "bot-sessions status lists a merged PR under Reviewing"
 ```
-
-This command opens a session that drafts an issue from your message and files it.
 
 ## Run the next step
 ```sh
 bot-sessions N
 ```
-
-This command runs whichever of plan, build, review, merge and end comes next for issue N.
