@@ -114,7 +114,11 @@ func TestListableTempMovesUnlistableTemp(t *testing.T) {
 	if err := os.Mkdir(locked, 0o300); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	t.Cleanup(func() {
+		if err := os.Chmod(locked, 0o700); err != nil {
+			t.Error(err)
+		}
+	})
 	if f, err := os.Open(locked); err == nil {
 		_, err = f.Readdirnames(1)
 		f.Close()
