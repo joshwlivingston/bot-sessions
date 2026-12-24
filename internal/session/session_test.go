@@ -1,7 +1,6 @@
 package session
 
 import (
-	"encoding/json"
 	"errors"
 	"flag"
 	"os"
@@ -11,57 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
-
-func TestRecordFromRelease(t *testing.T) {
-	t.Parallel()
-	data, err := os.ReadFile(filepath.Join("testdata", "v0.4.1-alpha.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := strings.TrimSpace(strings.ReplaceAll(string(data), "\r", ""))
-	var records []Session
-	if err := json.Unmarshal(data, &records); err != nil {
-		t.Fatal(err)
-	}
-	r := records[0]
-	if !r.Ready() || !r.HandedOff() || !r.Restarted() || !reflect.DeepEqual(r.Next(), []string{"review", "12"}) {
-		t.Errorf("hand-over state = %v %v %v %q", r.Ready(), r.HandedOff(), r.Restarted(), r.Next())
-	}
-	if got := r.Prompted(); !got.Equal(time.Date(2026, 11, 30, 10, 1, 0, 0, time.UTC)) {
-		t.Errorf("Prompted() = %v", got)
-	}
-	d := Draft{&r}
-	if !d.Filed() || !reflect.DeepEqual(d.FiledIssues(), []int{14, 15}) {
-		t.Errorf("filed = %v %v", d.Filed(), d.FiledIssues())
-	}
-	if records[1].Error == "" || records[1].Ready() {
-		t.Errorf("second record = %+v", records[1])
-	}
-	got, err := json.MarshalIndent(records, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != want {
-		t.Errorf("marshaled records:\n%s\nwant:\n%s", got, want)
-	}
-}
-
-func TestRecordDropsContinueFromNext(t *testing.T) {
-	t.Parallel()
-	for next, want := range map[string][]string{
-		`["continue","42"]`: {"42"},
-		`["review","42"]`:   {"review", "42"},
-	} {
-		var r Session
-		if err := json.Unmarshal([]byte(`{"next":`+next+`}`), &r); err != nil {
-			t.Fatal(err)
-		}
-		if got := r.Next(); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: Next() = %q, want %q", next, got, want)
-		}
-	}
-}
 
 func TestHandOverMethods(t *testing.T) {
 	t.Parallel()
@@ -434,55 +385,53 @@ func TestTagPrompt(t *testing.T) {
 	}
 }
 
-func TestAgentRecord(t *testing.T) {
+// roundTrip saves s as options and reads it back.
+func roundTrip(s Session) Session {
+	return FromInfo(runner.Info{Name: "app#7", PanePID: 41, Options: s.Options()})
+}
+
+func TestOptionsRoundTrip(t *testing.T) {
 	t.Parallel()
-	data, err := json.Marshal(Session{Agent: "codex"})
-	if err != nil {
-		t.Fatal(err)
+	started := time.Date(2026, 12, 23, 9, 30, 0, 123, time.UTC)
+	s := Session{Name: "app#7", Agent: "codex", Model: "gpt-5", Effort: "high", Issue: 7, Mode: "build", WrapperPID: 41, AgentPID: 42, Worktree: `C:\r\app\.bot-sessions\worktrees\issue-7`, Started: started, ClosingPID: 43, ClosingStarted: started, Error: "line one\nline two", Auto: []string{"plan", "merge"}}
+	s.Prompt(started)
+	s.RecordNext([]string{"review", "7"})
+	s.EndTurn(true)
+	s.SetRestarted(true)
+	d := Draft{Session: &s}
+	d.MarkFiled(12, true)
+	if got := roundTrip(s); !reflect.DeepEqual(got, s) {
+		t.Errorf("round trip = %+v, want %+v", got, s)
 	}
-	var s Session
-	if err := json.Unmarshal(data, &s); err != nil || s.Agent != "codex" {
-		t.Errorf("agent = %q, error %v", s.Agent, err)
+	if got := roundTrip(Session{Name: "app#7"}); !reflect.DeepEqual(got, Session{Name: "app#7"}) {
+		t.Errorf("round trip of an empty session = %+v", got)
+	}
+	for k, v := range (Session{Issue: 7}).Options() {
+		if k != "issue" && v != "" {
+			t.Errorf("option %s of a session with only an issue = %q, want empty", k, v)
+		}
+	}
+	if got := FromInfo(runner.Info{Dead: true, Options: Session{WrapperPID: 41}.Options()}); got.WrapperPID != 0 {
+		t.Errorf("WrapperPID of a dead pane = %d, want 0", got.WrapperPID)
 	}
 }
 
-func TestModelRecord(t *testing.T) {
+func TestAutoRecord(t *testing.T) {
 	t.Parallel()
-	data, err := json.Marshal(Session{Agent: "codex", Model: "gpt-5", Effort: "high"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var s Session
-	if err := json.Unmarshal(data, &s); err != nil || s.Model != "gpt-5" || s.Effort != "high" {
-		t.Errorf("model = %q, effort = %q, error %v", s.Model, s.Effort, err)
-	}
-	data, err = json.Marshal(Session{Agent: "codex"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text := string(data); strings.Contains(text, `"model"`) || strings.Contains(text, `"effort"`) {
-		t.Errorf("record = %s, want neither model nor effort", text)
+	for _, auto := range [][]string{nil, {}, {"plan", "merge"}} {
+		s := roundTrip(Session{Auto: auto})
+		if (s.Auto == nil) != (auto == nil) || !slices.Equal(s.Auto, auto) {
+			t.Errorf("auto %#v came back as %#v", auto, s.Auto)
+		}
 	}
 }
 
-func TestLegacyAgentFlags(t *testing.T) {
+func TestChangedOptions(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ next, want []string }{
-		{[]string{"build", "7", "--provider", "codex", "--provider-args=--model opus"}, []string{"build", "7", "--agent", "codex", "--agent-args=--model opus"}},
-		{[]string{"review", "7", "--provider=codex", "--provider-args", "--model opus"}, []string{"review", "7", "--agent=codex", "--agent-args", "--model opus"}},
-		{[]string{"build", "7", "--agent", "codex", "--agent-args", "--model opus"}, []string{"build", "7", "--agent", "codex", "--agent-args", "--model opus"}},
-	} {
-		data, err := json.Marshal(map[string]any{"issue": 7, "next": tc.next})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var s Session
-		if err := json.Unmarshal(data, &s); err != nil {
-			t.Fatal(err)
-		}
-		if got := s.Next(); !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("Next() = %q, want %q", got, tc.want)
-		}
+	before := Session{Issue: 7, Mode: "plan", AgentPID: 42}.Options()
+	after := Session{Issue: 7, Mode: "build"}.Options()
+	if got, want := ChangedOptions(before, after), map[string]string{"mode": "build", "agent-pid": ""}; !reflect.DeepEqual(got, want) {
+		t.Errorf("ChangedOptions = %v, want %v", got, want)
 	}
 }
 
@@ -492,16 +441,9 @@ func TestRemindHandOff(t *testing.T) {
 	if !s.RemindHandOff() || s.RemindHandOff() {
 		t.Fatal("RemindHandOff reminded other than once")
 	}
-	data, err := json.Marshal(s)
-	if err != nil || !strings.Contains(string(data), `"handOffReminded":true`) {
-		t.Fatalf("JSON %s: %v", data, err)
-	}
-	var back Session
-	if err := json.Unmarshal(data, &back); err != nil {
-		t.Fatal(err)
-	}
+	back := roundTrip(*s)
 	if back.RemindHandOff() {
-		t.Error("RemindHandOff reminded again after a JSON round trip")
+		t.Error("RemindHandOff reminded again after an options round trip")
 	}
 	back.Prompt(time.Now())
 	if !back.RemindHandOff() {
@@ -511,22 +453,5 @@ func TestRemindHandOff(t *testing.T) {
 	next.RecordNext([]string{"end"})
 	if next.RemindHandOff() {
 		t.Error("RemindHandOff reminded a session with a next command")
-	}
-}
-
-func TestAutoRecord(t *testing.T) {
-	t.Parallel()
-	for _, auto := range [][]string{nil, {}, {"plan", "merge"}} {
-		data, err := json.Marshal(Session{Auto: auto})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var s Session
-		if err := json.Unmarshal(data, &s); err != nil {
-			t.Fatal(err)
-		}
-		if (s.Auto == nil) != (auto == nil) || !slices.Equal(s.Auto, auto) {
-			t.Errorf("auto %#v came back as %#v from %s", auto, s.Auto, data)
-		}
 	}
 }

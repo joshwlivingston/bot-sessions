@@ -334,6 +334,10 @@ func runMain() int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	// The test that runs this process keeps its multiplexer sessions in the
+	// same file.
+	fake := newFakeRunner(e)
+	e.newRunner = func(*env) runner.Runner { return fake }
 	return e.run(os.Args[1:], os.Stdout, os.Stderr)
 }
 

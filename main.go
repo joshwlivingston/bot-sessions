@@ -292,8 +292,10 @@ type env struct {
 	// renameThread sets the name of the Codex thread threadID, from a
 	// session in dir.
 	renameThread func(dir, threadID, name string) error
-	// sessionsDir is the folder that holds the session records.
+	// sessionsDir is the folder that holds the lock and the queue.
 	sessionsDir func(e *env) (string, error)
+	// sessionsRoot is the main worktree whose sessions the records are.
+	sessionsRoot func(e *env) (string, error)
 	// lockTimeout is how long a process waits for the records' lock.
 	lockTimeout time.Duration
 	// handOffPoll is how often the wrapper checks its record for a
@@ -442,6 +444,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		closingIssues:      defaultClosingIssues,
 		renameThread:       codex.Rename,
 		sessionsDir:        defaultSessionsDir,
+		sessionsRoot:       func(e *env) (string, error) { return e.mainWorktree(e.dir) },
 		lockTimeout:        lockTimeout,
 		handOffPoll:        handOffPoll,
 		launchWait:         launchWait,

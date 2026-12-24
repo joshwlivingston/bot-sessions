@@ -656,6 +656,8 @@ func TestAdoptCodexSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrapper, child, _ := startAgentWrapper(t, e, wt, 14, "build", "codex")
+	// The wrapper runs in a multiplexer session that lacks a record.
+	fakeRunnerOf(t, e).add(t, runner.Info{Name: "app#14-2", PanePID: wrapper})
 	if err := e.adoptSessions(e.dir, 14, io.Discard); err != nil {
 		t.Fatal(err)
 	}

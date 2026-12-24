@@ -17,6 +17,10 @@ import (
 // sets on a session.
 const OptionPrefix = "@bot-sessions-"
 
+// RemainOnExit names the tmux option that keeps a session after its
+// process exits. Set sets it under its own name, without OptionPrefix.
+const RemainOnExit = "remain-on-exit"
+
 // RootOption names the main worktree that a session belongs to. List keeps
 // only the sessions of one main worktree.
 const RootOption = "root"
@@ -132,6 +136,10 @@ func setArgs(name string, options map[string]string) [][]string {
 	}
 	slices.Sort(keys)
 	for _, k := range keys {
+		if k == RemainOnExit {
+			sets = append(sets, []string{"set-option", "-t", "=" + name, RemainOnExit, options[k]})
+			continue
+		}
 		if options[k] == "" {
 			sets = append(sets, []string{"set-option", "-t", "=" + name, "-u", OptionPrefix + k})
 			continue

@@ -1205,6 +1205,9 @@ func TestFailHandOffKeepsAnotherError(t *testing.T) {
 	failed, running, gone := t.TempDir(), t.TempDir(), t.TempDir()
 	addRecord(t, e, session.Session{Issue: 14, Mode: "review", Worktree: failed, Error: "its tab opened, but the session didn't start within 30s"})
 	addRecord(t, e, session.Session{Issue: 15, Mode: "review", Worktree: running, WrapperPID: 7})
+	// The wrapper's own multiplexer session lacks a record once the next
+	// command has removed it.
+	fakeRunnerOf(t, e).add(t, runner.Info{Name: "app#16", PanePID: os.Getpid()})
 	for _, wt := range []string{failed, running, gone} {
 		if err := e.failHandOff(session.Session{Issue: 16, Mode: "build", Worktree: wt}, "bot-sessions review: refused"); err != nil {
 			t.Fatal(err)

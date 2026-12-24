@@ -16,6 +16,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 // originFixture is a repository whose origin is the bare repository origin.
@@ -134,6 +135,8 @@ func copyOriginFixture(t *testing.T, f originFixture, repo string) string {
 func testEnv(t *testing.T, dir string) *env {
 	t.Helper()
 	e := newEnvIn(dir, strings.NewReader(""))
+	fake := newFakeRunner(e)
+	e.newRunner = func(*env) runner.Runner { return fake }
 	// Tests that close sessions would otherwise ask the developer's roborev
 	// daemon for jobs.
 	e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return nil, nil }

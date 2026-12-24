@@ -23,7 +23,7 @@ import (
 )
 
 // opening is a request to start a session. Its flags describe the one
-// start, and sessions.json never holds them.
+// start, and the session's record never holds them.
 type opening struct {
 	*session.Session
 	// promptFile holds the session's first prompt, in place of the step's
@@ -128,9 +128,10 @@ func (e *env) openNew(root string, sessions []opening, ask bool, before func() e
 // command; otherwise it waits for them itself.
 func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writer) (err error) {
 	created, launched := 0, 0
-	// cleared holds the error of each failed record that a replacing tab
-	// would clear, by worktree. opening is set once every record is ready.
-	cleared := map[string]string{}
+	// failed holds the error of each failed record that a new session
+	// would replace, by worktree. opening is set once every worktree is
+	// ready.
+	failed := map[string]string{}
 	opening := false
 	defer func() {
 		for _, s := range sessions[launched:] {
@@ -138,27 +139,20 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 				os.Remove(s.promptFile)
 			}
 		}
-		// A worktree whose tab never opened would block the next start.
+		// A worktree whose session never started would block the next
+		// start.
 		for _, s := range sessions[launched:created] {
 			if s.replace {
-				// The failed session that the tab would have replaced
-				// stays failed, with the error of the tab that failed to
-				// open.
-				reason, ok := cleared[s.Worktree]
-				if opening {
-					reason = err.Error()
-				}
-				if ok {
-					if ferr := e.failRecord(s.Worktree, 0, reason); ferr != nil {
+				// The failed session that the new one would have replaced
+				// stays failed, with the error of the start that failed.
+				if _, ok := failed[s.Worktree]; ok && opening {
+					if ferr := e.failRecord(s.Worktree, 0, err.Error()); ferr != nil {
 						err = errors.Join(err, ferr)
 					}
 				}
 				continue
 			}
 			if s.existing {
-				if derr := e.dropRecord(s.Worktree); derr != nil {
-					err = errors.Join(err, derr)
-				}
 				continue
 			}
 			// closeSession says why a worktree stays.
@@ -181,19 +175,14 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 		}
 		switch {
 		case s.replace:
-			// A failed record lets every command replace the session.
-			// Cleared, it counts as starting until the new wrapper claims
-			// it.
-			_, err = e.updateRecord(s.Worktree, func(r *session.Session) {
+			var records []session.Session
+			records, err = e.loadSessions()
+			for _, r := range records {
 				if e.samePath(r.Worktree, s.Worktree) && r.Error != "" {
-					cleared[s.Worktree] = r.Error
-					r.Error, r.Started = "", e.now()
+					failed[s.Worktree] = r.Error
 				}
-			})
+			}
 		case s.existing:
-			err = e.updateSessions(func(r []session.Session) ([]session.Session, error) {
-				return append(r, session.Session{Agent: s.Agent, Model: s.Model, Effort: s.Effort, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now(), Auto: s.Auto}), nil
-			})
 		default:
 			err = e.addWorktree(root, s, base)
 		}
@@ -217,14 +206,13 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 			Name: runner.SessionName(root, label, taken),
 			Dir:  s.Worktree,
 			Argv: sessionArgs(root, self, s, extras[i]...),
-			Options: map[string]string{
-				runner.RootOption: root,
-				"mode":            s.Mode,
-				"worktree":        s.Worktree,
-			},
 		}
-		if n := s.issue(); n > 0 {
-			spec.Options["issue"] = strconv.Itoa(n)
+		// A session that replaces another one gets its record when its
+		// wrapper has ended the old session, so the worktree keeps one
+		// record.
+		if !s.replace {
+			spec.Options = session.Session{Agent: s.Agent, Model: s.Model, Effort: s.Effort, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now(), Auto: s.Auto}.Options()
+			spec.Options[runner.RootOption] = root
 		}
 		if err = r.Start(spec); err != nil {
 			break
@@ -507,30 +495,21 @@ func (e *env) fetchBase(root, remote string) (string, error) {
 	return "", fmt.Errorf("%s has neither a default branch nor a main branch; its branches are %s; run: git remote set-head %s <branch>", remote, strings.Join(branches, ", "), remote)
 }
 
-// addWorktree creates the session's worktree, detached at base, and records
-// the session.
+// addWorktree creates the session's worktree, detached at base. Start
+// records the session.
 func (e *env) addWorktree(root string, s opening, base string) error {
 	// The check runs again under the lock, because another start for the
-	// same issue can pass the first check while this one fetches.
-	err := e.updateSessions(func(r []session.Session) ([]session.Session, error) {
+	// same issue can pass the first check while this one fetches. The
+	// worktree is added under the lock too, so the other start finds it.
+	return e.updateSessions(func(r []session.Session) ([]session.Session, error) {
 		if err := e.checkWorktreePath(s, r); err != nil {
 			return nil, err
 		}
-		// checkWorktreePath let only a record with an unknown mode through.
-		// Left in place, it would share the path, and prune or end would
-		// remove the new session's worktree with it.
-		r = slices.DeleteFunc(r, func(old session.Session) bool { return e.samePath(old.Worktree, s.Worktree) })
-		return append(r, session.Session{Agent: s.Agent, Model: s.Model, Effort: s.Effort, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now(), Auto: s.Auto}), nil
+		if out, err := e.git.Cmd(root, "worktree", "add", "-q", "--detach", s.Worktree, base).CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("git worktree add %s: %v: %s", s.Worktree, err, strings.TrimSpace(string(out)))
+		}
+		return r, nil
 	})
-	if err != nil {
-		return err
-	}
-	if out, err := e.git.Cmd(root, "worktree", "add", "-q", "--detach", s.Worktree, base).CombinedOutput(); err != nil {
-		err = fmt.Errorf("git worktree add %s: %v: %s", s.Worktree, err, strings.TrimSpace(string(out)))
-		// A record without a worktree would block the next start.
-		return errors.Join(err, e.dropRecord(s.Worktree))
-	}
-	return nil
 }
 
 func sessionArgs(root, self string, s opening, extra ...string) []string {

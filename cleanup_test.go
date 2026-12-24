@@ -344,6 +344,7 @@ type endingRunner struct {
 	session     runner.Info
 	ended       []int
 	interrupted []string
+	killed      []string
 }
 
 func (r *endingRunner) End(pid int, _ time.Time) error {
@@ -353,6 +354,11 @@ func (r *endingRunner) End(pid int, _ time.Time) error {
 
 func (r *endingRunner) List(string) ([]runner.Info, error) {
 	return []runner.Info{r.session}, nil
+}
+
+func (r *endingRunner) Kill(name string) error {
+	r.killed = append(r.killed, name)
+	return nil
 }
 
 func (r *endingRunner) Interrupt(name string, pid int, _ time.Time) error {
@@ -368,7 +374,7 @@ func TestEndSessionSkipsCtrlCForCodex(t *testing.T) {
 	e.newRunner = func(*env) runner.Runner { return fake }
 	e.sharesConsole = func(int) bool { return false }
 	sleeper := startSleeper(t)
-	rec := session.Session{Agent: "codex", AgentPID: sleeper.pid, Started: sleeper.started, Worktree: "/w/14"}
+	rec := session.Session{Agent: "codex", AgentPID: sleeper.pid, Started: sleeper.started, Worktree: "/w/14", Name: "app#14"}
 	if err := e.endSession(rec); err != nil || len(fake.interrupted) != 0 {
 		t.Errorf("endSession for Codex = %v and interrupted %q, want no Ctrl+C", err, fake.interrupted)
 	}
@@ -387,7 +393,7 @@ func TestEndSessionInterruptsClaudeCodeThroughTheMultiplexer(t *testing.T) {
 	shared := false
 	e.sharesConsole = func(int) bool { return shared }
 	agent := startSleeper(t)
-	rec := session.Session{AgentPID: agent.pid, Started: agent.started, Worktree: "/w/14"}
+	rec := session.Session{AgentPID: agent.pid, Started: agent.started, Worktree: "/w/14", Name: "app#14"}
 	if err := e.endSession(rec); err != nil || !slices.Equal(fake.interrupted, []string{fmt.Sprintf("app#14 %d", agent.pid)}) || agent.running() {
 		t.Errorf("endSession = %v, interrupted %q, agent running %v, want Ctrl+C to app#14 for %d and the agent ended", err, fake.interrupted, agent.running(), agent.pid)
 	}
@@ -415,7 +421,7 @@ func TestEndAgentInterruptsOnTheWrappersConsole(t *testing.T) {
 	// the Ctrl+C.
 	e.sharesConsole = func(int) bool { return true }
 	agent := startSleeper(t)
-	rec := session.Session{AgentPID: agent.pid, Started: agent.started, Worktree: "/w/14"}
+	rec := session.Session{AgentPID: agent.pid, Started: agent.started, Worktree: "/w/14", Name: "app#14"}
 	if err := e.endAgent(rec); err != nil || !slices.Equal(fake.interrupted, []string{fmt.Sprintf("app#14 %d", agent.pid)}) {
 		t.Errorf("endAgent = %v and interrupted %q, want Ctrl+C to app#14 for %d", err, fake.interrupted, agent.pid)
 	}
@@ -428,8 +434,8 @@ func TestEndSessionSendsNoCtrlCOnLinux(t *testing.T) {
 	fake := &endingRunner{session: runner.Info{Name: "app#14", Options: map[string]string{"worktree": "/w/14"}}}
 	e.newRunner = func(*env) runner.Runner { return fake }
 	e.sharesConsole = func(int) bool { return false }
-	rec := session.Session{WrapperPID: 41, AgentPID: 42, Worktree: "/w/14"}
-	if err := e.endSession(rec); err != nil || len(fake.interrupted) != 0 || !slices.Equal(fake.ended, []int{41}) {
-		t.Errorf("endSession on Linux = %v, interrupted %q, ended %v, want only the wrapper ended", err, fake.interrupted, fake.ended)
+	rec := session.Session{WrapperPID: 41, AgentPID: 42, Worktree: "/w/14", Name: "app#14"}
+	if err := e.endSession(rec); err != nil || len(fake.interrupted) != 0 || !slices.Equal(fake.ended, []int{41}) || !slices.Equal(fake.killed, []string{"app#14"}) {
+		t.Errorf("endSession on Linux = %v, interrupted %q, ended %v, killed %q, want only the wrapper ended and app#14 killed", err, fake.interrupted, fake.ended, fake.killed)
 	}
 }

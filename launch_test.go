@@ -255,10 +255,10 @@ func TestLaunchStartsNamedSessions(t *testing.T) {
 	repo := filepath.Base(root)
 	// A session that the new one replaces still holds its name, and so does
 	// a session of another repository with the same folder name.
-	fake.sessions = []runner.Info{
-		{Name: repo + "#12", Options: map[string]string{runner.RootOption: root}},
-		{Name: repo + "#draft-1", Options: map[string]string{runner.RootOption: filepath.Join(t.TempDir(), repo)}},
-	}
+	fake.add(t,
+		runner.Info{Name: repo + "#12", Options: map[string]string{runner.RootOption: root}},
+		runner.Info{Name: repo + "#draft-1", Options: map[string]string{runner.RootOption: filepath.Join(t.TempDir(), repo)}},
+	)
 	if code, stdout, stderr := runPlanCode(e, "12"); code != 0 || !strings.HasSuffix(stdout, "attach with: bot-sessions attach 12\n") {
 		t.Fatalf("plan: exit code = %d, stdout = %q, stderr:\n%s", code, stdout, stderr)
 	}
@@ -267,17 +267,26 @@ func TestLaunchStartsNamedSessions(t *testing.T) {
 	}
 	worktrees := filepath.Join(root, ".bot-sessions", "worktrees")
 	want := []runner.Info{
-		fake.sessions[0],
-		fake.sessions[1],
 		{Name: repo + "#12-2", Options: map[string]string{runner.RootOption: root, "mode": "plan", "worktree": filepath.Join(worktrees, "issue-12"), "issue": "12"}},
 		{Name: repo + "#draft-1-2", Options: map[string]string{runner.RootOption: root, "mode": "draft", "worktree": filepath.Join(worktrees, "draft-1")}},
 	}
-	if !reflect.DeepEqual(fake.sessions, want) {
-		t.Errorf("sessions = %+v, want %+v", fake.sessions, want)
+	got := fake.all(t)[2:]
+	if len(got) != len(want) {
+		t.Fatalf("sessions = %+v, want %+v", got, want)
+	}
+	for i, info := range got {
+		if info.Name != want[i].Name || info.Options["started"] == "" || info.Options["issue"] != want[i].Options["issue"] {
+			t.Errorf("session %d = %+v, want %s with a start time", i, info, want[i].Name)
+		}
+		for k, v := range want[i].Options {
+			if info.Options[k] != v {
+				t.Errorf("session %s's %s = %q, want %q", info.Name, k, info.Options[k], v)
+			}
+		}
 	}
 	for i, argv := range *fake.argvs {
-		if j := slices.Index(argv, "-c"); j < 0 || argv[j+1] != want[i+2].Options["worktree"] || !slices.Contains(argv, "session") {
-			t.Errorf("command %d = %q, want the wrapper in %s", i, argv, want[i+2].Options["worktree"])
+		if j := slices.Index(argv, "-c"); j < 0 || argv[j+1] != want[i].Options["worktree"] || !slices.Contains(argv, "session") {
+			t.Errorf("command %d = %q, want the wrapper in %s", i, argv, want[i].Options["worktree"])
 		}
 	}
 }

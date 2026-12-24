@@ -3,10 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,8 +24,9 @@ import (
 )
 
 // fakeRunner records the tmux command line that would start each session
-// instead of running it, and keeps each session's options in memory. It
-// finds and ends real processes.
+// instead of running it. It keeps each multiplexer session in a file in the
+// sessions folder, so a bot-sessions that a test runs in another process
+// shares them. It finds and ends real processes.
 type fakeRunner struct {
 	runner.Multiplexer
 	argvs *[][]string
@@ -33,12 +35,108 @@ type fakeRunner struct {
 	// run stands in for the wrapper in each session that starts, and may be
 	// nil.
 	run func(spec runner.Spec)
-	mu  sync.Mutex
-	// sessions holds the sessions that started and stay.
-	sessions []runner.Info
+	// file is the file that holds the sessions.
+	file func() (string, error)
+	// killWait is how long End waits for a process to end.
+	killWait func() time.Duration
+	mu       sync.Mutex
 	// calls records the Interrupt, Kill and Attach calls, such as
 	// "kill app#12".
 	calls []string
+}
+
+// newFakeRunner keeps its sessions in e's sessions folder.
+func newFakeRunner(e *env) *fakeRunner {
+	argvs := [][]string{}
+	return &fakeRunner{
+		argvs: &argvs,
+		file: func() (string, error) {
+			dir, err := e.sessionsDir(e)
+			return filepath.Join(dir, "fake-multiplexer.json"), err
+		},
+		killWait: func() time.Duration { return e.killWait },
+	}
+}
+
+func (f *fakeRunner) End(pid int, started time.Time) error {
+	return runner.Multiplexer{KillWait: f.killWait()}.End(pid, started)
+}
+
+// update passes the sessions to change under the file's lock, and saves
+// what change returns.
+func (f *fakeRunner) update(change func([]runner.Info) []runner.Info) error {
+	path, err := f.file()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Dir(path)); errors.Is(err, fs.ErrNotExist) {
+		// A missing folder holds no sessions, and a read leaves it missing.
+		if change == nil {
+			return nil
+		}
+		if infos := change(nil); infos == nil {
+			return nil
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	var unlock func()
+	for deadline := time.Now().Add(lockTimeout); ; {
+		var busy bool
+		if unlock, busy, err = tryLock(path + ".lock"); !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s.lock stays locked", path)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	var infos []runner.Info
+	data, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(data, &infos)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if change == nil {
+		return nil
+	}
+	data, err = json.Marshal(change(infos))
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Dir(path), filepath.Base(path), data)
+}
+
+// read returns every session.
+func (f *fakeRunner) read() ([]runner.Info, error) {
+	var all []runner.Info
+	err := f.update(func(infos []runner.Info) []runner.Info { all = infos; return infos })
+	return all, err
+}
+
+// all returns every session.
+func (f *fakeRunner) all(t *testing.T) []runner.Info {
+	t.Helper()
+	all, err := f.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return all
+}
+
+// add adds sessions.
+func (f *fakeRunner) add(t *testing.T, sessions ...runner.Info) {
+	t.Helper()
+	if err := f.update(func(infos []runner.Info) []runner.Info { return append(infos, sessions...) }); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (f *fakeRunner) Start(spec runner.Spec) error {
@@ -49,9 +147,18 @@ func (f *fakeRunner) Start(spec runner.Spec) error {
 			return fmt.Errorf("tmux: %v", err)
 		}
 	}
-	f.mu.Lock()
-	f.sessions = append(f.sessions, runner.Info{Name: spec.Name, Options: maps.Clone(spec.Options)})
-	f.mu.Unlock()
+	options := map[string]string{}
+	for k, v := range spec.Options {
+		if v != "" {
+			options[k] = v
+		}
+	}
+	err := f.update(func(infos []runner.Info) []runner.Info {
+		return append(infos, runner.Info{Name: spec.Name, Options: options})
+	})
+	if err != nil {
+		return err
+	}
 	if f.run != nil {
 		f.run(spec)
 	}
@@ -59,32 +166,41 @@ func (f *fakeRunner) Start(spec runner.Spec) error {
 }
 
 func (f *fakeRunner) List(root string) ([]runner.Info, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var infos []runner.Info
-	for _, s := range f.sessions {
+	infos, err := f.read()
+	var listed []runner.Info
+	for _, s := range infos {
 		if root == "" || strings.EqualFold(filepath.Clean(s.Options[runner.RootOption]), filepath.Clean(root)) {
-			infos = append(infos, runner.Info{Name: s.Name, PanePID: s.PanePID, Dead: s.Dead, Options: maps.Clone(s.Options)})
+			listed = append(listed, s)
 		}
 	}
-	return infos, nil
+	return listed, err
 }
 
 func (f *fakeRunner) Set(name string, options map[string]string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	i := slices.IndexFunc(f.sessions, func(s runner.Info) bool { return s.Name == name })
-	if i < 0 {
-		return fmt.Errorf("tmux set-option: can't find session: %s", name)
-	}
-	for k, v := range options {
-		if v == "" {
-			delete(f.sessions[i].Options, k)
-		} else {
-			f.sessions[i].Options[k] = v
+	found := false
+	err := f.update(func(infos []runner.Info) []runner.Info {
+		for i := range infos {
+			if infos[i].Name != name {
+				continue
+			}
+			found = true
+			if infos[i].Options == nil {
+				infos[i].Options = map[string]string{}
+			}
+			for k, v := range options {
+				if v == "" {
+					delete(infos[i].Options, k)
+				} else {
+					infos[i].Options[k] = v
+				}
+			}
 		}
+		return infos
+	})
+	if err == nil && !found {
+		err = fmt.Errorf("tmux set-option: can't find session: %s", name)
 	}
-	return nil
+	return err
 }
 
 func (f *fakeRunner) Interrupt(name string, pid int, _ time.Time) error {
@@ -94,10 +210,9 @@ func (f *fakeRunner) Interrupt(name string, pid int, _ time.Time) error {
 
 func (f *fakeRunner) Kill(name string) error {
 	f.record("kill " + name)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.sessions = slices.DeleteFunc(f.sessions, func(s runner.Info) bool { return s.Name == name })
-	return nil
+	return f.update(func(infos []runner.Info) []runner.Info {
+		return slices.DeleteFunc(infos, func(s runner.Info) bool { return s.Name == name })
+	})
 }
 
 func (f *fakeRunner) Attach(name string) error {
@@ -111,12 +226,12 @@ func (f *fakeRunner) record(call string) {
 	f.calls = append(f.calls, call)
 }
 
-// fakeRunnerOf returns the fakeRunner that fakeStart installed.
+// fakeRunnerOf returns the fakeRunner that testEnv installed.
 func fakeRunnerOf(t *testing.T, e *env) *fakeRunner {
 	t.Helper()
 	f, ok := e.newRunner(e).(*fakeRunner)
 	if !ok {
-		t.Fatal("fakeStart has not run")
+		t.Fatal("the env lacks the fake runner")
 	}
 	return f
 }
@@ -139,8 +254,8 @@ func fakeStart(t *testing.T, e *env, system string) *[][]string {
 	e.goos = system
 	e.lookPath = func(file string) (string, error) { return file, nil }
 	e.toolVersion, e.ghAuth = fakeVersions, ghSignedIn
-	fake := &fakeRunner{Multiplexer: defaultNewRunner(e).(runner.Multiplexer), argvs: &argvs}
-	e.newRunner = func(*env) runner.Runner { return fake }
+	fake := fakeRunnerOf(t, e)
+	fake.argvs, fake.fail, fake.run = &argvs, nil, nil
 	// The fake runner runs no wrappers, unless a test sets run.
 	e.launchWait = 0
 	return &argvs

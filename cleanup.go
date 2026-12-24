@@ -454,35 +454,34 @@ func (e *env) endAgentWith(rec session.Session, skipShared bool) error {
 	a := agentOrDefault(agentList(e.claude), recordedAgent(rec.Agent))
 	p := agent.Process{PID: rec.AgentPID, Started: rec.Started, KillWait: e.killWait, End: r.End}
 	if e.goos == "windows" && a.Interruptible() && !(skipShared && e.sharesConsole(rec.AgentPID)) {
-		if name := e.multiplexerName(r, rec); name != "" {
-			p.Interrupt = func(pid int) error { return r.Interrupt(name, pid, rec.Started) }
+		if rec.Name != "" {
+			p.Interrupt = func(pid int) error { return r.Interrupt(rec.Name, pid, rec.Started) }
 		}
 	}
 	return a.End(p)
 }
 
-// multiplexerName names the multiplexer session that runs rec, or returns
-// "" when none does.
-func (e *env) multiplexerName(r runner.Runner, rec session.Session) string {
-	infos, err := r.List("")
-	if err != nil {
-		return ""
-	}
-	for _, info := range infos {
-		if e.samePath(info.Options["worktree"], rec.Worktree) {
-			return info.Name
-		}
-	}
-	return ""
-}
-
-// endSession ends a session's agent and its wrapper, which ends the
-// session's multiplexer session. On Windows the agent ends first, with
+// endSession ends a session's agent and its wrapper, then its multiplexer
+// session, which remain-on-exit can keep. A session without a running
+// wrapper keeps its multiplexer session: a wrapper that runs its hand-off
+// command there exits on its own. On Windows the agent ends first, with
 // Ctrl+C through the multiplexer session for Claude Code: Ctrl+C from the
 // console API fails to reach a process inside psmux. The wrapper then sees
 // the claim and exits with status 0. Elsewhere the wrapper's process group
 // is ended.
 func (e *env) endSession(rec session.Session) error {
+	if err := e.endProcesses(rec); err != nil {
+		return err
+	}
+	if rec.WrapperPID > 0 && rec.Name != "" {
+		// The session ends with its wrapper unless remain-on-exit keeps it.
+		_ = e.newRunner(e).Kill(rec.Name)
+	}
+	return nil
+}
+
+// endProcesses ends rec's agent and wrapper, as endSession describes.
+func (e *env) endProcesses(rec session.Session) error {
 	r := e.newRunner(e)
 	if e.goos == "windows" && rec.AgentPID > 0 {
 		if err := e.endAgentWith(rec, true); err != nil {
@@ -506,7 +505,7 @@ func (e *env) endSession(rec session.Session) error {
 // defaultNewRunner starts, finds and ends sessions in tmux, or psmux on
 // Windows.
 func defaultNewRunner(e *env) runner.Runner {
-	return runner.Multiplexer{KillWait: e.killWait, Fields: []string{"mode", "worktree", "issue"}}
+	return runner.Multiplexer{KillWait: e.killWait, Fields: session.OptionNames()}
 }
 
 // startGrace is how long a record may wait for its wrapper to start.
