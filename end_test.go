@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -589,5 +591,45 @@ func TestEndRemovesTheWorktreeOfAnEndedSession(t *testing.T) {
 	}
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Errorf("%s stays after a yes: %v", wt, err)
+	}
+}
+
+// answerAfter runs before when the answer is first read, then reads answer.
+type answerAfter struct {
+	before func()
+	answer io.Reader
+}
+
+func (a *answerAfter) Read(p []byte) (int, error) {
+	if a.before != nil {
+		a.before()
+		a.before = nil
+	}
+	return a.answer.Read(p)
+}
+
+func TestEndKeepsAnEndedWorktreeThatANewSessionTook(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setPRs(t, e, nil, nil)
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if err := fakeRunnerOf(t, e).update(func([]runner.Info) []runner.Info { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	wt := worktreeOf(t, e, 14)
+	commitAll(t, wt, "unpushed work")
+	// A new session opens in the worktree while end asks about its work.
+	e.stdin = &answerAfter{before: func() {
+		addRecord(t, e, session.Session{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now()})
+	}, answer: strings.NewReader("y\n")}
+	code, stdout, stderr := runEndCode(t, e, "14")
+	if want := "kept " + wt + ", which a new session now uses\n"; code != 0 || !strings.HasSuffix(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("%s went after a new session took it: %v", wt, err)
 	}
 }
