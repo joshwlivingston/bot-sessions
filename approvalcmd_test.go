@@ -795,10 +795,9 @@ func TestApprovalPlanDrafts(t *testing.T) {
 		}
 	}
 	writeAuto(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(14))), "build")
-	if got := drafts("build", "14"); len(got) != 0 {
-		t.Errorf("build 14 in the auto file: %+v, want none", got)
-	}
-	if got := drafts("14"); len(got) != 0 {
-		t.Errorf("14 with build in the auto file: %+v, want none", got)
+	for _, args := range [][]string{{"build", "14"}, {"14"}} {
+		if got := drafts(args...); len(got) != 1 || got[0].Action != "bot-sessions build" || !reflect.DeepEqual(got[0].Plans, want) {
+			t.Errorf("%v with build in the auto file: %+v, want bot-sessions build with %+v", args, got, want)
+		}
 	}
 }

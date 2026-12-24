@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -104,6 +106,65 @@ func TestShowPlan(t *testing.T) {
 				t.Error("the changed plan is recorded as shown")
 			}
 		})
+	}
+}
+
+func TestShowPlanInLinkedWorktree(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"build", "14"}, {"approve", "14"}, {"14"}} {
+		for _, slash := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s slash %v", strings.Join(args, " "), slash), func(t *testing.T) {
+				t.Parallel()
+				e, wt := handOffPlan(t, false)
+				if _, err := e.updateRecord(wt, func(r *session.Session) {
+					r.TakeNext()
+					r.RecordNext([]string{"build", "14"})
+				}); err != nil {
+					t.Fatal(err)
+				}
+				root, err := e.startRoot()
+				if err != nil {
+					t.Fatal(err)
+				}
+				plan := writeRendered(t, root, 14, draftFile(14), "Plan")
+				writeAuto(t, filepath.Join(root, filepath.FromSlash(autoFile(14))), "build", "approve")
+				e.dir = wt
+				rootArg := filepath.FromSlash(root)
+				if slash {
+					rootArg = filepath.ToSlash(root)
+				}
+				call := approval.Call{Dir: wt, Args: append([]string{"-C", rootArg}, args...)}
+				unshown := func() string {
+					t.Helper()
+					a, err := approval.DescribeCall(call, "plan", approvalCommands(), e.approvalTargets)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !a.Targets.Auto {
+						t.Errorf("%v: Targets.Auto = false, want true", args)
+					}
+					return chatcheck.Unshown(a.Drafts, approval.ShownDraft(a.Dir), call.ShowLine())
+				}
+				if want := " show " + strings.Join(args, " "); !strings.HasSuffix(call.ShowLine(), want) {
+					t.Errorf("ShowLine = %q, want it to end with %q", call.ShowLine(), want)
+				}
+				next := "\nNext: " + call.ShowLine()
+				if got := unshown(); !strings.HasPrefix(got, chatcheck.DenyUnshown+"\n\n") || !strings.HasSuffix(got, next) {
+					t.Errorf("before show: denial = %q, want %q ending in %q", got, chatcheck.DenyUnshown, next)
+				}
+				var stdout, stderr bytes.Buffer
+				code := e.run(append([]string{"-C", rootArg, "show"}, args...), &stdout, &stderr)
+				if code != 0 || stderr.String() != "" {
+					t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+				}
+				if !strings.HasSuffix(stdout.String(), "\n\n"+plan) {
+					t.Errorf("stdout = %q, want it to end with the plan %q", stdout.String(), plan)
+				}
+				if got := unshown(); got != "" {
+					t.Errorf("after show: denial = %q, want none", got)
+				}
+			})
+		}
 	}
 }
 
