@@ -51,7 +51,7 @@ type Action struct {
 type Command struct {
 	// NoApproval lets the command run without a prompt.
 	NoApproval bool
-	// HandOff marks a command that a ready session hands its tab to.
+	// HandOff marks a command that a ready session hands off to.
 	HandOff bool
 }
 

@@ -1,7 +1,7 @@
 Action: bot-sessions replan
 Repository: o/r (from the origin remote)
 Folder: <dir>
-Session: when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once
+Session: when this session's step is done and no other command waits to run after it, the session closes after this turn and then the command runs; otherwise the command runs at once
 Numbers: #14
 Reason:
 The issue changed.
