@@ -27,6 +27,10 @@ func TestParseSessionArgs(t *testing.T) {
 			t.Errorf("parseSessionArgs(sessionArgs(%+v)) = %+v, %v, want %+v, true", s, got, ok, want)
 		}
 	}
+	if got, ok := parseSessionArgs([]string{os.Args[0], "-C", "/w", "session", "--issue", "9", "--mode", "plan", "--", "claude"}); !ok || got.Issue != 9 || got.Mode != "plan" {
+		t.Errorf("parseSessionArgs with -C = %+v, %v, want #9 in plan, true", got, ok)
+	}
+	// A wrapper from an older release lacks -C.
 	if got, ok := parseSessionArgs([]string{os.Args[0], "session", "--issue=7", "--mode=review", "--", "claude"}); !ok || got.Issue != 7 || got.Mode != "review" {
 		t.Errorf("parseSessionArgs with --issue=7 = %+v, %v, want #7 in review, true", got, ok)
 	}
@@ -38,6 +42,7 @@ func TestParseSessionArgs(t *testing.T) {
 		{"claude.exe", "session", "--issue", "7", "--mode", "plan"},
 		{os.Args[0], "end", "--issue", "7", "--mode", "plan"},
 		{os.Args[0], "session", "--mode", "plan", "--", "--issue", "7"},
+		{os.Args[0], "-C", "/w", "end", "--issue", "7", "--mode", "plan"},
 	} {
 		if got, ok := parseSessionArgs(argv); ok {
 			t.Errorf("parseSessionArgs(%q) = %+v, true, want false", argv, got)
@@ -288,7 +293,10 @@ func TestLaunchStartsNamedSessions(t *testing.T) {
 		}
 	}
 	for i, argv := range *fake.argvs {
-		if j := slices.Index(argv, "-c"); j < 0 || argv[j+1] != want[i].Options["worktree"] || !slices.Contains(argv, "session") {
+		if j := slices.Index(argv, "-c"); j < 0 || argv[j+1] != filepath.Dir(root) {
+			t.Errorf("command %d = %q, want the session started in %s", i, argv, filepath.Dir(root))
+		}
+		if j := slices.Index(argv, "-C"); j < 0 || argv[j+1] != want[i].Options["worktree"] || argv[j+2] != "session" {
 			t.Errorf("command %d = %q, want the wrapper in %s", i, argv, want[i].Options["worktree"])
 		}
 	}

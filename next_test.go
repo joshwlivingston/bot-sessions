@@ -35,6 +35,8 @@ type fakeRunner struct {
 	// run stands in for the wrapper in each session that starts, and may be
 	// nil.
 	run func(spec runner.Spec)
+	// kill runs before each Kill, and may be nil.
+	kill func(name string)
 	// file is the file that holds the sessions.
 	file func() (string, error)
 	// killWait is how long End waits for a process to end.
@@ -216,6 +218,9 @@ func (f *fakeRunner) Interrupt(name string, pid int, _ time.Time) error {
 
 func (f *fakeRunner) Kill(name string) error {
 	f.record("kill " + name)
+	if f.kill != nil {
+		f.kill(name)
+	}
 	return f.update(func(infos []runner.Info) []runner.Info {
 		return slices.DeleteFunc(infos, func(s runner.Info) bool { return s.Name == name })
 	})
@@ -274,7 +279,8 @@ func runNextCode(e *env, args ...string) (int, string, string) {
 }
 
 // formatArgvs shows one argument per line and a blank line between commands.
-// The repository root becomes <root> so snapshots match on every machine.
+// The repository root becomes <root>, and its parent folder <parent>, so
+// snapshots match on every machine.
 func formatArgvs(t *testing.T, e *env, argvs [][]string) string {
 	t.Helper()
 	root, err := e.git.Root(e.dir)
@@ -289,7 +295,11 @@ func formatArgvs(t *testing.T, e *env, argvs [][]string) string {
 		}
 		for _, a := range argv {
 			a = strings.ReplaceAll(a, worktrees, "<worktrees>/")
-			b.WriteString(strings.ReplaceAll(a, filepath.FromSlash(root), "<root>") + "\n")
+			a = strings.ReplaceAll(a, filepath.FromSlash(root), "<root>")
+			if a == filepath.Dir(filepath.FromSlash(root)) {
+				a = "<parent>"
+			}
+			b.WriteString(a + "\n")
 		}
 	}
 	return b.String()

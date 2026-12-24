@@ -151,6 +151,10 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 		if err := e.checkUnused(root, rec, e.remainingProcesses(rec)); err != nil {
 			return false, err
 		}
+		if err := e.endDeadMultiplexer(rec); err != nil {
+			_ = e.release(rec.Worktree)
+			return false, err
+		}
 		args := []string{"worktree", "remove"}
 		if approved {
 			args = append(args, "--force")
@@ -318,6 +322,10 @@ func (e *env) removeLeftover(root string, rec session.Session, kill, issue bool,
 		return false, err
 	}
 	if err := e.checkUnused(root, rec, e.remainingProcesses(rec)); err != nil {
+		return false, err
+	}
+	if err := e.endDeadMultiplexer(rec); err != nil {
+		_ = e.release(rec.Worktree)
 		return false, err
 	}
 	if err := os.RemoveAll(rec.Worktree); err != nil {
@@ -552,8 +560,33 @@ func (e *env) endSession(rec session.Session) error {
 			return err
 		}
 	}
-	// psmux's server for the session works in the worktree, and exits a
-	// moment after the kill.
+	// psmux's server for a session that an older release started in the
+	// worktree exits a moment after the kill.
+	e.waitMultiplexerGone(rec.Worktree, e.killWait)
+	return nil
+}
+
+// endDeadMultiplexer ends rec's multiplexer session when its process has
+// exited and remain-on-exit keeps it. On Windows, the psmux server of a
+// session that an older release started in the worktree holds the folder
+// until the session ends. A live session stays, because a wrapper without a
+// record may still run its hand-off command there. The kill also drops the
+// record, which the session's options hold.
+func (e *env) endDeadMultiplexer(rec session.Session) error {
+	if rec.Name == "" {
+		return nil
+	}
+	r := e.newRunner(e)
+	infos, err := r.List("")
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(infos, func(i runner.Info) bool { return i.Name == rec.Name && i.Dead }) {
+		return nil
+	}
+	if err := r.Kill(rec.Name); err != nil {
+		return err
+	}
 	e.waitMultiplexerGone(rec.Worktree, e.killWait)
 	return nil
 }

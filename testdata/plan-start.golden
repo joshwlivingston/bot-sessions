@@ -4,9 +4,11 @@ new-session
 -s
 001#12
 -c
-<worktrees>/issue-12
+<parent>
 --
 bot-sessions
+-C
+<worktrees>/issue-12
 session
 --issue
 12
@@ -27,9 +29,11 @@ new-session
 -s
 001#14
 -c
-<worktrees>/issue-14
+<parent>
 --
 bot-sessions
+-C
+<worktrees>/issue-14
 session
 --issue
 14

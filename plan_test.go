@@ -445,8 +445,8 @@ func TestPlanBareRepositoryCreatesPlanFolder(t *testing.T) {
 	if len(*argvs) != 1 {
 		t.Fatalf("commands = %q, want one", *argvs)
 	}
-	if j := slices.Index((*argvs)[0], "-c"); j < 0 || (*argvs)[0][j+1] != want {
-		t.Errorf("argv = %q, want -c %s", (*argvs)[0], want)
+	if j := slices.Index((*argvs)[0], "-C"); j < 0 || (*argvs)[0][j+1] != want {
+		t.Errorf("argv = %q, want -C %s", (*argvs)[0], want)
 	}
 }
 

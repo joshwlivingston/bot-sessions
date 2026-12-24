@@ -346,6 +346,11 @@ func (e *env) hasBranch(worktree string) (bool, error) {
 	if _, err := os.Stat(worktree); errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
+	// A failed removal leaves an empty folder, which holds no work. Closing
+	// the plan session removes it.
+	if entries, err := os.ReadDir(worktree); err == nil && len(entries) == 0 {
+		return false, nil
+	}
 	// Without its .git entry, git in the folder reads the main worktree.
 	if _, err := os.Lstat(filepath.Join(worktree, ".git")); err != nil {
 		return false, fmt.Errorf("%s lacks a readable .git entry: %v", worktree, err)
