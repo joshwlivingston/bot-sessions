@@ -31,6 +31,7 @@ Available Commands:
   restart       open a new session in each issue's worktree and mode, and close the old one
   review        open a review session that checks each issue's branch against the issue
   rules         print one topic of the shared rules, filled in for the current repository
+  search        list issues or pull requests that match keywords, from the local copy of GitHub
   sessions      show each session that bot-sessions opened, its issue's state and its process
   setup         open a session that checks this repository before it adopts bot-sessions
   show          show the title and body that a protected command sends, or the plan that it approves, and mark them as shown

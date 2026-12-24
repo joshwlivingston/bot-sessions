@@ -473,3 +473,45 @@ func TestRefreshClearsErrorAndSavesFeeds(t *testing.T) {
 		t.Errorf("OpenPRs = %+v, want #5 with its head", prs)
 	}
 }
+
+func TestSearch(t *testing.T) {
+	t.Parallel()
+	d := filled(t)
+	save(t, d, app,
+		Item{Number: 7, State: "OPEN", Title: "100% done"},
+		Item{Number: 8, State: "OPEN", Title: "100 done", Comments: []gh.ItemComment{{Body: "A WIDGET broke"}}},
+	)
+	numbers := func(items []Item) []int {
+		var ns []int
+		for _, it := range items {
+			ns = append(ns, it.Number)
+		}
+		return ns
+	}
+	for _, tc := range []struct {
+		keywords []string
+		state    string
+		prs      bool
+		want     []int
+	}{
+		{[]string{"100%"}, "all", false, []int{7}},
+		{[]string{"100"}, "all", false, []int{8, 7}},
+		{[]string{"widget"}, "all", false, []int{8}},
+		{[]string{"100", "widget"}, "all", false, []int{8}},
+		{[]string{"o"}, "closed", false, []int{4}},
+		{nil, "open", true, []int{5}},
+		{nil, "closed", true, []int{6}},
+	} {
+		items, err := d.Search(app, tc.keywords, tc.state, tc.prs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := numbers(items); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("Search(%q, %s, prs %v) = %v, want %v", tc.keywords, tc.state, tc.prs, got, tc.want)
+		}
+	}
+	items, err := d.Search(app, []string{"first"}, "all", false)
+	if err != nil || len(items) != 1 || len(items[0].BlockedBy) != 2 || items[0].Parent == nil {
+		t.Errorf("Search(first) = %+v, %v, want #1 with its parent and blockers", items, err)
+	}
+}
