@@ -251,15 +251,16 @@ func (f Refresher) items(ctx context.Context, r Repo, s RepoState) error {
 	case !filled, c.truncated:
 		return f.fill(ctx, r, s.Tracked, done)
 	}
-	if c.merged || len(c.shas) > 0 {
-		prs, err := f.DB.OpenPRs(r)
-		if err != nil {
-			return err
-		}
-		for _, pr := range prs {
-			if c.merged || c.shas[pr.Head.SHA] {
-				c.numbers[pr.Number] = true
-			}
+	// GitHub computes a pull request's mergeable state after its last
+	// update, and that leaves the feeds quiet. Each pass reads an UNKNOWN
+	// state again until GitHub reports MERGEABLE or CONFLICTING.
+	prs, err := f.DB.OpenPRs(r)
+	if err != nil {
+		return err
+	}
+	for _, pr := range prs {
+		if c.merged || c.shas[pr.Head.SHA] || pr.Head.Mergeable == "UNKNOWN" {
+			c.numbers[pr.Number] = true
 		}
 	}
 	if !s.Tracked {

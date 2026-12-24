@@ -272,6 +272,32 @@ func TestMergeDecidesFromRefreshedCopy(t *testing.T) {
 	}
 }
 
+func TestMergeRereadsUnknownMergeable(t *testing.T) {
+	t.Parallel()
+	for _, mergeable := range []string{"MERGEABLE", "UNKNOWN"} {
+		e, merged := setMerge(t, nil)
+		stubGhRepo(t, e)
+		e.fetchMergeTargets = defaultFetchMergeTargets
+		e.checkCopy = defaultCheckCopy
+		e.fetchPRHead = defaultFetchPRHead
+		fillCopyWithFeeds(t, e,
+			ghcopy.Item{Number: 12, State: "OPEN"},
+			ghcopy.Item{Number: 20, IsPR: true, State: "OPEN", Closes: []gh.IssueRef{ref(12, "OPEN")}, Head: gh.Head{Branch: "feat/20", SHA: "sha20", Base: "main",
+				Mergeable: "UNKNOWN", Checks: []gh.Check{{Name: "test", Status: "COMPLETED", Conclusion: "SUCCESS"}}}},
+		)
+		stubFeeds(e, nil, map[int]string{20: `{"__typename":"PullRequest","number":20,"state":"OPEN","headRefName":"feat/20","headRefOid":"sha20",` +
+			`"baseRefName":"main","mergeable":"` + mergeable + `","closingIssuesReferences":{"nodes":[{"number":12,"state":"OPEN","repository":{"nameWithOwner":"o/r"}}]},` +
+			`"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS"}]}}}}]}}`})
+		code, _, stderr := runMergeCode(e, "20")
+		switch {
+		case mergeable == "MERGEABLE" && (code != 0 || !slices.Equal(*merged, []int{20})):
+			t.Errorf("MERGEABLE on GitHub: exit code = %d, stderr = %q, merged %v, want #20 merged", code, stderr, *merged)
+		case mergeable == "UNKNOWN" && (code != 1 || !strings.Contains(stderr, "GitHub is still checking PR #20 for conflicts with main")):
+			t.Errorf("UNKNOWN on GitHub: exit code = %d, stderr = %q, want 1 and GitHub is still checking PR #20", code, stderr)
+		}
+	}
+}
+
 func TestReviewGateSeesNewFailedRun(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())

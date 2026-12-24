@@ -295,6 +295,32 @@ func TestMergedEventReadsOpenPullRequests(t *testing.T) {
 	}
 }
 
+func TestQuietPassRereadsUnknownMergeable(t *testing.T) {
+	t.Parallel()
+	h := filledHub(t)
+	h.set(app, prNode(6, "OPEN", "sha6", "UNKNOWN"))
+	if err := h.f.Update(context.Background(), app, []int{6}); err != nil {
+		t.Fatal(err)
+	}
+	h.set(app, prNode(6, "OPEN", "sha6", "MERGEABLE"))
+	h.quiet(app, true)
+	h.quiet(lib, false)
+	h.reads = nil
+	h.pass()
+	if want := []string{"o/app:6"}; !reflect.DeepEqual(h.reads, want) {
+		t.Errorf("reads = %v, want %v", h.reads, want)
+	}
+	head, err := h.f.DB.PRHead(app, 6)
+	if err != nil || head.Mergeable != "MERGEABLE" {
+		t.Errorf("app#6 head = %+v, %v, want MERGEABLE", head, err)
+	}
+	h.reads = nil
+	h.pass()
+	if len(h.reads) != 0 {
+		t.Errorf("second quiet pass read %v, want nothing", h.reads)
+	}
+}
+
 func TestRunsFeedReadsPullRequestWithThatHead(t *testing.T) {
 	t.Parallel()
 	h := filledHub(t)
