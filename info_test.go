@@ -192,3 +192,60 @@ func TestInfoStartsNoProgram(t *testing.T) {
 		}
 	}
 }
+
+func TestInfoWatchWaitsForFailedLog(t *testing.T) {
+	t.Parallel()
+	e, _ := localStatusEnv(t, "https://github.com/o/r.git")
+	url := "https://github.com/o/r/actions/runs/7/job/1"
+	pr := func(check gh.Check) ghcopy.Item {
+		return ghcopy.Item{Number: 31, IsPR: true, State: "OPEN", Title: "PR", Head: gh.Head{Branch: "b", SHA: "abc", Repo: "o/r", Base: "main", Mergeable: "MERGEABLE", Checks: []gh.Check{check}}}
+	}
+	fillCopy(t, e, infoRepo, pr(gh.Check{Name: "test", Workflow: "ci", Status: "IN_PROGRESS", URL: url}))
+	sleeps := 0
+	e.sleep = func(context.Context, time.Duration) bool {
+		sleeps++
+		switch sleeps {
+		case 2:
+			fillCopy(t, e, infoRepo, pr(infoCheck("test", "FAILURE", url)))
+		case 4:
+			if err := openTestCopy(t, e).SaveLog(infoRepo, "7", ghcopy.RunLog{Attempt: "2026-01-02T05:00:00Z", Text: "FAIL TestSeven\n"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return sleeps < 10
+	}
+	code, stdout, stderr := runInfo(t, e, "--watch", "--log-failed", "31")
+	if want := "CI on the head failed: test.\n\nLog of failed run 7:\nFAIL TestSeven\n"; code != 1 || stderr != "" || !strings.HasSuffix(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and %q", code, stdout, stderr, want)
+	}
+	if sleeps != 4 {
+		t.Errorf("sleeps = %d, want 4", sleeps)
+	}
+}
+
+func TestInfoFailedLogNotes(t *testing.T) {
+	t.Parallel()
+	e, _ := localStatusEnv(t, "https://github.com/o/r.git")
+	rerun := infoCheck("test", "FAILURE", "https://github.com/o/r/actions/runs/7/job/1")
+	rerun.StartedAt = "2026-01-02T06:00:00Z"
+	fillCopy(t, e, infoRepo,
+		ghcopy.Item{Number: 31, IsPR: true, State: "OPEN", Title: "rerun", Head: gh.Head{SHA: "a", Checks: []gh.Check{rerun}}},
+		ghcopy.Item{Number: 32, IsPR: true, State: "OPEN", Title: "running", Head: gh.Head{SHA: "b", Checks: []gh.Check{
+			infoCheck("test", "FAILURE", "https://github.com/o/r/actions/runs/8/job/1"),
+			{Name: "lint", Workflow: "ci", Status: "IN_PROGRESS", URL: "https://github.com/o/r/actions/runs/8/job/2"},
+		}}},
+	)
+	// The saved log is the first attempt's, before the rerun.
+	if err := openTestCopy(t, e).SaveLog(infoRepo, "7", ghcopy.RunLog{Attempt: "2026-01-02T05:00:00Z", Text: "old failure\n"}); err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[string]string{
+		"31": "\nThe local copy lacks the log of failed run 7; the background refresh saves it at its next pass.\n",
+		"32": "\nFailed run 8 is still running; the background refresh saves its log after it finishes.\n",
+	} {
+		code, stdout, stderr := runInfo(t, e, "--log-failed", n)
+		if code != 0 || stderr != "" || !strings.HasSuffix(stdout, want) {
+			t.Errorf("info --log-failed %s = %d, %q, %q, want it to end with %q", n, code, stdout, stderr, want)
+		}
+	}
+}

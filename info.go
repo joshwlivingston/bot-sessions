@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,6 +57,8 @@ type infoView struct {
 	// by run id.
 	logs       map[string]string
 	generation int64
+	// refreshError is the message of the repository's last failed refresh.
+	refreshError string
 }
 
 func (e *env) runInfo(opts infoOptions, args []string, stdout, stderr io.Writer) int {
@@ -103,7 +106,7 @@ func (e *env) runInfo(opts infoOptions, args []string, stdout, stderr io.Writer)
 	if opts.watch {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		if v, err = e.watchInfo(ctx, v, read); err != nil {
+		if v, err = e.watchInfo(ctx, v, read, opts.logFailed); err != nil {
 			if ctx.Err() == nil {
 				fmt.Fprintf(stderr, "bot-sessions info: %v\n", err)
 			}
@@ -123,16 +126,21 @@ func (e *env) runInfo(opts infoOptions, args []string, stdout, stderr io.Writer)
 }
 
 // watchInfo rereads the copy each time its generation changes, until the
-// pull request's head has a check and none is running.
-func (e *env) watchInfo(ctx context.Context, v infoView, read func() (infoView, error)) (infoView, error) {
+// pull request's head has a check and none is running. With logs, it also
+// waits until the copy holds the log of each failed run, or until a refresh
+// fails, because the refresh reads the logs after it saves the checks.
+func (e *env) watchInfo(ctx context.Context, v infoView, read func() (infoView, error), logs bool) (infoView, error) {
 	tick := e.copyTick
 	if tick <= 0 {
 		tick = time.Second
 	}
-	for {
-		if running, _ := v.it.Head.CI(); len(v.it.Head.Checks) > 0 && len(running) == 0 {
-			return v, nil
+	done := func(v infoView) bool {
+		if running, _ := v.it.Head.CI(); len(v.it.Head.Checks) == 0 || len(running) > 0 {
+			return false
 		}
+		return !logs || len(v.logs) == len(ghcopy.FailedRuns(v.it.Head)) || v.refreshError != ""
+	}
+	for !done(v) {
 		if !e.sleep(ctx, tick) {
 			return v, ctx.Err()
 		}
@@ -144,10 +152,12 @@ func (e *env) watchInfo(ctx context.Context, v infoView, read func() (infoView, 
 			v = next
 		}
 	}
+	return v, nil
 }
 
-// readInfo reads item n of r, and the saved logs of the failed runs on a
-// pull request's head.
+// readInfo reads item n of r, and the saved log of each failed run on a
+// pull request's head. A log of an earlier attempt of the run counts as
+// missing.
 func readInfo(db *ghcopy.DB, r ghcopy.Repo, n int) (infoView, error) {
 	v := infoView{repo: r, logs: map[string]string{}}
 	var err error
@@ -157,30 +167,21 @@ func readInfo(db *ghcopy.DB, r ghcopy.Repo, n int) (infoView, error) {
 	if v.it, v.ok, err = db.Item(r, n); err != nil || !v.ok || !v.it.IsPR {
 		return v, err
 	}
-	for _, run := range failedRuns(v.it.Head) {
-		log, ok, err := db.Log(r, run)
+	state, _, err := db.State(r)
+	if err != nil {
+		return v, err
+	}
+	v.refreshError = state.Error
+	for _, run := range ghcopy.FailedRuns(v.it.Head) {
+		log, ok, err := db.Log(r, run.ID)
 		if err != nil {
 			return v, err
 		}
-		if ok {
-			v.logs[run] = log.Text
+		if ok && log.Attempt == run.Attempt {
+			v.logs[run.ID] = log.Text
 		}
 	}
 	return v, nil
-}
-
-// failedRuns lists the Actions runs of the head's failed checks, each once.
-func failedRuns(h gh.Head) []string {
-	_, failed := h.CI()
-	var runs []string
-	seen := map[string]bool{}
-	for _, c := range failed {
-		if run := c.RunID(); run != "" && !seen[run] {
-			seen[run] = true
-			runs = append(runs, run)
-		}
-	}
-	return runs
 }
 
 // infoRef names an issue reference in the item's repository by number, and
@@ -294,14 +295,24 @@ func ciSummary(h gh.Head) string {
 	return "CI on the head passed."
 }
 
-// writeFailedLogs writes the saved log of each failed run on the head.
+// writeFailedLogs writes the saved log of each failed run on the head. A
+// run with a check still running gets a line that says so.
 func writeFailedLogs(w io.Writer, v infoView) {
-	for _, run := range failedRuns(v.it.Head) {
-		log, ok := v.logs[run]
+	runs := ghcopy.FailedRuns(v.it.Head)
+	_, failed := v.it.Head.CI()
+	for _, c := range failed {
+		id := c.RunID()
+		if id != "" && !slices.ContainsFunc(runs, func(r ghcopy.FailedRun) bool { return r.ID == id }) {
+			runs = append(runs, ghcopy.FailedRun{ID: id})
+			fmt.Fprintf(w, "\nFailed run %s is still running; the background refresh saves its log after it finishes.\n", id)
+		}
+	}
+	for _, run := range ghcopy.FailedRuns(v.it.Head) {
+		log, ok := v.logs[run.ID]
 		if !ok {
-			fmt.Fprintf(w, "\nThe local copy lacks the log of failed run %s; the background refresh saves it at its next pass.\n", run)
+			fmt.Fprintf(w, "\nThe local copy lacks the log of failed run %s; the background refresh saves it at its next pass.\n", run.ID)
 			continue
 		}
-		fmt.Fprintf(w, "\nLog of failed run %s:\n%s\n", run, strings.TrimRight(log, "\n"))
+		fmt.Fprintf(w, "\nLog of failed run %s:\n%s\n", run.ID, strings.TrimRight(log, "\n"))
 	}
 }
