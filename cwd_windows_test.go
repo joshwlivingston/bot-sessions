@@ -873,3 +873,22 @@ func TestEndKeepsAnEndedWorktreeThatAProgramUses(t *testing.T) {
 		t.Errorf("%s went while a program worked in it: %v", wt, err)
 	}
 }
+
+func TestMultiplexerProcess(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		p    process
+		want bool
+	}{
+		{process{name: "tmux.exe"}, true},
+		{process{name: "psmux.exe"}, true},
+		{process{name: "conhost.exe", host: "tmux.exe"}, true},
+		{process{name: "conhost.exe", host: "WindowsTerminal.exe"}, false},
+		{process{name: "pwsh.exe", host: "tmux.exe"}, false},
+		{process{name: "git.exe"}, false},
+	} {
+		if got := multiplexerProcess(tc.p); got != tc.want {
+			t.Errorf("multiplexerProcess(%+v) = %v, want %v", tc.p, got, tc.want)
+		}
+	}
+}

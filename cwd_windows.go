@@ -51,6 +51,18 @@ type pebLayout struct {
 // those two started, and the session's own processes that ownProcesses
 // lists. Closing the session ends those. Another session's wrapper and
 // the agent inherit the worktree variable too, and stay in the list.
+// multiplexerProcess reports whether p is psmux's, such as the server that
+// runs the session's multiplexer session in the worktree, or the console
+// that the server hosts. The server can outlive the wrapper for a moment
+// after the session ends.
+func multiplexerProcess(p process) bool {
+	mux := func(name string) bool {
+		name = strings.TrimSuffix(strings.ToLower(name), ".exe")
+		return name == "tmux" || name == "psmux"
+	}
+	return mux(p.name) || strings.EqualFold(p.name, "conhost.exe") && mux(p.host)
+}
+
 func (e *env) otherProcesses(rec session.Session) []process {
 	skip := map[int]bool{os.Getpid(): true}
 	r := e.newRunner(e)
@@ -65,6 +77,9 @@ func (e *env) otherProcesses(rec session.Session) []process {
 	}
 	var others []process
 	for _, p := range e.processesIn(rec.Worktree) {
+		if multiplexerProcess(p) {
+			continue
+		}
 		if e.sharedHelper(p) || !skip[p.pid] && (p.session != nil || !e.ownedBy(p.pid, rec.Worktree)) {
 			others = append(others, p)
 		}
