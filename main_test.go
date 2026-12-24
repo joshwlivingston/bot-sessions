@@ -903,7 +903,7 @@ func TestShimAnswersIssueViewFromCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, _ := localStatusEnv(t, "https://github.com/o/r.git")
+	e, _ := viewEnv(t)
 	fillViewCopy(t, e)
 	calls := stubGhCommand(e, "", false)
 	var stdout, stderr bytes.Buffer

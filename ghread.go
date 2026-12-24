@@ -15,11 +15,24 @@ import (
 // answerRead prints the local copy's answer to the gh read in args, as gh
 // prints it to a pipe, and returns gh's exit code for it. ok is false when
 // gh must answer instead: for a read that ParseRead refuses, for output to
-// a terminal, where gh prints another form, and for a repository or item
-// that the copy lacks.
+// a terminal, where gh prints another form, for a repository that gh would
+// pick another way, for a repository or item that the copy lacks, and
+// while the background refresh is stopped, because the copy then falls
+// behind GitHub without a notice.
 func (e *env) answerRead(args []string, stdout io.Writer) (code int, ok bool) {
 	rd, ok := gh.ParseRead(args, os.Getenv("GH_REPO"))
 	if !ok || e.isTerminal(stdout) || os.Getenv("GH_FORCE_TTY") != "" {
+		return 0, false
+	}
+	// A read reads git's files instead of running git, as info does.
+	e.localOnly = true
+	if rd.Repo == "" {
+		f, err := e.files()
+		if err != nil || !f.GhDefault() {
+			return 0, false
+		}
+	}
+	if running, err := e.refresherRunning(); err != nil || !running {
 		return 0, false
 	}
 	root, _ := e.startRoot()

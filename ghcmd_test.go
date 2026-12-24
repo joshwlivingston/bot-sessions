@@ -203,6 +203,15 @@ func TestGhSendsApprovedFile(t *testing.T) {
 	}
 }
 
+// viewEnv is an env in a clone of o/r whose background refresh runs.
+// fillViewCopy fills its copy.
+func viewEnv(t *testing.T) (*env, string) {
+	t.Helper()
+	e, wt := localStatusEnv(t, "https://github.com/o/r.git")
+	holdRefreshLock(t, e)
+	return e, wt
+}
+
 // fillViewCopy fills the copy with issue #9 and pull request #30, with the
 // fields that gh issue view and gh pr view print.
 func fillViewCopy(t *testing.T, e *env) {
@@ -217,7 +226,7 @@ func fillViewCopy(t *testing.T, e *env) {
 
 func TestGhIssueViewFromCopy(t *testing.T) {
 	t.Parallel()
-	e, _ := localStatusEnv(t, "https://github.com/o/r.git")
+	e, _ := viewEnv(t)
 	fillViewCopy(t, e)
 	calls := stubGhCommand(e, "from gh", false)
 	for _, line := range []string{"issue view 9", "issue view #9", "issue view 9 --repo o/r", "issue view https://github.com/o/r/issues/9"} {
@@ -237,9 +246,25 @@ func TestGhIssueViewFromCopy(t *testing.T) {
 			args = "issue view 9"
 			e.isTerminal = func(io.Writer) bool { return true }
 		}
-		code, stdout, _ := runGhArgs(e, args)
-		if code != 0 || stdout != "from gh\n" || len(*calls) != 1 || strings.Join((*calls)[0], " ") != args {
-			t.Errorf("%s: exit code = %d, stdout = %q, gh got %q, want gh's answer to %q", line, code, stdout, *calls, args)
-		}
+		assertGhAnswers(t, e, calls, line, args)
+	}
+	stopped, _ := localStatusEnv(t, "https://github.com/o/r.git")
+	fillViewCopy(t, stopped)
+	assertGhAnswers(t, stopped, stubGhCommand(stopped, "from gh", false), "refresh stopped", "issue view 9")
+	for _, config := range []string{"remote.origin.gh-resolved", "remote.github.url"} {
+		resolved, _ := viewEnv(t)
+		fillViewCopy(t, resolved)
+		mustGit(t, resolved.dir, "config", config, "base")
+		assertGhAnswers(t, resolved, stubGhCommand(resolved, "from gh", false), config, "issue view 9")
+	}
+}
+
+// assertGhAnswers runs the gh command line args in e, and checks that gh
+// answered it once. name names the case.
+func assertGhAnswers(t *testing.T, e *env, calls *[][]string, name, args string) {
+	t.Helper()
+	code, stdout, _ := runGhArgs(e, args)
+	if code != 0 || stdout != "from gh\n" || len(*calls) != 1 || strings.Join((*calls)[0], " ") != args {
+		t.Errorf("%s: exit code = %d, stdout = %q, gh got %q, want gh's answer to %q", name, code, stdout, *calls, args)
 	}
 }

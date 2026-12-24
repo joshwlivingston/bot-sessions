@@ -476,6 +476,33 @@ func checkFiles(t *testing.T, dir string) {
 	}
 }
 
+func TestFilesGhDefault(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		config []string
+		want   bool
+	}{
+		{nil, true},
+		{[]string{"remote.upstream.url=u", "remote.github.url=g"}, true},
+		{[]string{"remote.github.url=g"}, false},
+		{[]string{"remote.origin.gh-resolved=base"}, false},
+	} {
+		dir := commitRepo(t)
+		mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+		for _, c := range tt.config {
+			key, value, _ := strings.Cut(c, "=")
+			mustGit(t, dir, "config", key, value)
+		}
+		f, err := OpenFiles(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f.GhDefault(); got != tt.want {
+			t.Errorf("GhDefault with %q = %v, want %v", tt.config, got, tt.want)
+		}
+	}
+}
+
 func TestFilesMatchGit(t *testing.T) {
 	t.Parallel()
 	t.Run("clone", func(t *testing.T) {
