@@ -35,6 +35,8 @@ type fakeRunner struct {
 	// run stands in for the wrapper in each session that starts, and may be
 	// nil.
 	run func(spec runner.Spec)
+	// kill runs before each Kill, and may be nil.
+	kill func(name string)
 	// file is the file that holds the sessions.
 	file func() (string, error)
 	// killWait is how long End waits for a process to end.
@@ -216,6 +218,9 @@ func (f *fakeRunner) Interrupt(name string, pid int, _ time.Time) error {
 
 func (f *fakeRunner) Kill(name string) error {
 	f.record("kill " + name)
+	if f.kill != nil {
+		f.kill(name)
+	}
 	return f.update(func(infos []runner.Info) []runner.Info {
 		return slices.DeleteFunc(infos, func(s runner.Info) bool { return s.Name == name })
 	})

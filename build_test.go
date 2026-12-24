@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -736,6 +737,82 @@ func TestBuildSessionsSkipsWorktreeThatGitCantRead(t *testing.T) {
 				t.Errorf("startBuildSessions opened tabs: %q", *argvs)
 			}
 		})
+	}
+}
+
+// failedHandOff records the state that a plan session's failed hand-off
+// leaves for issue 14: an empty, unregistered worktree folder, and a failed
+// record in a multiplexer session that is dead when dead is set. It returns
+// the multiplexer session's name.
+func failedHandOff(t *testing.T, e *env, dead bool) string {
+	t.Helper()
+	wt := worktreeOf(t, e, 14)
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now(), Error: "git worktree remove " + wt + ": Permission denied"})
+	err := fakeRunnerOf(t, e).update(func(infos []runner.Info) []runner.Info {
+		for i := range infos {
+			if infos[i].Name == name {
+				infos[i].Dead = dead
+			}
+		}
+		return infos
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+func TestNextRecoversAFailedHandOff(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	writeApprovedDraft(t, dir, 14)
+	name := failedHandOff(t, e, true)
+	// On Windows, the dead session's psmux server holds the folder until
+	// the kill.
+	heldAtKill := false
+	fakeRunnerOf(t, e).kill = func(killed string) {
+		if _, err := os.Stat(worktreeOf(t, e, 14)); killed == name && err == nil {
+			heldAtKill = true
+		}
+	}
+	code, stdout, stderr := runNextCode(e, "14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stdout = %q, stderr:\n%s", code, stdout, stderr)
+	}
+	if got, want := prompts(*argvs), "build 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	if !heldAtKill {
+		t.Errorf("runner calls = %q, want kill %s before the folder's removal", fakeRunnerOf(t, e).calls, name)
+	}
+	if registered, err := e.worktreeRegistered(dir, worktreeOf(t, e, 14)); err != nil || !registered {
+		t.Errorf("build worktree registered = %v, %v, want true", registered, err)
+	}
+	if got := recordedModes(t, e); got != "14 build" {
+		t.Errorf("records = %q, want the build session alone", got)
+	}
+}
+
+func TestEndDeadMultiplexerKeepsALiveSession(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	name := failedHandOff(t, e, false)
+	if err := e.endDeadMultiplexer(session.Session{Name: name, Worktree: worktreeOf(t, e, 14)}); err != nil {
+		t.Fatal(err)
+	}
+	fake := fakeRunnerOf(t, e)
+	if len(fake.calls) != 0 {
+		t.Errorf("runner calls = %q, want none", fake.calls)
+	}
+	if !slices.ContainsFunc(fake.all(t), func(i runner.Info) bool { return i.Name == name }) {
+		t.Errorf("sessions = %+v, want %s kept", fake.all(t), name)
 	}
 }
 
