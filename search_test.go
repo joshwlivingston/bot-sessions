@@ -19,7 +19,7 @@ func fillSearchCopy(t *testing.T, e *env) {
 	fillCopy(t, e, infoRepo,
 		ghcopy.Item{Number: 1, State: "OPEN", Title: "Read the local copy", SubIssues: []gh.IssueRef{ref(2, "OPEN")},
 			Comments: []gh.ItemComment{{Author: "ann", Body: "Mentions a widget."}}},
-		ghcopy.Item{Number: 2, State: "OPEN", Title: "Other", Body: "Local text.", Parent: &parent},
+		ghcopy.Item{Number: 2, State: "OPEN", Title: "Other", Body: "Local text.", Labels: []string{"bot-sessions"}, Parent: &parent},
 		ghcopy.Item{Number: 3, State: "CLOSED", Title: "Local copy cleanup", BlockedBy: []gh.IssueRef{ref(1, "OPEN"), refIn("o/lib", 4, "OPEN")}},
 		ghcopy.Item{Number: 4, IsPR: true, State: "OPEN", Title: "feat: local copy", Closes: []gh.IssueRef{ref(1, "OPEN")}},
 		ghcopy.Item{Number: 5, IsPR: true, State: "MERGED", Title: "fix: other"},
@@ -46,6 +46,7 @@ func TestSearch(t *testing.T) {
 		{"comment only", []string{"widget"}, "#1 OPEN Read the local copy\n  Sub-issues: #2 OPEN\n"},
 		{"two keywords", []string{"local", "widget"}, "#1 OPEN Read the local copy\n  Sub-issues: #2 OPEN\n"},
 		{"open", []string{"--state", "open", "local"}, "#2 OPEN Other\n  Parent: #1 OPEN\n#1 OPEN Read the local copy\n  Sub-issues: #2 OPEN\n"},
+		{"without a label", []string{"--state", "open", "--no-label", "bot-sessions"}, "#1 OPEN Read the local copy\n  Sub-issues: #2 OPEN\n"},
 		{"pull requests", []string{"--prs"}, "#5 MERGED fix: other\n#4 OPEN feat: local copy\n  Closes: #1 OPEN\n"},
 	} {
 		code, stdout, stderr := runSearch(t, e, tc.args...)
