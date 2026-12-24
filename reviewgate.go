@@ -358,7 +358,7 @@ func (e *env) prGateLines(dir string, issue int, head string) ([]string, error) 
 	if h.SHA != head {
 		return []string{fmt.Sprintf("PR #%d's head is %s, and HEAD is %s. Run `%s` with "+runTool+" to push HEAD. If `bot-sessions submit` fails, ask the maintainer with a question that keeps the turn going, as the shared rules define it.", pr, shortSHA(h.SHA), shortSHA(head), fix.submit)}, nil
 	}
-	info := fmt.Sprintf("bot-sessions -C %s info %d", shellQuote(root), pr)
+	info := infoCommand(root, pr)
 	var lines []string
 	running, failed := h.CI()
 	if len(running) > 0 {

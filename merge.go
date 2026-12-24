@@ -119,10 +119,9 @@ func (e *env) merge(numbers []int, skipChecks []string, stdout, stderr io.Writer
 	if !failed {
 		var problems []string
 		heads, problems = e.checkBranchReviews(root, remote, prs)
-		repo := e.handoverRepo(root, remote)
 		for _, pr := range prs {
 			if head, ok := heads[pr]; ok {
-				prProblems, prSkipped := e.prReadyProblems(pr, head, repo, skipChecks)
+				prProblems, prSkipped := e.prReadyProblems(pr, head, root, skipChecks)
 				problems = append(problems, prProblems...)
 				skipped[pr] = prSkipped
 			}
@@ -208,10 +207,10 @@ func (e *env) checkBranchReviews(root, remote string, prs []int) (heads map[int]
 
 // prReadyProblems lists what keeps pull request pr from merging besides its
 // branch reviews: CI checks on its head that are running or failed, and a
-// conflict with its base branch. repo, as OWNER/NAME, goes into the command
-// that waits for the checks. It also returns the failed checks that
-// skipChecks names, which leave the merge unblocked.
-func (e *env) prReadyProblems(pr int, head gh.Head, repo string, skipChecks []string) (problems []string, skipped []gh.Check) {
+// conflict with its base branch. The command that waits for the checks names
+// the main worktree root. It also returns the failed checks that skipChecks
+// names, which leave the merge unblocked.
+func (e *env) prReadyProblems(pr int, head gh.Head, root string, skipChecks []string) (problems []string, skipped []gh.Check) {
 	running, failed := head.CI()
 	var unnamed []gh.Check
 	for _, c := range failed {
@@ -222,7 +221,7 @@ func (e *env) prReadyProblems(pr int, head gh.Head, repo string, skipChecks []st
 		}
 	}
 	if len(running) > 0 {
-		problems = append(problems, fmt.Sprintf("PR #%d at %s has CI checks that are still running: %s; run gh pr checks %d --repo %s --watch", pr, shortSHA(head.SHA), gh.CheckNames(running), pr, repo))
+		problems = append(problems, fmt.Sprintf("PR #%d at %s has CI checks that are still running: %s; run %s --watch", pr, shortSHA(head.SHA), gh.CheckNames(running), infoCommand(root, pr)))
 	}
 	if len(unnamed) > 0 {
 		problem := fmt.Sprintf("PR #%d at %s has failed CI checks: %s; to merge without them, ", pr, shortSHA(head.SHA), gh.CheckNames(unnamed))
@@ -262,15 +261,6 @@ func pasteSafe(name string) bool {
 	return !strings.ContainsFunc(name, func(r rune) bool {
 		return r < ' ' || r > '~' || strings.ContainsRune("$`%!\"\\", r)
 	})
-}
-
-// handoverRepo is the upstream remote's repository as OWNER/NAME, for the
-// --repo flag of a command that the maintainer runs.
-func (e *env) handoverRepo(root, remote string) string {
-	if repo := e.git.RemoteRepo(root, remote); repo != "" {
-		return repo
-	}
-	return unknownRepo
 }
 
 // shortSHA is a commit's first seven characters.
