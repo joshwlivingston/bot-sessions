@@ -221,7 +221,9 @@ func (e *env) removeEnded(root, worktree string, confirm func(string) bool, stdo
 		// Back at its own path, the worktree is one that end and prune
 		// find again.
 		if out, merr := e.git.Cmd(root, "worktree", "move", moved, worktree).CombinedOutput(); merr != nil {
-			return fmt.Errorf("%w; it stays at %s, which git worktree move %s %s fails to put back (%v: %s); remove it with: git worktree remove --force %s", err, moved, shellQuote(moved), shellQuote(worktree), merr, strings.TrimSpace(string(out)), shellQuote(moved))
+			// A removal that stopped partway can take the .git file, which
+			// every git worktree command needs.
+			return fmt.Errorf("%w; it stays at %s, which git worktree move fails to put back (%v: %s); delete that folder, then run: git -C %s worktree prune", err, moved, merr, strings.TrimSpace(string(out)), shellQuote(root))
 		}
 		return err
 	}
