@@ -202,3 +202,45 @@ func TestGhSendsApprovedFile(t *testing.T) {
 		t.Errorf("unchanged file: gh got %q, want %q", got, want)
 	}
 }
+
+// fillViewCopy fills the copy with issue #9 and pull request #30, with the
+// fields that gh issue view and gh pr view print.
+func fillViewCopy(t *testing.T, e *env) {
+	t.Helper()
+	fillCopy(t, e, infoRepo,
+		ghcopy.Item{Number: 9, State: "OPEN", Title: "Nine", Body: "Body of nine.", Author: "ann", URL: "https://github.com/o/r/issues/9",
+			Labels: []string{"feat", "Bot-sessions"}, Assignees: []string{"bob", "cy"}, Milestone: "v1", CommentCount: 2,
+			Projects: []gh.Project{{Title: "Board", Status: "Doing"}, {Title: "Plain"}}},
+		ghcopy.Item{Number: 30, IsPR: true, State: "OPEN", Title: "Fix nine", Body: "Closes #9.", Author: "ann", URL: "https://github.com/o/r/pull/30",
+			Head: gh.Head{Branch: "feat/nine", Repo: "o/r", Base: "main"}},
+	)
+}
+
+func TestGhIssueViewFromCopy(t *testing.T) {
+	t.Parallel()
+	e, _ := localStatusEnv(t, "https://github.com/o/r.git")
+	fillViewCopy(t, e)
+	calls := stubGhCommand(e, "from gh", false)
+	for _, line := range []string{"issue view 9", "issue view #9", "issue view 9 --repo o/r", "issue view https://github.com/o/r/issues/9"} {
+		code, stdout, stderr := runGhArgs(e, line)
+		if code != 0 || stderr != "" {
+			t.Errorf("%s: exit code = %d, stderr = %q, want 0", line, code, stderr)
+		}
+		assertGolden(t, "gh-issue-view", stdout)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("gh got %q, want no gh run", *calls)
+	}
+	for _, line := range []string{"issue view 9 --json title", "issue view 9 --jq .title", "issue view 9 --web", "issue view 99", "issue view 30", "issue view 9 --repo o/other", "terminal"} {
+		*calls = nil
+		args := line
+		if line == "terminal" {
+			args = "issue view 9"
+			e.isTerminal = func(io.Writer) bool { return true }
+		}
+		code, stdout, _ := runGhArgs(e, args)
+		if code != 0 || stdout != "from gh\n" || len(*calls) != 1 || strings.Join((*calls)[0], " ") != args {
+			t.Errorf("%s: exit code = %d, stdout = %q, gh got %q, want gh's answer to %q", line, code, stdout, *calls, args)
+		}
+	}
+}
