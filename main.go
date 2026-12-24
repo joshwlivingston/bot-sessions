@@ -335,7 +335,7 @@ type env struct {
 	startDraft func(e *env, dir, message string, stdout, stderr io.Writer) error
 	// startPoller starts the queue's poller in root as a background
 	// process, and returns its process id and a time after it started.
-	startPoller func(e *env, root string) (pid int, started time.Time, err error)
+	startPoller func(e *env, root string, restarted bool) (pid int, started time.Time, err error)
 	// queueInterval is how long the poller waits between checks.
 	queueInterval time.Duration
 	// copyDir is the folder that holds the local copy of GitHub, its log

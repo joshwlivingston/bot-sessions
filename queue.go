@@ -15,6 +15,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -617,7 +618,7 @@ func (e *env) ensurePoller(root string, stdout, stderr io.Writer) int {
 			running = q.Poller
 			return
 		}
-		pid, at, err := e.startPoller(e, root)
+		pid, at, err := e.startPoller(e, root, false)
 		if err != nil {
 			startErr = err
 			return
@@ -681,7 +682,8 @@ func (e *env) stopPoller(stdout, stderr io.Writer) int {
 // sub-issues from GitHub. It takes each issue whose blockers and
 // sub-issues have all closed off the queue, then runs bot-sessions N's next step
 // for it without questions. poll exits when the queue is empty or names
-// another poller.
+// another poller. On a local copy from a newer bot-sessions it starts the
+// installed bot-sessions in its place.
 func (e *env) poll(stdout, stderr io.Writer) int {
 	stdout = &timeWriter{w: stdout, now: e.now}
 	stderr = &timeWriter{w: stderr, now: e.now}
@@ -693,6 +695,12 @@ func (e *env) poll(stdout, stderr io.Writer) int {
 	pid := os.Getpid()
 	wait := e.queueInterval
 	for {
+		var ne *ghcopy.NewerError
+		if db, err := e.openCopy(); errors.As(err, &ne) {
+			return e.restartPoller(root, pid, ne, stdout, stderr)
+		} else if err == nil {
+			db.Close()
+		}
 		issues, done, err := e.beginCheck(pid)
 		switch {
 		case err != nil:
@@ -712,6 +720,50 @@ func (e *env) poll(stdout, stderr io.Writer) int {
 			return 0
 		}
 	}
+}
+
+// restartPoller starts the installed bot-sessions's poller in place of
+// pid, which met a copy from a newer bot-sessions, and records it in the
+// queue's entry. A poller that a restart started exits instead, because
+// the installed binary is older than the copy too.
+func (e *env) restartPoller(root string, pid int, ne *ghcopy.NewerError, stdout, stderr io.Writer) int {
+	if e.restarted {
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", ne)
+		return 1
+	}
+	var done string
+	var started *pollerState
+	var startErr error
+	err := e.updateQueue(func(q *queueState) {
+		switch {
+		case q.Poller == nil:
+			done = "the poller was stopped; this poller exits"
+		case q.Poller.PID != pid:
+			done = fmt.Sprintf("the poller in process %d replaced this one; this poller exits", q.Poller.PID)
+		default:
+			fmt.Fprintf(stdout, "the local copy has schema version %d, and this bot-sessions has schema version %d; starting the installed bot-sessions in its place\n", ne.Copy, ne.Binary)
+			p, at, err := e.startPoller(e, root, true)
+			if err != nil {
+				startErr = err
+				return
+			}
+			started = &pollerState{PID: p, Started: at, Checked: at, Interval: q.Poller.Interval}
+			q.Poller = started
+		}
+	})
+	if err == nil && startErr != nil {
+		err = fmt.Errorf("can't start the poller: %v", startErr)
+	}
+	switch {
+	case err != nil:
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		return 1
+	case done != "":
+		fmt.Fprintln(stdout, done)
+	default:
+		fmt.Fprintf(stdout, "started the poller as process %d; this poller exits\n", started.PID)
+	}
+	return 0
 }
 
 // beginCheck records the check's time and returns the queued issues. done
@@ -890,7 +942,7 @@ func (t *timeWriter) Write(p []byte) (int, error) {
 
 // defaultStartPoller starts bot-sessions queue --poll in root as a process
 // that outlives this one. Its output goes to the poller's log.
-func defaultStartPoller(e *env, root string) (int, time.Time, error) {
+func defaultStartPoller(e *env, root string, restarted bool) (int, time.Time, error) {
 	self, err := e.selfPath()
 	if err != nil {
 		return 0, time.Time{}, err
@@ -912,6 +964,7 @@ func defaultStartPoller(e *env, root string) (int, time.Time, error) {
 	cmd, err := startDetached(func() *exec.Cmd {
 		cmd := exec.Command(self, "-C", root, "queue", "--poll")
 		cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = root, null, log, log
+		cmd.Env = restartEnv(restarted)
 		return cmd
 	})
 	if err != nil {
