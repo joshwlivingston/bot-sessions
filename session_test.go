@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -358,10 +359,21 @@ func TestCodexSessionTemp(t *testing.T) {
 			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
 			t.Setenv("BOT_SESSIONS_ARGS", file)
 			args := sessionArgs(e.dir, sessionSelf, s)
+			config := filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")
+			before, beforeErr := os.ReadFile(config)
 			e.moveTo(wt)
 			var stderr strings.Builder
 			if code := e.run(args[1:], io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
 				t.Fatalf("exit %d, stderr %q", code, stderr.String())
+			}
+			if after, err := os.ReadFile(config); !bytes.Equal(after, before) || (err == nil) != (beforeErr == nil) {
+				t.Errorf("config.toml = %q, %v, want %q, %v", after, err, before, beforeErr)
+			}
+			_, thread := codexThread(t, file)
+			policy, _ := thread["shell_environment_policy"].(map[string]any)
+			shell, _ := policy["set"].(map[string]any)
+			if !e.samePath(fmt.Sprint(shell["TEMP"]), want) || !e.samePath(fmt.Sprint(shell["TMP"]), want) {
+				t.Errorf("thread TEMP %v and TMP %v, want %q", shell["TEMP"], shell["TMP"], want)
 			}
 			vars := "TEMP=" + want + " TMP=" + want
 			for _, suffix := range []string{".probe-temp", ".temp"} {

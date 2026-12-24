@@ -487,7 +487,9 @@ func (Codex) Settings(l agent.Launch) (agent.Start, error) {
 	turn, project := promptHooks(runtime.GOOS, l)
 	// The wrapper process runs one session, and the probe and Codex inherit
 	// its environment, so both see the changed TEMP and TMP. The user and
-	// machine variables stay as they are.
+	// machine variables stay as they are. A thread in the shared server gets
+	// the session's TEMP and TMP too, because the server keeps the TEMP of
+	// the process that started it, which the sandbox may fail to grant.
 	folders, changed := tempFolders(l.DraftFolders)
 	for name, folder := range changed {
 		if err := os.Setenv(name, folder); err != nil {
@@ -497,6 +499,11 @@ func (Codex) Settings(l agent.Launch) (agent.Start, error) {
 	var vars map[string]string
 	if shared {
 		vars = sessionVars(l)
+		for _, name := range []string{"TEMP", "TMP"} {
+			if v := os.Getenv(name); v != "" {
+				vars[name] = v
+			}
+		}
 	}
 	set, err := sessionFlags(l.Worktree, l.Root, l.Self, l.Endpoint, turn, project, l.Argv, l.Rules, l.RuleCalls, l.Identify, folders, vars)
 	if errors.Is(err, agent.ErrAccess) {
