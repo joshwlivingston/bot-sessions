@@ -686,6 +686,27 @@ func (d *DB) BranchPullRequests(r Repo, branch string) ([]Item, error) {
 	})
 }
 
+// List reads up to limit of r's issues, or its pull requests with prs, in
+// one of states, newest first.
+func (d *DB) List(r Repo, prs bool, states []string, limit int) ([]Item, error) {
+	return view(d, func(s snap) ([]Item, error) {
+		if err := s.need(r); err != nil {
+			return nil, err
+		}
+		marks := strings.TrimSuffix(strings.Repeat("?, ", len(states)), ", ")
+		args := []any{prs}
+		for _, st := range states {
+			args = append(args, st)
+		}
+		numbers, err := s.numbers(r, "is_pr = ? AND state IN ("+marks+")", args...)
+		if err != nil {
+			return nil, err
+		}
+		slices.Reverse(numbers)
+		return s.items(r, numbers[:min(limit, len(numbers))])
+	})
+}
+
 // OpenWork reads r's open issues and open pull requests, by number.
 func (d *DB) OpenWork(r Repo) (gh.Repo, error) {
 	return view(d, func(s snap) (gh.Repo, error) { return s.openWork(r) })

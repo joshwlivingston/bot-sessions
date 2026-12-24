@@ -4,6 +4,7 @@ The local copy of GitHub answers these reads without a network call, and prints 
 
 - gh issue view N
 - gh pr view, with a number, a URL, a branch or no argument for the current branch
+- gh issue list and gh pr list, with --state and --limit
 
 The copy leaves projects out, so the projects line stays empty. gh answers instead when the read has --json, --jq, --web, --comments or another flag, when standard output is a terminal or GH_FORCE_TTY is set, when the background refresh is stopped, and when the copy lacks the repository, the issue or the pull request.
 

@@ -218,16 +218,19 @@ func fillViewCopy(t *testing.T, e *env) {
 	t.Helper()
 	fillCopy(t, e, infoRepo,
 		ghcopy.Item{Number: 9, State: "OPEN", Title: "Nine", Body: "Body of nine.", Author: "ann", URL: "https://github.com/o/r/issues/9",
-			Labels: []string{"feat", "Bot-sessions"}, Assignees: []string{"bob", "cy"}, Milestone: "v1", CommentCount: 2},
+			Labels: []string{"feat", "Bot-sessions"}, Assignees: []string{"bob", "cy"}, Milestone: "v1", CommentCount: 2, UpdatedAt: infoAt(9, 0)},
+		ghcopy.Item{Number: 8, State: "CLOSED", Title: "  Eight \n done ", Labels: []string{"zeta", "alpha"}, UpdatedAt: infoAt(8, 0)},
+		ghcopy.Item{Number: 7, State: "OPEN", Title: "Seven", UpdatedAt: infoAt(7, 0)},
+		ghcopy.Item{Number: 28, IsPR: true, State: "MERGED", Title: "Merged", CreatedAt: infoAt(1, 0), Head: gh.Head{Branch: "feat/old", Repo: "o/r"}},
 		ghcopy.Item{Number: 30, IsPR: true, State: "OPEN", Title: "Fix nine", Body: "Closes #9.", Author: "ann", URL: "https://github.com/o/r/pull/30",
-			Head: gh.Head{Branch: "feat/nine", Repo: "o/r", Base: "main"}},
+			CreatedAt: infoAt(3, 0), Head: gh.Head{Branch: "feat/nine", Repo: "o/r", Base: "main"}},
 		ghcopy.Item{Number: 31, IsPR: true, State: "OPEN", IsDraft: true, Title: "Draft nine", Body: "Draft body.", Author: "ann", URL: "https://github.com/o/r/pull/31",
-			Labels: []string{"feat", "Bot-sessions"}, Assignees: []string{"bob"}, Milestone: "v1", Additions: 10, Deletions: 3,
+			Labels: []string{"feat", "Bot-sessions"}, Assignees: []string{"bob"}, Milestone: "v1", Additions: 10, Deletions: 3, CreatedAt: infoAt(3, 1),
 			AutoMerge:      &gh.AutoMerge{EnabledBy: "ann", Method: "SQUASH"},
 			ReviewRequests: []string{"o/core", "dee"},
 			Reviews:        []gh.Review{{Author: "eve", State: "COMMENTED"}, {Author: "ann", State: "COMMENTED"}, {Author: "eve", State: "APPROVED"}, {State: "COMMENTED"}, {Author: "fay", State: "PENDING"}},
 			Head:           gh.Head{Branch: "feat/draft", Repo: "me/r", Base: "main"}},
-		ghcopy.Item{Number: 29, IsPR: true, State: "CLOSED", Title: "Old nine", Head: gh.Head{Branch: "feat/nine", Repo: "o/r", Base: "main"}},
+		ghcopy.Item{Number: 29, IsPR: true, State: "CLOSED", Title: "Old nine", CreatedAt: infoAt(2, 0), Head: gh.Head{Branch: "feat/nine", Repo: "o/r", Base: "main"}},
 	)
 }
 
@@ -301,6 +304,34 @@ func TestGhPRViewFromCopy(t *testing.T) {
 		t.Errorf("gh got %q, want no gh run", *calls)
 	}
 	for _, line := range []string{"pr view 9", "pr view feat/draft", "pr view feat/none", "pr view 30 --json title", "pr view 30 --comments"} {
+		*calls = nil
+		assertGhAnswers(t, e, calls, line, line)
+	}
+}
+
+func TestGhListFromCopy(t *testing.T) {
+	t.Parallel()
+	e, _ := viewEnv(t)
+	fillViewCopy(t, e)
+	calls := stubGhCommand(e, "from gh", false)
+	for golden, lines := range map[string][]string{
+		"gh-issue-list": {"issue list", "issue list --state closed", "issue list -L 1", "issue list --state=all --limit 2"},
+		"gh-pr-list":    {"pr list", "pr list -s closed", "pr list --state merged", "pr list --limit 1"},
+	} {
+		var got strings.Builder
+		for _, line := range lines {
+			code, stdout, stderr := runGhArgs(e, line)
+			if code != 0 || stderr != "" {
+				t.Errorf("%s: exit code = %d, stderr = %q, want 0", line, code, stderr)
+			}
+			got.WriteString("$ " + line + "\n" + stdout)
+		}
+		assertGolden(t, golden, got.String())
+	}
+	if len(*calls) != 0 {
+		t.Errorf("gh got %q, want no gh run", *calls)
+	}
+	for _, line := range []string{"issue list --search x", "issue list --json number", "issue list --label bug", "issue list --state bogus", "issue list --limit 0", "pr list --author ann", "pr list --draft"} {
 		*calls = nil
 		assertGhAnswers(t, e, calls, line, line)
 	}

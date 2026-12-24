@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
@@ -56,6 +57,8 @@ func (e *env) answerRead(args []string, stdout io.Writer) (code int, ok bool) {
 		ok = viewIssue(&out, db, r, rd)
 	case "pr view":
 		ok = e.viewPR(&out, db, r, rd)
+	case "issue list", "pr list":
+		ok = listItems(&out, db, r, rd)
 	}
 	if !ok {
 		return 0, false
@@ -96,16 +99,12 @@ func (e *env) viewPR(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) bool
 	if !ok {
 		return false
 	}
-	state := it.State
-	if it.IsDraft && state == "OPEN" {
-		state = "DRAFT"
-	}
 	autoMerge := "disabled"
 	if it.AutoMerge != nil {
 		autoMerge = fmt.Sprintf("enabled\t%s\t%s", it.AutoMerge.EnabledBy, strings.ToLower(it.AutoMerge.Method))
 	}
 	fmt.Fprintf(w, "title:\t%s\n", it.Title)
-	fmt.Fprintf(w, "state:\t%s\n", state)
+	fmt.Fprintf(w, "state:\t%s\n", prState(it))
 	fmt.Fprintf(w, "author:\t%s\n", it.Author)
 	fmt.Fprintf(w, "labels:\t%s\n", strings.Join(ghcopy.SortedLabels(it.Labels), ", "))
 	fmt.Fprintf(w, "assignees:\t%s\n", strings.Join(it.Assignees, ", "))
@@ -187,7 +186,19 @@ func (e *env) currentPRBranch() (string, bool) {
 	return branch, true
 }
 
-var pullHead = regexp.MustCompile(`^refs/pull/(\d+)/head$`)
+var (
+	pullHead = regexp.MustCompile(`^refs/pull/(\d+)/head$`)
+	spaces   = regexp.MustCompile(`\s+`)
+)
+
+// prState is the pull request's state, or DRAFT for an open draft, as gh's
+// PrStateWithDraft names it.
+func prState(it ghcopy.Item) string {
+	if it.IsDraft && it.State == "OPEN" {
+		return "DRAFT"
+	}
+	return it.State
+}
 
 func isDigits(s string) bool {
 	return s != "" && strings.Trim(s, "0123456789") == ""
@@ -249,4 +260,50 @@ func prReviewState(state string) string {
 		return ""
 	}
 	return state[:1] + strings.ToLower(state[1:])
+}
+
+// listStates maps each --state of gh issue list and gh pr list to the
+// states that gh asks GitHub for.
+var listStates = map[string]map[string][]string{
+	"issue list": {"open": {"OPEN"}, "closed": {"CLOSED"}, "all": {"OPEN", "CLOSED"}},
+	"pr list":    {"open": {"OPEN"}, "closed": {"CLOSED", "MERGED"}, "merged": {"MERGED"}, "all": {"OPEN", "CLOSED", "MERGED"}},
+}
+
+// listItems prints the issues or pull requests that rd lists, one
+// tab-separated line each, as gh issue list and gh pr list print them to a
+// pipe. An empty list goes to gh, which reports it.
+func listItems(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) bool {
+	state, limit := "open", 30
+	if v := rd.Flags["--state"]; len(v) > 0 {
+		state = strings.ToLower(v[len(v)-1])
+	}
+	if v := rd.Flags["--limit"]; len(v) > 0 {
+		var err error
+		if limit, err = strconv.Atoi(v[len(v)-1]); err != nil || limit < 1 {
+			return false
+		}
+	}
+	states, ok := listStates[rd.Command][state]
+	if !ok {
+		return false
+	}
+	prs := rd.Command == "pr list"
+	items, err := db.List(r, prs, states, limit)
+	if err != nil || len(items) == 0 {
+		return false
+	}
+	for _, it := range items {
+		// gh's RemoveExcessiveWhitespace.
+		title := spaces.ReplaceAllString(strings.TrimSpace(it.Title), " ")
+		if !prs {
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", it.Number, it.State, title, strings.Join(it.Labels, ", "), it.UpdatedAt.Format(time.RFC3339))
+			continue
+		}
+		head := it.Head.Branch
+		if owner, _, _ := strings.Cut(it.Head.Repo, "/"); !strings.EqualFold(it.Head.Repo, r.Name) && owner != "" {
+			head = owner + ":" + head
+		}
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", it.Number, title, head, prState(it), it.CreatedAt.Format(time.RFC3339))
+	}
+	return true
 }

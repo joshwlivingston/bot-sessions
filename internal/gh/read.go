@@ -23,7 +23,11 @@ type readFlag struct {
 	value bool
 }
 
-var repoFlag = readFlag{[]string{"--repo", "-R"}, true}
+var (
+	repoFlag  = readFlag{[]string{"--repo", "-R"}, true}
+	stateFlag = readFlag{[]string{"--state", "-s"}, true}
+	limitFlag = readFlag{[]string{"--limit", "-L"}, true}
+)
 
 // readForms lists each read that the local copy answers, with the flags
 // that it accepts and whether it takes one argument.
@@ -33,6 +37,8 @@ var readForms = map[string]struct {
 }{
 	"issue view": {[]readFlag{repoFlag}, true},
 	"pr view":    {[]readFlag{repoFlag}, true},
+	"issue list": {[]readFlag{repoFlag, stateFlag, limitFlag}, false},
+	"pr list":    {[]readFlag{repoFlag, stateFlag, limitFlag}, false},
 }
 
 // optionalArg lists the reads whose argument may be left out.
