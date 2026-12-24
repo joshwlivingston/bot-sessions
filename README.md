@@ -118,9 +118,9 @@ Linux or macOS:
 curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh
 ```
 
-Windows (PowerShell):
+Windows (PowerShell or Command Prompt):
 ```powershell
-irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
+powershell -c "irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex"
 ```
 
 ## Supported agents
