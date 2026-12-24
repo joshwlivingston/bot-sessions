@@ -32,7 +32,11 @@ var readForms = map[string]struct {
 	arg   bool
 }{
 	"issue view": {[]readFlag{repoFlag}, true},
+	"pr view":    {[]readFlag{repoFlag}, true},
 }
+
+// optionalArg lists the reads whose argument may be left out.
+var optionalArg = map[string]bool{"pr view": true}
 
 // ParseRead names the read in args, a gh command line without gh, that the
 // local copy answers. envRepo is GH_REPO's value. It reports false for any
@@ -81,7 +85,7 @@ func ParseRead(args []string, envRepo string) (Read, bool) {
 	if repos := r.Flags["--repo"]; len(repos) > 0 {
 		r.Repo = repos[len(repos)-1]
 	}
-	if len(positional) > 1 || form.arg != (len(positional) == 1) {
+	if len(positional) > 1 || form.arg != (len(positional) == 1) && !(optionalArg[r.Command] && len(positional) == 0) {
 		return Read{}, false
 	}
 	if r.Repo == "" {

@@ -20,7 +20,12 @@ import (
 
 const ghSummary = "run gh, and update the local copy with each issue and pull request that a write touched"
 
-const ghHelp = `The local copy of GitHub answers gh issue view N without a network call, and prints what gh prints to a pipe. gh answers instead when the read has --json, --jq, --web, --comments or another flag, when standard output is a terminal or GH_FORCE_TTY is set, and when the copy lacks the repository or the issue.
+const ghHelp = `The local copy of GitHub answers these reads without a network call, and prints what gh prints to a pipe:
+
+- gh issue view N
+- gh pr view, with a number, a URL, a branch or no argument for the current branch
+
+The copy leaves projects out, so the projects line stays empty. gh answers instead when the read has --json, --jq, --web, --comments or another flag, when standard output is a terminal or GH_FORCE_TTY is set, when the background refresh is stopped, and when the copy lacks the repository, the issue or the pull request.
 
 gh runs each other command on the read list as it is. A command off the read list counts as a write. In a session, a write runs only through the run tool of the bot-sessions MCP server, which asks the maintainer first, and gh reads the approved file on standard input. After a write, whether it succeeded or failed, bot-sessions gh reads into the local copy each issue and pull request that the write touched, and each blocker, sub-issue, parent and closed issue that linked to them before or after the write.
 

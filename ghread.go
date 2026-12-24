@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -52,6 +54,8 @@ func (e *env) answerRead(args []string, stdout io.Writer) (code int, ok bool) {
 	switch rd.Command {
 	case "issue view":
 		ok = viewIssue(&out, db, r, rd)
+	case "pr view":
+		ok = e.viewPR(&out, db, r, rd)
 	}
 	if !ok {
 		return 0, false
@@ -83,4 +87,166 @@ func viewIssue(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) bool {
 	fmt.Fprintln(w, "--")
 	fmt.Fprintln(w, it.Body)
 	return true
+}
+
+// viewPR prints the pull request that rd names as printRawPrPreview in gh's
+// pr view prints it.
+func (e *env) viewPR(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) bool {
+	it, ok := e.findPR(db, r, rd.Arg)
+	if !ok {
+		return false
+	}
+	state := it.State
+	if it.IsDraft && state == "OPEN" {
+		state = "DRAFT"
+	}
+	autoMerge := "disabled"
+	if it.AutoMerge != nil {
+		autoMerge = fmt.Sprintf("enabled\t%s\t%s", it.AutoMerge.EnabledBy, strings.ToLower(it.AutoMerge.Method))
+	}
+	fmt.Fprintf(w, "title:\t%s\n", it.Title)
+	fmt.Fprintf(w, "state:\t%s\n", state)
+	fmt.Fprintf(w, "author:\t%s\n", it.Author)
+	fmt.Fprintf(w, "labels:\t%s\n", strings.Join(ghcopy.SortedLabels(it.Labels), ", "))
+	fmt.Fprintf(w, "assignees:\t%s\n", strings.Join(it.Assignees, ", "))
+	fmt.Fprintf(w, "reviewers:\t%s\n", reviewerList(it))
+	// itemCommon says why the copy leaves projects out.
+	fmt.Fprintln(w, "projects:\t")
+	fmt.Fprintf(w, "milestone:\t%s\n", it.Milestone)
+	fmt.Fprintf(w, "number:\t%d\n", it.Number)
+	fmt.Fprintf(w, "url:\t%s\n", it.URL)
+	fmt.Fprintf(w, "additions:\t%d\n", it.Additions)
+	fmt.Fprintf(w, "deletions:\t%d\n", it.Deletions)
+	fmt.Fprintf(w, "auto-merge:\t%s\n", autoMerge)
+	fmt.Fprintln(w, "--")
+	fmt.Fprintln(w, it.Body)
+	return true
+}
+
+// findPR finds the pull request that arg names in r, as gh's pr view finds
+// it: a number, a branch in r, OWNER:BRANCH for a branch in OWNER's fork, or
+// "" for the current branch's pull request. A branch names its newest open
+// pull request. ok is false when the copy can't tell which one gh finds.
+func (e *env) findPR(db *ghcopy.DB, r ghcopy.Repo, arg string) (ghcopy.Item, bool) {
+	if isDigits(arg) {
+		n, _ := strconv.Atoi(arg)
+		it, ok, err := db.Item(r, n)
+		return it, err == nil && ok && it.IsPR
+	}
+	owner, branch, qualified := strings.Cut(arg, ":")
+	if !qualified {
+		owner, branch = "", arg
+	}
+	if arg == "" {
+		var ok bool
+		if branch, ok = e.currentPRBranch(); !ok {
+			return ghcopy.Item{}, false
+		}
+		if n, isPR := strings.CutPrefix(branch, "#"); isPR {
+			return e.findPR(db, r, n)
+		}
+	}
+	prs, err := db.BranchPullRequests(r, branch)
+	if err != nil {
+		return ghcopy.Item{}, false
+	}
+	var open []ghcopy.Item
+	for _, it := range prs {
+		headOwner, _, _ := strings.Cut(it.Head.Repo, "/")
+		switch {
+		case it.State != "OPEN":
+		case qualified && !strings.EqualFold(headOwner, owner):
+		case !qualified && arg != "" && !strings.EqualFold(it.Head.Repo, r.Name):
+		default:
+			open = append(open, it)
+		}
+	}
+	// gh resolves the current branch's head repository from git's config,
+	// so the copy answers only when one open pull request has the branch.
+	if len(open) == 0 || arg == "" && len(open) > 1 {
+		return ghcopy.Item{}, false
+	}
+	return open[0], true
+}
+
+// currentPRBranch names the current branch's head branch on GitHub, from
+// branch.NAME.merge when it is set, or #N when the branch tracks a pull
+// request's head ref.
+func (e *env) currentPRBranch() (string, bool) {
+	branch, err := e.git.Output(e.dir, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil || branch == "" {
+		return "", false
+	}
+	merge, _ := e.git.Output(e.dir, "config", "branch."+branch+".merge")
+	if m := pullHead.FindStringSubmatch(merge); m != nil {
+		return "#" + m[1], true
+	}
+	if head, ok := strings.CutPrefix(merge, "refs/heads/"); ok {
+		return head, true
+	}
+	return branch, true
+}
+
+var pullHead = regexp.MustCompile(`^refs/pull/(\d+)/head$`)
+
+func isDigits(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
+}
+
+// reviewerList names each reviewer with the state of their latest review,
+// or Requested, as gh's prReviewerList does.
+func reviewerList(it ghcopy.Item) string {
+	states := map[string]string{}
+	for _, rv := range it.Reviews {
+		if rv.Author == it.Author {
+			continue
+		}
+		name := rv.Author
+		if name == "" {
+			name = "ghost"
+		}
+		states[name] = rv.State
+	}
+	for _, name := range it.ReviewRequests {
+		states[name] = "REQUESTED"
+	}
+	type reviewer struct{ name, state string }
+	var reviewers []reviewer
+	for name, state := range states {
+		if state != "PENDING" {
+			reviewers = append(reviewers, reviewer{name, state})
+		}
+	}
+	slices.SortFunc(reviewers, func(a, b reviewer) int {
+		if ar, br := a.state == "REQUESTED", b.state == "REQUESTED"; ar != br {
+			if ar {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	var names []string
+	for _, rv := range reviewers {
+		names = append(names, fmt.Sprintf("%s (%s)", rv.name, prReviewState(rv.state)))
+	}
+	return strings.Join(names, ", ")
+}
+
+// prReviewState names a review state as gh's formattedReviewerState does.
+func prReviewState(state string) string {
+	switch state {
+	case "REQUESTED":
+		return "Requested"
+	case "APPROVED":
+		return "Approved"
+	case "CHANGES_REQUESTED":
+		return "Changes requested"
+	case "COMMENTED", "DISMISSED":
+		return "Commented"
+	}
+	if state == "" {
+		return ""
+	}
+	return state[:1] + strings.ToLower(state[1:])
 }

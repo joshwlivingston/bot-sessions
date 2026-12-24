@@ -670,6 +670,22 @@ func unmarshalLabels(s string) ([]string, error) {
 	return labels, nil
 }
 
+// BranchPullRequests reads r's pull requests whose head is branch, in any
+// repository and state, newest first.
+func (d *DB) BranchPullRequests(r Repo, branch string) ([]Item, error) {
+	return view(d, func(s snap) ([]Item, error) {
+		if err := s.need(r); err != nil {
+			return nil, err
+		}
+		numbers, err := s.numbers(r, "is_pr = 1 AND head_ref = ?", branch)
+		if err != nil {
+			return nil, err
+		}
+		slices.Reverse(numbers)
+		return s.items(r, numbers)
+	})
+}
+
 // OpenWork reads r's open issues and open pull requests, by number.
 func (d *DB) OpenWork(r Repo) (gh.Repo, error) {
 	return view(d, func(s snap) (gh.Repo, error) { return s.openWork(r) })

@@ -221,6 +221,13 @@ func fillViewCopy(t *testing.T, e *env) {
 			Labels: []string{"feat", "Bot-sessions"}, Assignees: []string{"bob", "cy"}, Milestone: "v1", CommentCount: 2},
 		ghcopy.Item{Number: 30, IsPR: true, State: "OPEN", Title: "Fix nine", Body: "Closes #9.", Author: "ann", URL: "https://github.com/o/r/pull/30",
 			Head: gh.Head{Branch: "feat/nine", Repo: "o/r", Base: "main"}},
+		ghcopy.Item{Number: 31, IsPR: true, State: "OPEN", IsDraft: true, Title: "Draft nine", Body: "Draft body.", Author: "ann", URL: "https://github.com/o/r/pull/31",
+			Labels: []string{"feat", "Bot-sessions"}, Assignees: []string{"bob"}, Milestone: "v1", Additions: 10, Deletions: 3,
+			AutoMerge:      &gh.AutoMerge{EnabledBy: "ann", Method: "SQUASH"},
+			ReviewRequests: []string{"o/core", "dee"},
+			Reviews:        []gh.Review{{Author: "eve", State: "COMMENTED"}, {Author: "ann", State: "COMMENTED"}, {Author: "eve", State: "APPROVED"}, {State: "COMMENTED"}, {Author: "fay", State: "PENDING"}},
+			Head:           gh.Head{Branch: "feat/draft", Repo: "me/r", Base: "main"}},
+		ghcopy.Item{Number: 29, IsPR: true, State: "CLOSED", Title: "Old nine", Head: gh.Head{Branch: "feat/nine", Repo: "o/r", Base: "main"}},
 	)
 }
 
@@ -266,5 +273,35 @@ func assertGhAnswers(t *testing.T, e *env, calls *[][]string, name, args string)
 	code, stdout, _ := runGhArgs(e, args)
 	if code != 0 || stdout != "from gh\n" || len(*calls) != 1 || strings.Join((*calls)[0], " ") != args {
 		t.Errorf("%s: exit code = %d, stdout = %q, gh got %q, want gh's answer to %q", name, code, stdout, *calls, args)
+	}
+}
+
+func TestGhPRViewFromCopy(t *testing.T) {
+	t.Parallel()
+	e, _ := viewEnv(t)
+	fillViewCopy(t, e)
+	mustGit(t, e.dir, "switch", "-q", "-c", "feat/nine")
+	calls := stubGhCommand(e, "from gh", false)
+	for line, golden := range map[string]string{
+		"pr view 30":                             "gh-pr-view",
+		"pr view #30":                            "gh-pr-view",
+		"pr view https://github.com/o/r/pull/30": "gh-pr-view",
+		"pr view feat/nine":                      "gh-pr-view",
+		"pr view":                                "gh-pr-view",
+		"pr view 31":                             "gh-pr-view-draft",
+		"pr view me:feat/draft":                  "gh-pr-view-draft",
+	} {
+		code, stdout, stderr := runGhArgs(e, line)
+		if code != 0 || stderr != "" {
+			t.Errorf("%s: exit code = %d, stderr = %q, want 0", line, code, stderr)
+		}
+		assertGolden(t, golden, stdout)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("gh got %q, want no gh run", *calls)
+	}
+	for _, line := range []string{"pr view 9", "pr view feat/draft", "pr view feat/none", "pr view 30 --json title", "pr view 30 --comments"} {
+		*calls = nil
+		assertGhAnswers(t, e, calls, line, line)
 	}
 }
