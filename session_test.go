@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -2680,5 +2681,103 @@ func TestClaimKeepsDraftAutoList(t *testing.T) {
 	records, err := e.loadSessions()
 	if err != nil || len(records) != 1 || !slices.Equal(records[0].Auto, []string{"plan"}) || records[0].WrapperPID != os.Getpid() {
 		t.Errorf("records = %+v, %v, want the claimed draft record with auto [plan]", records, err)
+	}
+}
+
+// TestSessionClosesInsideItsMultiplexerSession runs a plan session's wrapper
+// in a real multiplexer session on the default server, as launch starts it,
+// with a Claude Code that exits at once. A program that holds the worktree
+// keeps it, and the wrapper's output names the program.
+func TestSessionClosesInsideItsMultiplexerSession(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is missing")
+	}
+	bin := copyTestBinary(t, paneProgram)
+	environ, err := json.Marshal(runner.OutsideSession())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(filepath.Dir(bin), paneEnvFile), string(environ))
+	for _, held := range []bool{false, true} {
+		t.Run(fmt.Sprintf("held %v", held), func(t *testing.T) {
+			dir := newStartRepo(t)
+			e := stubbedEnv(dir, t.TempDir())
+			top, err := e.git.Root(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := filepath.FromSlash(top)
+			s := opening{Session: session.New(root, 14, "plan")}
+			wt := s.Worktree
+			mustGit(t, dir, "worktree", "add", "-q", "--detach", wt, "origin/main")
+			holder, release := 0, func() {}
+			if held {
+				holder, release = holdFolder(t, wt)
+			}
+			m := runner.Multiplexer{Fields: session.OptionNames()}
+			taken, err := m.List("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			argv := sessionArgs(root, bin, s)
+			argv[slices.Index(argv, "--")+1] = bin
+			spec := runner.Spec{
+				Name:    runner.SessionName(root, "14", taken),
+				Dir:     filepath.Dir(root),
+				Argv:    argv,
+				Options: session.Session{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now()}.Options(),
+			}
+			spec.Options[runner.RootOption] = root
+			if err := m.Start(spec); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = m.Kill(spec.Name) })
+			var info *runner.Info
+			for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
+				infos, err := m.List("")
+				if err != nil {
+					t.Fatal(err)
+				}
+				i := slices.IndexFunc(infos, func(i runner.Info) bool { return i.Name == spec.Name })
+				if i < 0 || infos[i].Dead {
+					if i >= 0 {
+						info = &infos[i]
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("%s still runs after a minute", spec.Name)
+				}
+			}
+			worktrees, err := e.git.AllWorktreePaths(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed := slices.ContainsFunc(worktrees, func(p string) bool { return e.samePath(filepath.FromSlash(p), wt) })
+			_, statErr := os.Stat(wt)
+			if !held {
+				if info != nil || listed || !errors.Is(statErr, fs.ErrNotExist) {
+					t.Errorf("session %+v, worktree listed %v, worktree folder %v, want the session ended and the worktree gone", info, listed, statErr)
+				}
+				if infos, err := m.List(root); err != nil || len(infos) != 0 {
+					t.Errorf("sessions of %s = %+v, %v, want none", root, infos, err)
+				}
+				return
+			}
+			out, err := exec.Command("tmux", "capture-pane", "-p", "-J", "-t", "="+spec.Name).CombinedOutput()
+			if err != nil {
+				t.Fatalf("tmux capture-pane: %v: %s", err, out)
+			}
+			want := "Permission denied"
+			if runtime.GOOS == "windows" {
+				want = fmt.Sprintf("(process %d)", holder)
+			}
+			// The pane wraps long lines, and psmux ignores -J.
+			squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
+			if statErr != nil || !strings.Contains(squeeze(string(out)), squeeze(want)) {
+				t.Errorf("worktree folder %v, wrapper output:\n%s\nwant the worktree kept and %q", statErr, out, want)
+			}
+			release()
+		})
 	}
 }

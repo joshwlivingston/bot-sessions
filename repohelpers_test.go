@@ -131,12 +131,21 @@ func copyOriginFixture(t *testing.T, f originFixture, repo string) string {
 	return origin
 }
 
-// testEnv is an env that runs in dir, with empty standard input.
+// testEnv is an env that runs in dir, with empty standard input, as
+// stubbedEnv describes, and with the fake runner.
 func testEnv(t *testing.T, dir string) *env {
 	t.Helper()
-	e := newEnvIn(dir, strings.NewReader(""))
+	e := stubbedEnv(dir, t.TempDir())
 	fake := newFakeRunner(e)
 	e.newRunner = func(*env) runner.Runner { return fake }
+	return e
+}
+
+// stubbedEnv is an env that runs in dir, with empty standard input. It
+// reaches neither GitHub, roborev nor the developer's own rules, and keeps
+// its local copy in copyDir.
+func stubbedEnv(dir, copyDir string) *env {
+	e := newEnvIn(dir, strings.NewReader(""))
 	// Tests that close sessions would otherwise ask the developer's roborev
 	// daemon for jobs.
 	e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return nil, nil }
@@ -179,7 +188,6 @@ func testEnv(t *testing.T, dir string) *env {
 	e.startPoller = func(*env, string) (int, time.Time, error) { return 0, time.Time{}, errors.New("tests start no poller") }
 	// Each test has its own local copy, and starts no background refresh
 	// unless it sets its own start.
-	copyDir := t.TempDir()
 	e.copyDir = func() (string, error) { return copyDir, nil }
 	e.startRefresher = func(*env) (int, time.Time, error) {
 		return 0, time.Time{}, errors.New("tests start no background refresh")

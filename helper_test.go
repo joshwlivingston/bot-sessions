@@ -50,6 +50,9 @@ func TestMain(m *testing.M) {
 	if slices.Equal(os.Args[1:], []string{"app-server", "proxy"}) {
 		os.Exit(fakeCodexProxy())
 	}
+	if strings.HasPrefix(filepath.Base(os.Args[0]), paneProgram) {
+		os.Exit(runPane())
+	}
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
 		os.Unsetenv(gh.TokenEnv)
@@ -338,6 +341,48 @@ func runMain() int {
 	// same file.
 	fake := newFakeRunner(e)
 	e.newRunner = func(*env) runner.Runner { return fake }
+	return e.run(os.Args[1:], os.Stdout, os.Stderr)
+}
+
+// paneProgram names the copy of the test binary that a real multiplexer
+// session runs. The session's environment comes from the multiplexer's
+// server, so the program's name chooses its helper instead of
+// BOT_SESSIONS_HELPER.
+const paneProgram = "bot-sessions-pane"
+
+// paneEnvFile holds the environment of a paneProgram copy, in the copy's
+// folder.
+const paneEnvFile = "pane-env.json"
+
+// runPane runs bot-sessions with the real runner and the test's stubs, in
+// the environment that paneEnvFile holds. With --mcp-config first, it
+// stands in for a Claude Code that exits at once.
+func runPane() int {
+	if len(os.Args) > 1 && os.Args[1] == "--mcp-config" {
+		return 0
+	}
+	dir := filepath.Dir(os.Args[0])
+	var environ []string
+	data, err := os.ReadFile(filepath.Join(dir, paneEnvFile))
+	if err == nil {
+		err = json.Unmarshal(data, &environ)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	os.Clearenv()
+	for _, kv := range environ {
+		if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+			os.Setenv(k, v)
+		}
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	e := stubbedEnv(wd, filepath.Join(dir, "copy"))
 	return e.run(os.Args[1:], os.Stdout, os.Stderr)
 }
 
