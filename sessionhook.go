@@ -326,7 +326,7 @@ func (c *stepChecks) BranchReviewed(dir string) (bool, error) {
 func (c *stepChecks) Merged(dir, branch string) (bool, error) {
 	merged, err := c.e.mergedPR(c.e, dir, branch)
 	if err != nil {
-		return false, fmt.Errorf("gh pr list: %v", err)
+		return false, fmt.Errorf("reading %s's merged pull request from the local copy: %v", branch, err)
 	}
 	return merged, nil
 }

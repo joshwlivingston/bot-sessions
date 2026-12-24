@@ -344,7 +344,7 @@ func (e *env) prGateLines(dir string, issue int, head string) ([]string, error) 
 	}
 	prs, err := e.listBranchPRs(e, root, remote, branch)
 	if err != nil {
-		return nil, fmt.Errorf("gh pr list: %v", err)
+		return nil, fmt.Errorf("reading %s's open pull requests from the local copy: %v", branch, err)
 	}
 	if len(prs) != 1 {
 		return nil, nil

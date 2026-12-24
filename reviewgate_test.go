@@ -418,6 +418,25 @@ func TestReviewGateBranchBlocks(t *testing.T) {
 	}
 }
 
+func TestReviewGateBranchLocalCopyFails(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	dir := gateRepo(t, e, "feat/x")
+	head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	addRecord(t, e, session.Session{Issue: 14, Mode: "review", Worktree: dir, Started: time.Now()})
+	e.listBranchPRs = func(_ *env, _, _, _ string) ([]gh.BranchPR, error) {
+		return nil, errors.New("database is locked")
+	}
+	jobs := `[{"id":1,"status":"done","closed":true,"git_ref":"branch-review:` + head + `"},{"id":2,"status":"done","closed":true,"git_ref":"pr-review:` + head + `"}]`
+	stdout, stderr := runGate(t, e, dir, jobs, "--branch")
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if want := "bot-sessions review-gate: reading feat/x's open pull requests from the local copy: database is locked\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+}
+
 func TestReviewGateBranchChecksPR(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
