@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
@@ -46,7 +47,7 @@ const refreshSummary = "keep the local copy of GitHub that bot-sessions reads cu
 
 const refreshHelp = `bot-sessions reads issues, pull requests and CI checks from a local copy of GitHub instead of the network. The copy is one database for the account, bot-sessions.db in the bot-sessions folder of the user's cache folder, and every clone of every repository shares it.
 
-refresh adds this clone's repository to the copy, refreshes the copy once in the terminal, and starts the background refresh when it is not running. The background refresh asks GitHub every 2 minutes, or at the interval that --interval saved, whether each repository's issues, pull requests and CI runs changed, and reads only what changed. It runs until refresh --stop or until the computer restarts. Each read starts it again when it is not running, and the first read of a repository waits until the copy holds it. bot-sessions status leaves it stopped, and reads the copy as it is. It writes its output and errors to refresh.log, next to the database.
+refresh adds this clone's repository to the copy, refreshes the copy once in the terminal, and starts the background refresh when it is not running. The background refresh asks GitHub every 2 minutes, or at the interval that --interval saved, whether each repository's issues, pull requests and CI runs changed, and reads only what changed. It runs until refresh --stop or until the computer restarts. Each read starts it again when it is not running, and the first read of a repository waits until the copy holds it. bot-sessions status leaves it stopped, and reads the copy as it is. It writes its output and errors to refresh.log, next to the database. A background refresh that finds a local copy from a newer bot-sessions starts the installed bot-sessions in its place, and its log names the restart.
 
 --interval DURATION sets how long the background refresh waits between its passes. DURATION is a Go duration, such as 30s, 2m or 1h30m. The copy keeps the interval, and a running refresh uses it after its current wait.
 
@@ -264,7 +265,7 @@ func (e *env) ensureRefresher() (pid int, started bool, err error) {
 		m, err := db.Meta()
 		return m.PID, false, err
 	}
-	pid, _, err = e.startRefresher(e)
+	pid, _, err = e.startRefresher(e, false)
 	if err != nil {
 		return 0, false, fmt.Errorf("can't start the background refresh: %v", err)
 	}
@@ -273,7 +274,7 @@ func (e *env) ensureRefresher() (pid int, started bool, err error) {
 
 // defaultStartRefresher starts bot-sessions refresh --poll as a process
 // that outlives this one. Its output goes to the refresh log.
-func defaultStartRefresher(e *env) (int, time.Time, error) {
+func defaultStartRefresher(e *env, restarted bool) (int, time.Time, error) {
 	self, err := e.selfPath()
 	if err != nil {
 		return 0, time.Time{}, err
@@ -298,6 +299,7 @@ func defaultStartRefresher(e *env) (int, time.Time, error) {
 	cmd, err := startDetached(func() *exec.Cmd {
 		cmd := exec.Command(self, "refresh", "--poll")
 		cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, null, log, log
+		cmd.Env = restartEnv(restarted)
 		return cmd
 	})
 	if err != nil {
@@ -309,9 +311,27 @@ func defaultStartRefresher(e *env) (int, time.Time, error) {
 	return pid, started, nil
 }
 
+// restartedEnv marks a background process that a process with an older
+// bot-sessions started in its place. When the installed binary is still
+// older than the copy, a second restart would repeat without end.
+const restartedEnv = "BOT_SESSIONS_RESTARTED"
+
+// restartEnv is this process's environment for a background process, with
+// restartedEnv set only when restarted.
+func restartEnv(restarted bool) []string {
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(strings.ToUpper(kv), restartedEnv+"=")
+	})
+	if restarted {
+		env = append(env, restartedEnv+"=1")
+	}
+	return env
+}
+
 // refreshLoop is the background refresh. It holds the lock while it runs,
 // so that one refresh runs for the account, and exits when refresh --stop
-// clears its record.
+// clears its record. On a copy from a newer bot-sessions it starts the
+// installed bot-sessions in its place.
 func (e *env) refreshLoop(stdout, stderr io.Writer) int {
 	stdout = &timeWriter{w: stdout, now: e.now}
 	stderr = &timeWriter{w: stderr, now: e.now}
@@ -342,18 +362,35 @@ func (e *env) refreshLoop(stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "another background refresh runs; this one exits")
 		return 0
 	}
-	defer unlock()
+	release := sync.OnceFunc(unlock)
+	defer release()
+	var ne *ghcopy.NewerError
 	db, err := e.openCopy()
+	if errors.As(err, &ne) {
+		return e.restartRefresher(ne, release, stdout, stderr)
+	}
 	if err != nil {
 		return fail(err)
 	}
-	defer db.Close()
+	closeDB := sync.OnceFunc(func() { db.Close() })
+	defer closeDB()
 	pid := os.Getpid()
 	if err := db.SetRefresher(pid, e.now()); err != nil {
 		return fail(err)
 	}
 	fmt.Fprintf(stdout, "the background refresh started as process %d\n", pid)
+	// A restart that reached a current copy is done, and a later newer copy
+	// may restart this process too.
+	e.restarted = false
 	for {
+		// A newer bot-sessions's rebuild clears the meta row too, so the
+		// version comes first.
+		if err := db.CheckVersion(); errors.As(err, &ne) {
+			closeDB()
+			return e.restartRefresher(ne, release, stdout, stderr)
+		} else if err != nil {
+			return fail(err)
+		}
 		m, err := db.Meta()
 		if err != nil {
 			return fail(err)
@@ -373,6 +410,27 @@ func (e *env) refreshLoop(stdout, stderr io.Writer) int {
 			return 0
 		}
 	}
+}
+
+// restartRefresher starts the installed bot-sessions's background refresh
+// in place of this one, which met a copy from a newer bot-sessions. release
+// frees the lock first, so that the new process can take it. A refresh
+// that a restart started exits instead, because the installed binary is
+// older than the copy too.
+func (e *env) restartRefresher(ne *ghcopy.NewerError, release func(), stdout, stderr io.Writer) int {
+	if e.restarted {
+		fmt.Fprintf(stderr, "bot-sessions refresh: %v\n", ne)
+		return 1
+	}
+	fmt.Fprintf(stdout, "the local copy has schema version %d, and this bot-sessions has schema version %d; starting the installed bot-sessions in its place\n", ne.Copy, ne.Binary)
+	release()
+	pid, _, err := e.startRefresher(e, true)
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions refresh: can't start the background refresh: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "started the background refresh as process %d; this one exits\n", pid)
+	return 0
 }
 
 // stopRefresher clears the background refresh's record, which makes it

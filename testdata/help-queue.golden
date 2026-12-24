@@ -4,7 +4,7 @@ To add issues, each N is an issue number, a pull request number, or a range FIRS
 
 queue N... adds the issues to the queue, prints each one's open blockers and open sub-issues, and starts the poller when it is not running.
 
-The poller is a background process. Every 5 minutes, or at the interval that --interval saved, it reads each queued issue's blockers and sub-issues from GitHub. When they have all closed, the poller takes the issue off the queue and runs bot-sessions N without its questions. The poller exits when the queue is empty. It writes its output and errors to queue.log, in the folder that holds the session records.
+The poller is a background process. Every 5 minutes, or at the interval that --interval saved, it reads each queued issue's blockers and sub-issues from GitHub. When they have all closed, the poller takes the issue off the queue and runs bot-sessions N without its questions. The poller exits when the queue is empty. It writes its output and errors to queue.log, in the folder that holds the session records. A poller that finds a local copy from a newer bot-sessions starts the installed bot-sessions in its place, and its log names the restart.
 
 Without N, queue prints a table with each queued issue and the open blockers and open sub-issues that it waits on, or the queue is empty when the queue holds no issue.
 

@@ -173,7 +173,7 @@ func TestInfoStartsNoProgram(t *testing.T) {
 			t.Errorf("resolved %s with ssh", alias)
 			return alias
 		}
-		e.startRefresher = func(*env) (int, time.Time, error) {
+		e.startRefresher = func(*env, bool) (int, time.Time, error) {
 			t.Error("started the background refresh")
 			return 0, time.Time{}, errors.New("tests start no background refresh")
 		}
