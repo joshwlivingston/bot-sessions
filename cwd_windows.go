@@ -46,15 +46,11 @@ type pebLayout struct {
 	parameters, currentDir, commandLine, buffer, pointer, environment, environmentSize uintptr
 }
 
-// otherProcesses lists the processes that work in rec's worktree, other than
-// bot-sessions, the session's running wrapper and the agent, the processes
-// those two started, and the session's own processes that ownProcesses
-// lists. Closing the session ends those. Another session's wrapper and
-// the agent inherit the worktree variable too, and stay in the list.
 // multiplexerProcess reports whether p is psmux's, such as the server that
 // runs the session's multiplexer session in the worktree, or the console
 // that the server hosts. The server can outlive the wrapper for a moment
-// after the session ends.
+// after the session ends. A psmux server started by hand in the worktree
+// counts too; a removal that then fails puts the worktree back.
 func multiplexerProcess(p process) bool {
 	mux := func(name string) bool {
 		name = strings.TrimSuffix(strings.ToLower(name), ".exe")
@@ -63,6 +59,11 @@ func multiplexerProcess(p process) bool {
 	return mux(p.name) || strings.EqualFold(p.name, "conhost.exe") && mux(p.host)
 }
 
+// otherProcesses lists the processes that work in rec's worktree, other than
+// bot-sessions, the session's running wrapper and the agent, the processes
+// those two started, and the session's own processes that ownProcesses
+// lists. Closing the session ends those. Another session's wrapper and
+// the agent inherit the worktree variable too, and stay in the list.
 func (e *env) otherProcesses(rec session.Session) []process {
 	skip := map[int]bool{os.Getpid(): true}
 	r := e.newRunner(e)
