@@ -239,7 +239,6 @@ func fillViewCopy(t *testing.T, e *env) {
 				runCheck("test", "05:00:00", "05:01:30", "SUCCESS", "1/job/1"),
 				runCheck("test", "04:00:00", "04:01:00", "FAILURE", "0/job/1"),
 				runCheck("lint", "05:00:00", "05:00:00", "SKIPPED", "1/job/2"),
-				{Name: "cla", State: "SUCCESS", URL: "https://cla.example/1", Description: "signed"},
 			}}},
 		ghcopy.Item{Number: 31, IsPR: true, State: "OPEN", IsDraft: true, Title: "Draft nine", Body: "Draft body.", Author: "ann", URL: "https://github.com/o/r/pull/31",
 			Labels: []string{"feat", "Bot-sessions"}, Assignees: []string{"bob"}, Milestone: "v1", Additions: 10, Deletions: 3, CreatedAt: infoAt(3, 1),
@@ -254,7 +253,14 @@ func fillViewCopy(t *testing.T, e *env) {
 		ghcopy.Item{Number: 29, IsPR: true, State: "CLOSED", Title: "Old nine", CreatedAt: infoAt(2, 0), Head: gh.Head{Branch: "feat/nine", Repo: "o/r", Base: "main"}},
 		ghcopy.Item{Number: 26, IsPR: true, State: "OPEN", Title: "Older open", CreatedAt: infoAt(0, 1), Head: gh.Head{Branch: "feat/reopened", Repo: "o/r", Checks: []gh.Check{
 			{Name: "test", Workflow: "CI", Event: "push", StartedAt: "2026-01-02T05:00:00Z", Status: "IN_PROGRESS", URL: "https://github.com/o/r/actions/runs/3/job/6"},
-			{Name: "ext", State: "PENDING", URL: "https://ci.example/1", Description: "waiting"},
+			{Name: "build", Workflow: "CI", Event: "push", Status: "QUEUED", URL: "https://github.com/o/r/actions/runs/3/job/7"},
+		}}},
+		ghcopy.Item{Number: 25, IsPR: true, State: "OPEN", Title: "Status", Head: gh.Head{Branch: "feat/status", Repo: "o/r", Checks: []gh.Check{
+			runCheck("test", "05:00:00", "05:01:00", "SUCCESS", "4/job/8"),
+			{Name: "cla", State: "SUCCESS", URL: "https://cla.example/1", Description: "signed"},
+		}}},
+		ghcopy.Item{Number: 24, IsPR: true, State: "OPEN", Title: "App", Head: gh.Head{Branch: "feat/app", Repo: "o/r", Checks: []gh.Check{
+			{Name: "scan", Status: "COMPLETED", Conclusion: "SUCCESS", URL: "https://app.example/1"},
 		}}},
 		ghcopy.Item{Number: 27, IsPR: true, State: "CLOSED", Title: "Newer closed", CreatedAt: infoAt(0, 2), Head: gh.Head{Branch: "feat/reopened", Repo: "o/r"}},
 	)
@@ -381,7 +387,7 @@ func TestGhPRChecksFromCopy(t *testing.T) {
 	if len(*calls) != 0 {
 		t.Errorf("gh got %q, want no gh run", *calls)
 	}
-	for _, line := range []string{"pr checks", "pr checks 28", "pr checks 30 --watch", "pr checks 30 --required", "pr checks 30 --json name"} {
+	for _, line := range []string{"pr checks", "pr checks 28", "pr checks 25", "pr checks 24", "pr checks 30 --watch", "pr checks 30 --required", "pr checks 30 --json name"} {
 		*calls = nil
 		assertGhAnswers(t, e, calls, line, line)
 	}

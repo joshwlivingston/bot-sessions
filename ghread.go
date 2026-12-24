@@ -271,6 +271,10 @@ func listItems(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) bool {
 	return true
 }
 
+// checkPage is how many checks the copy reads on a head, as the contexts
+// field in gh.Item's query asks for.
+const checkPage = 100
+
 // prCheck is one check as gh pr checks reads it.
 type prCheck struct {
 	gh.Check
@@ -282,10 +286,21 @@ type prCheck struct {
 // as gh pr checks prints them to a pipe, and returns gh's exit code: 1 when
 // a check failed, 8 when a check is pending, and 0 otherwise. A pull
 // request without checks goes to gh, which reports it.
+//
+// The refresh reads a pull request again when an Actions run on its head
+// changes, so the copy answers only when every check is an Actions check
+// run. A commit status or another app's check run changes without a
+// notice. The copy reads at most checkPage checks, so a full page goes to
+// gh too.
 func prChecks(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) (int, bool) {
 	it, ok := findPR(db, r, rd.Arg)
-	if !ok || len(it.Head.Checks) == 0 {
+	if !ok || len(it.Head.Checks) == 0 || len(it.Head.Checks) >= checkPage {
 		return 0, false
+	}
+	for _, c := range it.Head.Checks {
+		if c.State != "" || c.Workflow == "" {
+			return 0, false
+		}
 	}
 	var all []prCheck
 	for _, c := range it.Head.Checks {
