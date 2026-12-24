@@ -122,18 +122,21 @@ func TestParseList(t *testing.T) {
 		"app#draft-1\t42\t1\t" + root + "\tdraft\t",
 		"other#3\t43\t0\t/r/other\tplan\t",
 		"mine\t44\t0\t\t\t",
+		// psmux drops the trailing empty fields.
+		"app#14\t45\t0\t" + root + "\tplan",
 		"",
 	}, "\n")
 	got := parseList(out, root, []string{RootOption, "mode", "error"})
 	want := []Info{
 		{Name: "app#12", PanePID: 41, Options: map[string]string{"root": root, "mode": "build", "error": "line one\nline two"}},
 		{Name: "app#draft-1", PanePID: 42, Dead: true, Options: map[string]string{"root": root, "mode": "draft"}},
+		{Name: "app#14", PanePID: 45, Options: map[string]string{"root": root, "mode": "plan"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("parseList = %+v, want %+v", got, want)
 	}
-	if all := parseList(out, "", []string{RootOption, "mode", "error"}); len(all) != 4 {
-		t.Errorf("parseList of every root = %+v, want 4 sessions", all)
+	if all := parseList(out, "", []string{RootOption, "mode", "error"}); len(all) != 5 {
+		t.Errorf("parseList of every root = %+v, want 5 sessions", all)
 	}
 }
 
@@ -239,3 +242,4 @@ func TestMultiplexer(t *testing.T) {
 		t.Errorf("List after Kill = %+v, want %s gone", got, name)
 	}
 }
+

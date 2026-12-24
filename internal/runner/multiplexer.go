@@ -212,14 +212,16 @@ func noServer(out string) bool {
 }
 
 // parseList reads list-sessions output in List's format, and keeps the
-// sessions of root.
+// sessions of root. psmux drops a line's trailing empty fields, so a short
+// line's missing fields are empty.
 func parseList(out, root string, fields []string) []Info {
 	var infos []Info
 	for _, line := range strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n") {
 		parts := strings.Split(line, "\t")
-		if len(parts) != 3+len(fields) {
+		if len(parts) < 3 || len(parts) > 3+len(fields) {
 			continue
 		}
+		parts = append(parts, make([]string, 3+len(fields)-len(parts))...)
 		info := Info{Name: parts[0], Dead: parts[2] == "1", Options: map[string]string{}}
 		info.PanePID, _ = strconv.Atoi(parts[1])
 		for i, f := range fields {
