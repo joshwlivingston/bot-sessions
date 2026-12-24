@@ -1,0 +1,10 @@
+add the bot-sessions label to each issue, and create the label when the repository lacks it
+
+Usage:
+  bot-sessions ready N...
+
+Flags:
+  -h, --help   help for ready
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR
