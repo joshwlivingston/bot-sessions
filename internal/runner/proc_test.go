@@ -21,7 +21,7 @@ func TestKillTree(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		if Alive(child, time.Time{}) {
-			_ = killTree(child, time.Time{}, interruptHelper, DefaultKillWait)
+			_ = killTree(child, time.Time{}, DefaultKillWait)
 		}
 	})
 	for _, pid := range []int{control, parent, child} {
@@ -29,7 +29,7 @@ func TestKillTree(t *testing.T) {
 			t.Fatalf("process %d is not running before killTree", pid)
 		}
 	}
-	if err := killTree(parent, time.Time{}, interruptHelper, DefaultKillWait); err != nil {
+	if err := killTree(parent, time.Time{}, DefaultKillWait); err != nil {
 		t.Fatal(err)
 	}
 	if Alive(parent, time.Time{}) {
@@ -59,7 +59,7 @@ func TestAliveRejectsLaterProcess(t *testing.T) {
 	if err := WaitDead(pid, before, 100*time.Millisecond); (err == nil) != isWindows() {
 		t.Errorf("WaitDead for a later process = %v, want nil only on Windows", err)
 	}
-	if err := killTree(pid, before, interruptHelper, DefaultKillWait); err != nil || Alive(pid, time.Time{}) != isWindows() {
+	if err := killTree(pid, before, DefaultKillWait); err != nil || Alive(pid, time.Time{}) != isWindows() {
 		t.Errorf("after killTree for a later process: err = %v, running = %v, want running only on Windows", err, Alive(pid, time.Time{}))
 	}
 	if Alive(0, time.Time{}) {

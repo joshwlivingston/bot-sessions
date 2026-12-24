@@ -58,7 +58,7 @@ func TestRestartKeepsWorktreeBranchAndMode(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if want := "started " + filepath.Base(dir) + "/14 (plan): plan 14\n"; stdout != want {
+	if want := "started " + filepath.Base(dir) + "/14 (plan): plan 14\nattach with: bot-sessions attach 14\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	// The new tab's wrapper ends the old session.
@@ -97,7 +97,7 @@ func TestRestartStoppedSession(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if want := "started " + filepath.Base(dir) + "/14 (build): build 14\n"; stdout != want {
+	if want := "started " + filepath.Base(dir) + "/14 (build): build 14\nattach with: bot-sessions attach 14\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if got, want := tabs(*argvs), []string{"--issue 14 --mode build --replace build 14"}; !slices.Equal(got, want) {
@@ -152,7 +152,7 @@ func TestRestartReason(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if want := "started " + filepath.Base(dir) + "/14 (plan)\n"; stdout != want {
+	if want := "started " + filepath.Base(dir) + "/14 (plan)\nattach with: bot-sessions attach 14\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	argv := (*argvs)[0]

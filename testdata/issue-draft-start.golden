@@ -1,10 +1,9 @@
-wt
--w
-bot-sessions
-new-tab
---title
-001/draft-1 (draft)
+tmux
+new-session
 -d
+-s
+001#draft-1
+-c
 <worktrees>/draft-1
 --
 bot-sessions

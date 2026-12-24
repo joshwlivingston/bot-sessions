@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 
@@ -38,17 +39,21 @@ func (e *env) runPrune(args []string, stdout, stderr io.Writer) int {
 }
 
 // A session can stop while GitHub is answering. Use one selection for
-// the approval comparison and the worktrees we actually close.
-func (e *env) pruneCandidates(records []session.Session, states map[int]string) ([]session.Session, []string) {
-	var selected []session.Session
-	var labels []string
+// the approval comparison and the worktrees we actually close. ended lists
+// the worktrees of ended sessions, in issue order.
+func (e *env) pruneCandidates(root string, records []session.Session, states map[int]string) (selected []session.Session, ended, labels []string) {
 	for _, r := range records {
 		if !r.InPlace() && states[r.Issue] == "CLOSED" || !e.sessionRunning(r) {
 			selected = append(selected, r)
 			labels = append(labels, r.Label()+" in "+r.Worktree)
 		}
 	}
-	return selected, labels
+	worktrees := e.endedWorktrees(root, records)
+	for _, n := range slices.Sorted(maps.Keys(worktrees)) {
+		ended = append(ended, worktrees[n])
+		labels = append(labels, fmt.Sprintf("#%d's ended session in %s", n, worktrees[n]))
+	}
+	return selected, ended, labels
 }
 
 // pruneLabels adds a label for each git entry of a deleted worktree to the
@@ -62,7 +67,8 @@ func pruneLabels(sessionLabels, entries []string) []string {
 }
 
 // prune closes each recorded session whose issue is closed or whose wrapper
-// has ended, then drops git's entries for worktrees whose folders are gone.
+// has ended, removes the worktree of each ended session, then drops git's
+// entries for worktrees whose folders are gone.
 func (e *env) prune(stdout io.Writer) error {
 	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
@@ -81,7 +87,7 @@ func (e *env) prune(stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	selected, sessionLabels := e.pruneCandidates(records, states)
+	selected, ended, sessionLabels := e.pruneCandidates(root, records, states)
 	labels := pruneLabels(sessionLabels, entries)
 	if e.approved != nil && !slices.Equal(labels, e.approved.Targets.Labels) {
 		return broker.ErrChanged
@@ -107,6 +113,12 @@ func (e *env) prune(stdout io.Writer) error {
 			errs = append(errs, err)
 		}
 	}
+	for _, wt := range ended {
+		fmt.Fprintf(stdout, "removing the worktree of the ended session in %s\n", wt)
+		if err := e.removeEnded(root, wt, confirm, stdout); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if len(entries) > 0 {
 		// Closing a session can remove an entry that was listed.
 		if still, err := e.git.PrunableWorktrees(root); err != nil {
@@ -121,7 +133,7 @@ func (e *env) prune(stdout io.Writer) error {
 			errs = append(errs, err)
 		}
 	}
-	if len(selected) == 0 && len(entries) == 0 {
+	if len(selected) == 0 && len(ended) == 0 && len(entries) == 0 {
 		fmt.Fprintln(stdout, "nothing to prune")
 	}
 	return errors.Join(errs...)

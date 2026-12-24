@@ -23,7 +23,7 @@ func (e *KillError) Error() string {
 }
 
 // DefaultKillWait is how long End waits for a process to end, unless the
-// Terminal names another wait.
+// Multiplexer names another wait.
 const DefaultKillWait = 5 * time.Second
 
 // WaitDead waits up to wait for pid to end.

@@ -186,9 +186,9 @@ type env struct {
 	codexDaemon func(e *env) (doctorCheck, bool)
 	// newRunner opens, finds and ends sessions.
 	newRunner func(e *env) runner.Runner
-	// interrupt sends Ctrl+C to a process's console. It is nil outside
-	// Windows.
-	interrupt func(e *env, pid int) error
+	// sharesConsole reports whether a process runs on this process's
+	// console, where Ctrl+C would reach this process too.
+	sharesConsole func(pid int) bool
 	// killWait is how long ending a session waits for a process to end.
 	killWait time.Duration
 	// The shared Codex server can keep helpers in a plan's worktree until unsubscribe finishes.
@@ -292,8 +292,10 @@ type env struct {
 	// renameThread sets the name of the Codex thread threadID, from a
 	// session in dir.
 	renameThread func(dir, threadID, name string) error
-	// sessionsDir is the folder that holds the session records.
+	// sessionsDir is the folder that holds the lock and the queue.
 	sessionsDir func(e *env) (string, error)
+	// sessionsRoot is the main worktree whose sessions the records are.
+	sessionsRoot func(e *env) (string, error)
 	// lockTimeout is how long a process waits for the records' lock.
 	lockTimeout time.Duration
 	// handOffPoll is how often the wrapper checks its record for a
@@ -397,7 +399,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		codexSandbox:       defaultCodexSandbox,
 		codexDaemon:        codexDaemonCheck,
 		newRunner:          defaultNewRunner,
-		interrupt:          systemInterrupt(),
+		sharesConsole:      runner.SharesConsole,
 		killWait:           runner.DefaultKillWait,
 		codexUnloadWait:    time.Minute,
 		fetchNumbers:       defaultFetchNumbers,
@@ -442,6 +444,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		closingIssues:      defaultClosingIssues,
 		renameThread:       codex.Rename,
 		sessionsDir:        defaultSessionsDir,
+		sessionsRoot:       func(e *env) (string, error) { return e.mainWorktree(e.dir) },
 		lockTimeout:        lockTimeout,
 		handOffPoll:        handOffPoll,
 		launchWait:         launchWait,
@@ -544,6 +547,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 	root.InitDefaultHelpFlag()
 	root.AddCommand(
 		newApproveCmd(e),
+		newAttachCmd(e),
 		newBuildCmd(e),
 		newDefaultsCmd(e),
 		newDoctorCmd(e),
@@ -552,7 +556,6 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newGhCmd(e),
 		newApprovalCmd(e),
 		newInfoCmd(e),
-		newInterruptCmd(e),
 		newIssueCmd(e),
 		newMergeCmd(e),
 		newOptInCmd(e),

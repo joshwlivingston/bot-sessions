@@ -209,12 +209,12 @@ func TestIssueDraftOpensASession(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
-			if want := "started " + filepath.Base(dir) + "/draft-1 (draft)\n"; stdout != want {
+			if want := "started " + filepath.Base(dir) + "/draft-1 (draft)\nattach with: bot-sessions attach draft-1\n"; stdout != want {
 				t.Errorf("stdout = %q, want %q", stdout, want)
 			}
 			// The prompt file sits outside the worktrees folder, so its separators
 			// vary by system.
-			assertGolden(t, "issue-draft-wt", strings.ReplaceAll(formatArgvs(t, e, *argvs), `\`, "/"))
+			assertGolden(t, "issue-draft-start", strings.ReplaceAll(formatArgvs(t, e, *argvs), `\`, "/"))
 			if got := readFile(t, draftPromptFile(dir, 1)); got != message {
 				t.Errorf("prompt file = %q, want %q", got, message)
 			}
@@ -324,7 +324,7 @@ func TestIssueDraftTakesTheNextFreeNumber(t *testing.T) {
 			t.Fatalf("exit code = %d, stdout = %q, stderr:\n%s", code, stdout, stderr)
 		}
 	}
-	if len(*argvs) != 2 || filepath.Base((*argvs)[1][7]) != "draft-2" {
+	if len(*argvs) != 2 || filepath.Base((*argvs)[1][6]) != "draft-2" {
 		t.Errorf("second command = %q, want it in draft-2", (*argvs)[1])
 	}
 }
@@ -345,7 +345,7 @@ func TestIssueDraftKeepsAPromptFileLeftFromAFailedStart(t *testing.T) {
 	if got := readFile(t, kept); got != "kept message" {
 		t.Errorf("draft-1.md = %q, want it kept", got)
 	}
-	if len(*argvs) != 1 || filepath.Base((*argvs)[0][7]) != "draft-2" {
+	if len(*argvs) != 1 || filepath.Base((*argvs)[0][6]) != "draft-2" {
 		t.Errorf("commands = %q, want one in draft-2", *argvs)
 	}
 }
@@ -393,7 +393,7 @@ func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
 	fakeRunnerOf(t, e).fail = func([]string) error { return errors.New("exit status 1") }
-	if code, _, stderr := runDraftCode(e, "x"); code != 1 || stderr != "bot-sessions draft: wt: exit status 1\n" {
+	if code, _, stderr := runDraftCode(e, "x"); code != 1 || stderr != "bot-sessions draft: tmux: exit status 1\n" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
 	for _, path := range []string{draftPromptFile(dir, 1), filepath.Join(dir, ".bot-sessions", "worktrees", "draft-1")} {

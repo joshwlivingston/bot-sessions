@@ -117,12 +117,12 @@ func TestApprovalDeclarations(t *testing.T) {
 	t.Parallel()
 	want := approval.Commands{
 		"approval":      {NoApproval: true},
+		"attach":        {NoApproval: true},
 		"completion":    {NoApproval: true},
 		"doctor":        {NoApproval: true},
 		"draft":         {NoApproval: true},
 		"gh":            {NoApproval: true},
 		"help":          {NoApproval: true},
-		"interrupt":     {NoApproval: true},
 		"opt-in":        {NoApproval: true},
 		"project-hook":  {NoApproval: true},
 		"refresh":       {NoApproval: true},

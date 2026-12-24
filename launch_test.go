@@ -1,13 +1,17 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -237,5 +241,95 @@ func TestWithKeepAgent(t *testing.T) {
 		if got := e.withKeepAgent(tc.args); !slices.Equal(got, tc.want) {
 			t.Errorf("withKeepAgent(%q) = %q, want %q", tc.args, got, tc.want)
 		}
+	}
+}
+
+func TestLaunchStartsNamedSessions(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeStart(t, e, "linux")
+	fake := fakeRunnerOf(t, e)
+	root, err := e.git.Root(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root = filepath.FromSlash(root)
+	repo := filepath.Base(root)
+	// A session that the new one replaces still holds its name, and so does
+	// a session of another repository with the same folder name.
+	fake.add(t,
+		runner.Info{Name: repo + "#12", Options: map[string]string{runner.RootOption: root}},
+		runner.Info{Name: repo + "#draft-1", Options: map[string]string{runner.RootOption: filepath.Join(t.TempDir(), repo)}},
+	)
+	if code, stdout, stderr := runPlanCode(e, "12"); code != 0 || !strings.HasSuffix(stdout, "attach with: bot-sessions attach 12\n") {
+		t.Fatalf("plan: exit code = %d, stdout = %q, stderr:\n%s", code, stdout, stderr)
+	}
+	if code, stdout, stderr := runDraftCode(e, "x"); code != 0 || !strings.HasSuffix(stdout, "attach with: bot-sessions attach draft-1\n") {
+		t.Fatalf("draft: exit code = %d, stdout = %q, stderr:\n%s", code, stdout, stderr)
+	}
+	worktrees := filepath.Join(root, ".bot-sessions", "worktrees")
+	want := []runner.Info{
+		{Name: repo + "#12-2", Options: map[string]string{runner.RootOption: root, "mode": "plan", "worktree": filepath.Join(worktrees, "issue-12"), "issue": "12"}},
+		{Name: repo + "#draft-1-2", Options: map[string]string{runner.RootOption: root, "mode": "draft", "worktree": filepath.Join(worktrees, "draft-1")}},
+	}
+	got := fake.all(t)[2:]
+	if len(got) != len(want) {
+		t.Fatalf("sessions = %+v, want %+v", got, want)
+	}
+	for i, info := range got {
+		if info.Name != want[i].Name || info.Options["started"] == "" || info.Options["issue"] != want[i].Options["issue"] {
+			t.Errorf("session %d = %+v, want %s with a start time", i, info, want[i].Name)
+		}
+		for k, v := range want[i].Options {
+			if info.Options[k] != v {
+				t.Errorf("session %s's %s = %q, want %q", info.Name, k, info.Options[k], v)
+			}
+		}
+	}
+	for i, argv := range *fake.argvs {
+		if j := slices.Index(argv, "-c"); j < 0 || argv[j+1] != want[i].Options["worktree"] || !slices.Contains(argv, "session") {
+			t.Errorf("command %d = %q, want the wrapper in %s", i, argv, want[i].Options["worktree"])
+		}
+	}
+}
+
+func TestLaunchRemovesTheWorktreeOfASessionThatExited(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	fake := fakeRunnerOf(t, e)
+	e.launchWait = 50 * time.Millisecond
+	// The session's command exits before its wrapper runs, and its
+	// multiplexer session ends with it.
+	fake.run = func(spec runner.Spec) { _ = fake.Kill(spec.Name) }
+	wt := worktreeOf(t, e, 12)
+	code, stdout, stderr := runPlanCode(e, "12")
+	if code != 1 || !strings.Contains(stdout, "removed "+wt+"\n") || !strings.Contains(stderr, "#12's plan session failed to start") {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, the worktree removed and the failure", code, stdout, stderr)
+	}
+	if _, err := os.Stat(wt); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s stays: %v", wt, err)
+	}
+	fake.run = nil
+	e.launchWait = 0
+	if code, _, stderr := runPlanCode(e, "12"); code != 0 {
+		t.Errorf("second plan: exit code = %d, stderr:\n%s", code, stderr)
+	}
+}
+
+func TestLaunchKeepsTheWorktreeWhenTheRecordsFailToLoad(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	fake := fakeRunnerOf(t, e)
+	e.launchWait = 50 * time.Millisecond
+	fake.run = func(runner.Spec) { fake.listErr = errors.New("no server") }
+	wt := worktreeOf(t, e, 12)
+	if code, _, stderr := runPlanCode(e, "12"); code != 1 || !strings.Contains(stderr, "no server") {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and the read's error", code, stderr)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("%s went while the records couldn't be read: %v", wt, err)
 	}
 }

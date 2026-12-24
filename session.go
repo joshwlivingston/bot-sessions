@@ -96,7 +96,9 @@ func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) 
 			err = fmt.Errorf("%v; the first prompt stays in %s", err, opts.promptFile)
 		}
 		fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
-		e.pause(stdout)
+		if !e.keepOnExit() {
+			e.pause(stdout)
+		}
 	}
 	return 0
 }
@@ -466,6 +468,9 @@ func (e *env) watchHandOff(rec session.Session, exited <-chan struct{}, stderr i
 		if i < 0 || !records[i].HandedOff() || len(records[i].Next()) == 0 || records[i].Closing() {
 			continue
 		}
+		// The wrapper's own copy lacks the multiplexer session's name,
+		// which the Ctrl+C on Windows needs.
+		rec.Name = records[i].Name
 		if err := e.endAgent(rec); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions session: %v; %s runs after the agent exits\n", err, quoteWords(append([]string{"bot-sessions"}, records[i].Next()...)))
 		}
@@ -768,6 +773,7 @@ func (e *env) claim(rec session.Session) error {
 			if rec.Auto == nil && rec.Mode == r.Mode && rec.Issue == r.Issue {
 				rec.Auto = r.Auto
 			}
+			rec.Name = r.Name
 			records[i] = rec
 			return records, nil
 		}
@@ -785,7 +791,32 @@ func (e *env) dropOwnRecord(worktree string, pid int) error {
 	})
 }
 
-// A delayed wrapper must leave a replacement's claim alone.
+// keepOnExit keeps the wrapper's multiplexer session, with its output,
+// after the wrapper exits, so bot-sessions attach shows why it failed. A
+// session without a record ends with the wrapper: it would replace another
+// session, whose record holds the error. It reports false when the wrapper
+// runs outside a multiplexer session, and the wrapper then waits for Enter.
+func (e *env) keepOnExit() bool {
+	r := e.newRunner(e)
+	infos, err := r.List("")
+	if err != nil {
+		return false
+	}
+	for _, info := range infos {
+		if info.PanePID != os.Getpid() || info.Dead {
+			continue
+		}
+		if info.Options[runner.RootOption] == "" {
+			return true
+		}
+		return r.Set(info.Name, map[string]string{runner.RemainOnExit: "on"}) == nil
+	}
+	return false
+}
+
+// A delayed wrapper must leave a replacement's claim alone. A session
+// without a mode, and a setup session, may run outside a multiplexer
+// session, and then lack a record.
 func (e *env) register(rec session.Session) error {
 	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
@@ -794,6 +825,9 @@ func (e *env) register(rec session.Session) error {
 				records[i].Started = rec.Started
 				return records, nil
 			}
+		}
+		if rec.InPlace() {
+			return records, nil
 		}
 		return nil, fmt.Errorf("lost the session claim in %s", rec.Worktree)
 	})

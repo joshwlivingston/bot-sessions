@@ -21,6 +21,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/ghcopy"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -56,7 +57,7 @@ func newStatusCmd(e *env) *cobra.Command {
 const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [--all | N...]"
 
 // statusHelp explains the numbers that status accepts.
-const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready to plan and Ready to build list only issues with the " + gh.ReadyLabel + " label. Not ready lists the open issues without it that lack a running session, an open pull request and blockers. A running session whose issue has closed shows under its step, with a note that names bot-sessions end N.\n\nstatus reads only the local copy of GitHub and the files in the clone, and starts no other program. It lists only the sessions that bot-sessions recorded. When the background refresh is stopped, status says so and names bot-sessions refresh, which starts it."
+const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready to plan and Ready to build list only issues with the " + gh.ReadyLabel + " label. Not ready lists the open issues without it that lack a running session, an open pull request and blockers. A running session whose issue has closed shows under its step, with a note that names bot-sessions end N.\n\nstatus reads the local copy of GitHub, the files in the clone and the multiplexer's sessions. It runs no program but tmux, or psmux on Windows, and git in the worktree of an ended session. It lists only the sessions that bot-sessions started. An issue whose session has ended, and whose worktree holds commits that no remote branch holds, gets the note ended session. When the background refresh is stopped, status says so and names bot-sessions refresh, which starts it."
 
 type statusOptions struct {
 	md, watch bool
@@ -635,11 +636,61 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 		return nil, err
 	}
 	items = append(items, closed...)
+	ended := e.endedSessions(root, records)
 	for _, it := range items {
 		it.failed = failed[it.Number]
 		it.queued = slices.Contains(q.Issues, it.Number)
+		it.ended = ended[it.Number] && running[it.Number] == ""
 	}
 	return items, nil
+}
+
+// endedSessions lists the issues whose ended session left commits in its
+// worktree that no remote branch holds. It runs git only in the worktrees
+// of ended sessions.
+func (e *env) endedSessions(root string, records []session.Session) map[int]bool {
+	ended := map[int]bool{}
+	for n, wt := range e.endedWorktrees(root, records) {
+		if count, err := e.git.Unpushed(wt); err == nil && count > 0 {
+			ended[n] = true
+		}
+	}
+	return ended
+}
+
+// endedWorktrees maps each issue whose issue-N worktree lacks a record to
+// that worktree. The issue's session has ended, because a running session
+// has a multiplexer session, which holds its record. A folder that git no
+// longer lists as a worktree stays out. It runs git only when such a folder
+// exists.
+func (e *env) endedWorktrees(root string, records []session.Session) map[int]string {
+	ended := map[int]string{}
+	dir := filepath.Join(root, filepath.FromSlash(session.WorktreesFolder))
+	entries, _ := os.ReadDir(dir)
+	for _, d := range entries {
+		label, ok := strings.CutPrefix(d.Name(), "issue-")
+		n, err := strconv.Atoi(label)
+		if !ok || err != nil || n < 1 || !d.IsDir() {
+			continue
+		}
+		wt := filepath.Join(dir, d.Name())
+		if !slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wt) }) {
+			ended[n] = wt
+		}
+	}
+	if len(ended) == 0 {
+		return ended
+	}
+	paths, err := e.git.AllWorktreePaths(root)
+	if err != nil {
+		return map[int]string{}
+	}
+	for n, wt := range ended {
+		if !slices.ContainsFunc(paths, func(p string) bool { return e.samePath(filepath.FromSlash(p), wt) }) {
+			delete(ended, n)
+		}
+	}
+	return ended
 }
 
 // closedSessions lists each issue in running that is missing from the open
@@ -741,6 +792,9 @@ type item struct {
 	labeled bool
 	// closed is set when the issue has closed while its session runs.
 	closed bool
+	// ended is set when the issue's session has ended, and its worktree
+	// holds commits that no remote branch holds.
+	ended bool
 }
 
 // modeState is the state of an issue whose session runs in mode, or empty
@@ -1183,6 +1237,18 @@ func (e entry) note() string {
 
 // stateNote is the note without the queue's mark.
 func (e entry) stateNote() string {
+	note := e.sessionNote()
+	switch {
+	case !e.ended || e.heading:
+		return note
+	case note == "":
+		return "ended session"
+	}
+	return note + ", ended session"
+}
+
+// sessionNote is the note without an ended session's mark.
+func (e entry) sessionNote() string {
 	failed := ""
 	if e.failed {
 		failed = ", session failed"

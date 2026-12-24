@@ -84,7 +84,7 @@ func (e *env) runDoctor(name string, args []string, stdout, stderr io.Writer) in
 					report(c)
 				}
 			}
-		} else if t.onThisSystem(e) && toolUsed(t.name) {
+		} else if toolUsed(t.name) {
 			report(e.toolCheck(t))
 		}
 	}

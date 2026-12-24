@@ -5,10 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -16,17 +19,33 @@ func setSessionsDir(t *testing.T, e *env) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "bot-sessions")
 	e.sessionsDir = func(*env) (string, error) { return dir, nil }
+	// The folder stands in for the main worktree that the records belong
+	// to.
+	e.sessionsRoot = func(*env) (string, error) { return dir, nil }
 	return dir
 }
 
-func addRecord(t *testing.T, e *env, rec session.Session) {
+// addRecord starts a fake multiplexer session that holds rec, and returns
+// the session's name.
+func addRecord(t *testing.T, e *env, rec session.Session) string {
 	t.Helper()
-	err := e.updateSessions(func(r []session.Session) ([]session.Session, error) {
-		return append(r, rec), nil
-	})
+	root, err := e.sessionsRoot(e)
 	if err != nil {
 		t.Fatal(err)
 	}
+	f := fakeRunnerOf(t, e)
+	options := map[string]string{runner.RootOption: root}
+	for k, v := range rec.Options() {
+		if v != "" {
+			options[k] = v
+		}
+	}
+	name := rec.Name
+	if name == "" {
+		name = runner.SessionName(root, "record", f.all(t))
+	}
+	f.add(t, runner.Info{Name: name, Options: options})
+	return name
 }
 
 // recordState is a record's hand-over state and a draft session's filed
@@ -99,7 +118,7 @@ func TestSessionsRoundTrip(t *testing.T) {
 		ClosingPID:     102,
 		ClosingStarted: time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC),
 	}
-	addRecord(t, e, want)
+	want.Name = addRecord(t, e, want)
 	got, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
@@ -126,8 +145,11 @@ func TestSessionsMissingFile(t *testing.T) {
 func TestSessionsConcurrentWriters(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	setSessionsDir(t, e)
+	root := setSessionsDir(t, e)
 	const writers, each = 2, 20
+	for n := 1; n <= writers*each; n++ {
+		addRecord(t, e, session.Session{Issue: n, Mode: "plan", Worktree: filepath.Join(root, strconv.Itoa(n))})
+	}
 	var wg sync.WaitGroup
 	errs := make(chan error, writers*each)
 	for w := range writers {
@@ -136,7 +158,12 @@ func TestSessionsConcurrentWriters(t *testing.T) {
 			defer wg.Done()
 			for i := range each {
 				errs <- e.updateSessions(func(r []session.Session) ([]session.Session, error) {
-					return append(r, session.Session{Issue: w*each + i + 1}), nil
+					for j := range r {
+						if r[j].Issue == w*each+i+1 {
+							r[j].Mode = "build"
+						}
+					}
+					return r, nil
 				})
 			}
 		}()
@@ -152,11 +179,103 @@ func TestSessionsConcurrentWriters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[int]bool{}
+	built := 0
 	for _, r := range got {
-		seen[r.Issue] = true
+		if r.Mode == "build" {
+			built++
+		}
 	}
-	if len(got) != writers*each || len(seen) != writers*each {
-		t.Errorf("got %d records with %d issues, want %d", len(got), len(seen), writers*each)
+	if len(got) != writers*each || built != writers*each {
+		t.Errorf("got %d records, %d in build mode, want %d of each", len(got), built, writers*each)
+	}
+}
+
+func TestSessionsDropRecordsWithoutAMultiplexerSession(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	setSessionsDir(t, e)
+	err := e.updateSessions(func(r []session.Session) ([]session.Session, error) {
+		return append(r, session.Session{Issue: 12, Mode: "plan", Worktree: "w", WrapperPID: 41}), nil
+	})
+	if got, lerr := e.loadSessions(); err != nil || lerr != nil || len(got) != 0 {
+		t.Errorf("records = %+v, %v, %v, want none", got, err, lerr)
+	}
+}
+
+func TestSessionsRemoveRecords(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	root := setSessionsDir(t, e)
+	f := fakeRunnerOf(t, e)
+	running := addRecord(t, e, session.Session{Issue: 12, Mode: "plan", Worktree: filepath.Join(root, "12")})
+	failed := addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: filepath.Join(root, "14"), Error: "boom"})
+	if err := e.updateSessions(func([]session.Session) ([]session.Session, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	infos := f.all(t)
+	if len(infos) != 1 || infos[0].Name != running || len(infos[0].Options) != 0 {
+		t.Errorf("sessions = %+v, want only %s without options", infos, running)
+	}
+	if !slices.Contains(f.calls, "kill "+failed) || slices.Contains(f.calls, "kill "+running) {
+		t.Errorf("calls = %q, want only %s killed", f.calls, failed)
+	}
+}
+
+func TestSessionThatEndsWithoutBotSessionsLeavesNoRecord(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	root := setSessionsDir(t, e)
+	f := fakeRunnerOf(t, e)
+	name := addRecord(t, e, session.Session{Issue: 12, Mode: "plan", Worktree: filepath.Join(root, "12")})
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].Name != name {
+		t.Fatalf("records = %+v, %v, want the session in %s", records, err, name)
+	}
+	// The multiplexer session ends with its process.
+	if err := f.update(func(infos []runner.Info) []runner.Info { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
+		t.Errorf("records = %+v, %v, want none", records, err)
+	}
+}
+
+func TestFailedStartKeepsItsSession(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	root := setSessionsDir(t, e)
+	f := fakeRunnerOf(t, e)
+	wt := filepath.Join(root, "12")
+	f.add(t, runner.Info{Name: "app#12", PanePID: os.Getpid(), Options: map[string]string{runner.RootOption: root, "issue": "12", "mode": "plan", "worktree": wt, "wrapper-pid": strconv.Itoa(os.Getpid())}})
+	if err := e.failRecord(wt, os.Getpid(), "boom"); err != nil {
+		t.Fatal(err)
+	}
+	if !e.keepOnExit() {
+		t.Fatal("keepOnExit = false for the wrapper's own session")
+	}
+	infos := f.all(t)
+	if len(infos) != 1 || infos[0].Options[runner.RemainOnExit] != "on" || infos[0].Options["error"] != "boom" {
+		t.Fatalf("sessions = %+v, want app#12 kept with its error", infos)
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].Error != "boom" || e.sessionRunning(records[0]) {
+		t.Errorf("records = %+v, %v, want #12 failed", records, err)
+	}
+	if err := e.dropRecord(wt); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.all(t); len(got) != 0 || !slices.Contains(f.calls, "kill app#12") {
+		t.Errorf("sessions = %+v and calls %q after the record's removal, want app#12 killed", got, f.calls)
+	}
+	control := testEnv(t, t.TempDir())
+	setSessionsDir(t, control)
+	if control.keepOnExit() {
+		t.Error("keepOnExit = true outside a multiplexer session")
+	}
+	// A wrapper that would replace another session lacks a record.
+	fakeRunnerOf(t, control).add(t, runner.Info{Name: "app#12-2", PanePID: os.Getpid()})
+	if !control.keepOnExit() {
+		t.Error("keepOnExit = false in the wrapper's own session")
+	}
+	if infos := fakeRunnerOf(t, control).all(t); len(infos) != 1 || infos[0].Options[runner.RemainOnExit] != "" {
+		t.Errorf("sessions = %+v, want app#12-2 left to end with its wrapper", infos)
 	}
 }

@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"errors"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -16,9 +15,10 @@ const (
 	waitTimeout                    = 0x102
 )
 
-// sharesConsole reports whether pid runs on this process's console, where
-// Ctrl+C would reach this process too.
-func sharesConsole(pid int) bool {
+// SharesConsole reports whether pid runs on this process's console, where
+// Ctrl+C would reach this process too, as Claude Code does when a session
+// ends itself.
+func SharesConsole(pid int) bool {
 	return slices.Contains(consoleProcesses(), uint32(pid))
 }
 
@@ -49,32 +49,13 @@ func Alive(pid int, started time.Time) bool {
 	return true
 }
 
-// killTree ends pid and every process it started, and waits for pid to end.
-// It sends Ctrl+C to pid's console with interrupt first, so Claude Code can
-// end its Remote Control session, and forces the tree to end when pid still
-// runs after wait. After a clean exit it forces the processes pid
-// started that still run, because one can hold the worktree open. It leaves
-// alone a process that Alive rejects for started. taskkill finds the process
-// by PID, so a PID reused between the check and taskkill would still be
-// ended; the window is the few milliseconds between them. A nil interrupt
-// skips the Ctrl+C.
-func killTree(pid int, started time.Time, interrupt func(pid int) error, wait time.Duration) error {
-	if !Alive(pid, started) {
-		return nil
-	}
-	if interrupt != nil && !sharesConsole(pid) {
-		// taskkill /T can't find the tree once pid has exited.
-		children := Descendants(pid)
-		if interrupt(pid) == nil && WaitDead(pid, started, wait) == nil {
-			var errs []error
-			for c, created := range children {
-				// Descendants already holds the tree. /T would also
-				// reach orphans that its creation-time check leaves out.
-				errs = append(errs, force(c, created))
-			}
-			return errors.Join(errs...)
-		}
-	}
+// killTree ends pid and every process it started at once, and waits for
+// pid to end. It leaves alone a process that Alive rejects for started.
+// taskkill finds the process by PID, so a PID reused between the check and
+// taskkill would still be ended; the window is the few milliseconds between
+// them. The caller sends Ctrl+C first, through the multiplexer, when the
+// process should end cleanly.
+func killTree(pid int, started time.Time, _ time.Duration) error {
 	return force(pid, started, "/T")
 }
 

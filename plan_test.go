@@ -39,7 +39,7 @@ func TestPlan(t *testing.T) {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 	repo := filepath.Base(dir)
-	if want := "started " + repo + "/12 (plan): plan 12\nstarted " + repo + "/14 (plan): plan 14\n"; stdout != want {
+	if want := "started " + repo + "/12 (plan): plan 12\nattach with: bot-sessions attach 12\nstarted " + repo + "/14 (plan): plan 14\nattach with: bot-sessions attach 14\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	for _, n := range []int{12, 14} {
@@ -190,7 +190,7 @@ func TestPlanRejectsArguments(t *testing.T) {
 	}
 }
 
-func TestPlanWindowsTerminal(t *testing.T) {
+func TestPlanStartsSessions(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -199,9 +199,9 @@ func TestPlanWindowsTerminal(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	assertGolden(t, "plan-wt", formatArgvs(t, e, *argvs))
+	assertGolden(t, "plan-start", formatArgvs(t, e, *argvs))
 	repo := filepath.Base(dir)
-	want := "started " + repo + "/12 (plan): plan 12\nstarted " + repo + "/14 (plan): plan 14\n"
+	want := "started " + repo + "/12 (plan): plan 12\nattach with: bot-sessions attach 12\nstarted " + repo + "/14 (plan): plan 14\nattach with: bot-sessions attach 14\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
@@ -276,7 +276,7 @@ func TestPlanByPullRequest(t *testing.T) {
 	}
 	repo := filepath.Base(dir)
 	want := "PR #20 closes #12, #14\nPR #21 closes no issue in this repository\n" +
-		"started " + repo + "/12 (plan): plan 12\nstarted " + repo + "/14 (plan): plan 14\n"
+		"started " + repo + "/12 (plan): plan 12\nattach with: bot-sessions attach 12\nstarted " + repo + "/14 (plan): plan 14\nattach with: bot-sessions attach 14\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
@@ -334,10 +334,10 @@ func TestPlanStopsAtFailedCommand(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
-	if want := "started " + filepath.Base(dir) + "/12 (plan): plan 12\nremoved " + worktreeOf(t, e, 14) + "\nremoved " + worktreeOf(t, e, 16) + "\n"; stdout != want {
+	if want := "started " + filepath.Base(dir) + "/12 (plan): plan 12\nattach with: bot-sessions attach 12\nremoved " + worktreeOf(t, e, 14) + "\nremoved " + worktreeOf(t, e, 16) + "\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if want := "bot-sessions plan: wt: exit status 1\n"; stderr != want {
+	if want := "bot-sessions plan: tmux: exit status 1\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 	if len(*argvs) != 2 {
@@ -445,8 +445,8 @@ func TestPlanBareRepositoryCreatesPlanFolder(t *testing.T) {
 	if len(*argvs) != 1 {
 		t.Fatalf("commands = %q, want one", *argvs)
 	}
-	if j := slices.Index((*argvs)[0], "-d"); j < 0 || (*argvs)[0][j+1] != want {
-		t.Errorf("argv = %q, want -d %s", (*argvs)[0], want)
+	if j := slices.Index((*argvs)[0], "-c"); j < 0 || (*argvs)[0][j+1] != want {
+		t.Errorf("argv = %q, want -c %s", (*argvs)[0], want)
 	}
 }
 
@@ -533,41 +533,6 @@ func TestPlanStopsWhenGitignoreFails(t *testing.T) {
 	}
 	if len(*argvs) != 0 {
 		t.Errorf("commands = %q, want none", *argvs)
-	}
-}
-
-func TestPlanTmux(t *testing.T) {
-	tests := []struct {
-		name, golden string
-		tmux         string
-		haveSession  bool
-		attach       bool
-	}{
-		{"inside tmux", "plan-tmux-inside", "/tmp/tmux-1000/default,1,0", false, false},
-		{"outside tmux without a session", "plan-tmux-new-session", "", false, true},
-		{"outside tmux with a session", "plan-tmux-existing-session", "", true, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := newStartRepo(t)
-			e := testEnv(t, dir)
-			t.Setenv("TMUX", tt.tmux)
-			argvs := fakeStart(t, e, "linux")
-			fakeRunnerOf(t, e).haveSession = tt.haveSession
-			code, stdout, stderr := runPlanCode(e, "12", "14")
-			if code != 0 {
-				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
-			}
-			assertGolden(t, tt.golden, formatArgvs(t, e, *argvs))
-			repo := filepath.Base(dir)
-			want := "started " + repo + "/12 (plan): plan 12\nstarted " + repo + "/14 (plan): plan 14\n"
-			if tt.attach {
-				want += "to see the sessions, run: tmux attach -t bot-sessions\n"
-			}
-			if stdout != want {
-				t.Errorf("stdout = %q, want %q", stdout, want)
-			}
-		})
 	}
 }
 
@@ -761,7 +726,7 @@ func TestPlanAll(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if want := "started " + filepath.Base(dir) + "/12 (plan): plan 12\n"; stdout != want {
+	if want := "started " + filepath.Base(dir) + "/12 (plan): plan 12\nattach with: bot-sessions attach 12\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if got, want := prompts(*argvs), "plan 12"; got != want {

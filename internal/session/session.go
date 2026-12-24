@@ -1,22 +1,24 @@
 // Package session describes a session that bot-sessions opened: its record
-// in sessions.json, and what differs from one workflow step to the next.
+// in its multiplexer session's user options, and what differs from one
+// workflow step to the next.
 package session
 
 import (
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
-// Session is a session that bot-sessions opened, as sessions.json records
-// it. Its hand-over state and a draft session's filed issues change only
-// through its methods.
+// Session is a session that bot-sessions opened, as its multiplexer
+// session's user options record it. Its hand-over state and a draft
+// session's filed issues change only through its methods.
 type Session struct {
+	// Name is the session's multiplexer session, or "" for a record that
+	// has yet to be saved.
+	Name  string
 	Agent string
 	// Model and Effort are the agent's model and effort, or "" when the
 	// session left the agent's own setting in place.
@@ -25,7 +27,8 @@ type Session struct {
 	Issue  int
 	Mode   string
 	// WrapperPID is the bot-sessions session process that runs the agent
-	// in the session's tab. It stays 0 until the wrapper starts.
+	// in the session's multiplexer session. It stays 0 until the wrapper
+	// starts, and is 0 once the wrapper's process has exited.
 	WrapperPID int
 	AgentPID   int
 	Worktree   string
@@ -70,125 +73,6 @@ type Session struct {
 	// lists the issues that it filed.
 	filed       bool
 	filedIssues []int
-}
-
-// record is a Session's entry in sessions.json. Its field names and order
-// match what earlier releases wrote.
-type record struct {
-	Agent          string    `json:"provider,omitempty"`
-	Model          string    `json:"model,omitempty"`
-	Effort         string    `json:"effort,omitempty"`
-	Issue          int       `json:"issue"`
-	Mode           string    `json:"mode"`
-	WrapperPID     int       `json:"wrapperPid"`
-	AgentPID       int       `json:"claudePid"`
-	Worktree       string    `json:"worktree"`
-	Started        time.Time `json:"started"`
-	ClosingPID     int       `json:"closingPid,omitempty"`
-	ClosingStarted time.Time `json:"closingStarted,omitzero"`
-	Filed          bool      `json:"filed,omitempty"`
-	FiledIssues    []int     `json:"filedIssues,omitempty"`
-	Ready          bool      `json:"ready,omitempty"`
-	Prompted       time.Time `json:"prompted,omitzero"`
-	Next           []string  `json:"next,omitempty"`
-	HandOff        bool      `json:"handOff,omitempty"`
-	Reminded       bool      `json:"handOffReminded,omitempty"`
-	Restarted      bool      `json:"restarted,omitempty"`
-	Error          string    `json:"error,omitempty"`
-	// Auto is a pointer, so an empty list survives as [].
-	Auto *[]string `json:"auto,omitempty"`
-}
-
-func (s Session) MarshalJSON() ([]byte, error) {
-	return json.Marshal(record{
-		Agent:          s.Agent,
-		Model:          s.Model,
-		Effort:         s.Effort,
-		Issue:          s.Issue,
-		Mode:           s.Mode,
-		WrapperPID:     s.WrapperPID,
-		AgentPID:       s.AgentPID,
-		Worktree:       s.Worktree,
-		Started:        s.Started,
-		ClosingPID:     s.ClosingPID,
-		ClosingStarted: s.ClosingStarted,
-		Filed:          s.filed,
-		FiledIssues:    s.filedIssues,
-		Ready:          s.ready,
-		Prompted:       s.prompted,
-		Next:           s.next,
-		HandOff:        s.handOff,
-		Reminded:       s.reminded,
-		Restarted:      s.restarted,
-		Error:          s.Error,
-		Auto:           autoList(s.Auto),
-	})
-}
-
-func (s *Session) UnmarshalJSON(data []byte) error {
-	var r record
-	if err := json.Unmarshal(data, &r); err != nil {
-		return err
-	}
-	*s = Session{
-		Agent:          r.Agent,
-		Model:          r.Model,
-		Effort:         r.Effort,
-		Issue:          r.Issue,
-		Mode:           r.Mode,
-		WrapperPID:     r.WrapperPID,
-		AgentPID:       r.AgentPID,
-		Worktree:       r.Worktree,
-		Started:        r.Started,
-		ClosingPID:     r.ClosingPID,
-		ClosingStarted: r.ClosingStarted,
-		Error:          r.Error,
-		ready:          r.Ready,
-		prompted:       r.Prompted,
-		next:           agentFlags(nextWithoutContinue(r.Next)),
-		handOff:        r.HandOff,
-		reminded:       r.Reminded,
-		restarted:      r.Restarted,
-		filed:          r.Filed,
-		filedIssues:    r.FiledIssues,
-	}
-	if r.Auto != nil {
-		s.Auto = append([]string{}, *r.Auto...)
-	}
-	return nil
-}
-
-func autoList(list []string) *[]string {
-	if list == nil {
-		return nil
-	}
-	return &list
-}
-
-// nextWithoutContinue drops a leading continue from a recorded hand-off
-// command. An older bot-sessions recorded continue N for the step that
-// bot-sessions N runs.
-func nextWithoutContinue(next []string) []string {
-	if len(next) > 0 && next[0] == "continue" {
-		return next[1:]
-	}
-	return next
-}
-
-// agentFlags returns next with the --provider and --provider-args flags
-// that earlier releases saved renamed to --agent and --agent-args, so the
-// hand-off command still parses.
-func agentFlags(next []string) []string {
-	for i, w := range next {
-		for old, renamed := range map[string]string{"--provider": "--agent", "--provider-args": "--agent-args"} {
-			if w == old {
-				next[i] = renamed
-			} else if v, ok := strings.CutPrefix(w, old+"="); ok {
-				next[i] = renamed + "=" + v
-			}
-		}
-	}
-	return next
 }
 
 // Ready reports whether the session has finished its step's work and waits

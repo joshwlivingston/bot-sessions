@@ -931,7 +931,6 @@ func TestSessionKeepsMarkedCloneWithStoppedSession(t *testing.T) {
 func TestSessionRemovesMarkedCloneAfterHandOff(t *testing.T) {
 	e, wt, root := markedSession(t, true)
 	e.selfPath = func() (string, error) { return os.Args[0], nil }
-	e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
 	code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -1118,7 +1117,6 @@ func TestDraftSessionHandsOffToPlanAfterItsProgramMoves(t *testing.T) {
 	calls := filepath.Join(dir, "calls.json")
 	t.Setenv("BOT_SESSIONS_CALLS", calls)
 	e.selfPath = func() (string, error) { return filepath.Join(dir, "moved", name), nil }
-	e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
 	prompt := filepath.Join(dir, "draft-1.md")
 	writeFile(t, prompt, "draft an issue")
 	inside := *e
@@ -1155,8 +1153,6 @@ func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {
 			}
 			e, wt := startedSession(t)
 			e.selfPath = func() (string, error) { return os.Args[0], nil }
-			// Ctrl+C on the test's console would reach go test too.
-			e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
 			began := time.Now()
 			code, _, stderr := runAgentSession(t, e, wt, tc.helper, tc.program, tc.args...)
 			if code != 0 || stderr != "" {
@@ -1185,7 +1181,6 @@ func TestSessionRecordsTheErrorOfAFailedNextCommand(t *testing.T) {
 		t.Run(tc.next, func(t *testing.T) {
 			e, wt := startedSession(t)
 			e.selfPath = func() (string, error) { return os.Args[0], nil }
-			e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
 			setStdin(e, "\n")
 			t.Setenv("BOT_SESSIONS_NEXT", tc.next)
 			code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
@@ -1214,6 +1209,9 @@ func TestFailHandOffKeepsAnotherError(t *testing.T) {
 	failed, running, gone := t.TempDir(), t.TempDir(), t.TempDir()
 	addRecord(t, e, session.Session{Issue: 14, Mode: "review", Worktree: failed, Error: "its tab opened, but the session didn't start within 30s"})
 	addRecord(t, e, session.Session{Issue: 15, Mode: "review", Worktree: running, WrapperPID: 7})
+	// The wrapper's own multiplexer session lacks a record once the next
+	// command has removed it.
+	fakeRunnerOf(t, e).add(t, runner.Info{Name: "app#16", PanePID: os.Getpid()})
 	for _, wt := range []string{failed, running, gone} {
 		if err := e.failHandOff(session.Session{Issue: 16, Mode: "build", Worktree: wt}, "bot-sessions review: refused"); err != nil {
 			t.Fatal(err)

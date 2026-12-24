@@ -2,15 +2,20 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -555,5 +560,115 @@ func TestEndDraftLabel(t *testing.T) {
 	}
 	if got := recordedIssues(t, e); !slices.Equal(got, []int{12, 14, 16}) {
 		t.Errorf("recorded issues = %v, want [12 14 16]", got)
+	}
+}
+
+func TestEndRemovesTheWorktreeOfAnEndedSession(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setPRs(t, e, nil, nil)
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	// The session's multiplexer session ends without bot-sessions.
+	if err := fakeRunnerOf(t, e).update(func([]runner.Info) []runner.Info { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	wt := worktreeOf(t, e, 14)
+	commitAll(t, wt, "unpushed work")
+	question := wt + " has 1 unpushed commit. Remove it anyway? [y/N] "
+	setStdin(e, "n\n")
+	code, stdout, stderr := runEndCode(t, e, "14")
+	if want := "removing the worktree of #14's ended session\n" + question + "kept " + wt + ", which has 1 unpushed commit\n"; code != 0 || stdout != want {
+		t.Errorf("end, answered no: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("%s went after a no: %v", wt, err)
+	}
+	setStdin(e, "y\n")
+	code, stdout, stderr = runEndCode(t, e, "14")
+	if want := "removing the worktree of #14's ended session\n" + question + "removed " + wt + "\n"; code != 0 || stdout != want {
+		t.Errorf("end, answered yes: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("%s stays after a yes: %v", wt, err)
+	}
+}
+
+// answerAfter runs before when the answer is first read, then reads answer.
+type answerAfter struct {
+	before func()
+	answer io.Reader
+}
+
+func (a *answerAfter) Read(p []byte) (int, error) {
+	if a.before != nil {
+		a.before()
+		a.before = nil
+	}
+	return a.answer.Read(p)
+}
+
+func TestEndKeepsAnEndedWorktreeThatANewSessionTook(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setPRs(t, e, nil, nil)
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if err := fakeRunnerOf(t, e).update(func([]runner.Info) []runner.Info { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	wt := worktreeOf(t, e, 14)
+	commitAll(t, wt, "unpushed work")
+	// A new session opens in the worktree while end asks about its work.
+	e.stdin = &answerAfter{before: func() {
+		addRecord(t, e, session.Session{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now()})
+	}, answer: strings.NewReader("y\n")}
+	code, stdout, stderr := runEndCode(t, e, "14")
+	if want := "kept " + wt + ", which a new session now uses\n"; code != 0 || !strings.HasSuffix(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("%s went after a new session took it: %v", wt, err)
+	}
+}
+
+func TestEndPutsBackAnEndedWorktreeThatFailsToGo(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setPRs(t, e, nil, nil)
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if err := fakeRunnerOf(t, e).update(func([]runner.Info) []runner.Info { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	// git fails to remove the worktree, as it does on Windows when another
+	// program holds one of its files.
+	e.git.Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		if i := slices.Index(args, "worktree"); i >= 0 && i+1 < len(args) && args[i+1] == "remove" {
+			args = []string{"no-such-command"}
+		}
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = dir
+		return cmd
+	}
+	wt := worktreeOf(t, e, 14)
+	code, _, stderr := runEndCode(t, e, "14")
+	if code != 1 || !strings.Contains(stderr, "git worktree remove "+wt+removingSuffix) {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and the removal's error", code, stderr)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("%s is missing after the failed removal: %v", wt, err)
+	}
+	if _, err := os.Stat(wt + removingSuffix); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s stays: %v", wt+removingSuffix, err)
+	}
+	if ended := e.endedWorktrees(e.dir, nil); ended[14] != wt {
+		t.Errorf("endedWorktrees = %v, want #14 in %s", ended, wt)
 	}
 }

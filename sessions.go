@@ -7,8 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -58,8 +60,9 @@ func (e *env) failRecord(worktree string, pid int, reason string) error {
 	return err
 }
 
-// defaultSessionsDir holds the records in the Git common directory, which every
-// worktree shares and Git never commits.
+// defaultSessionsDir holds the lock, the queue and other bot-sessions
+// files in the Git common directory, which every worktree shares and Git
+// never commits.
 func defaultSessionsDir(e *env) (string, error) {
 	dir, err := e.commonDir()
 	if err != nil {
@@ -68,18 +71,38 @@ func defaultSessionsDir(e *env) (string, error) {
 	return filepath.Join(filepath.FromSlash(dir), "bot-sessions"), nil
 }
 
-const (
-	sessionsFile = "sessions.json"
-	sessionsLock = "sessions.lock"
-)
+const sessionsLock = "sessions.lock"
 
 // lockTimeout is how long a process waits for another one to release the
 // lock. Every holder releases it within milliseconds.
 const lockTimeout = 10 * time.Second
 
+// readRecords lists every multiplexer session, and reads the records of
+// the main worktree's sessions from their user options. A record without a
+// multiplexer session can't exist.
+func (e *env) readRecords() (r runner.Runner, root string, infos []runner.Info, records []session.Session, err error) {
+	if root, err = e.sessionsRoot(e); err != nil {
+		return nil, "", nil, nil, err
+	}
+	r = e.newRunner(e)
+	if infos, err = r.List(""); err != nil {
+		return nil, "", nil, nil, err
+	}
+	for _, info := range infos {
+		if e.samePath(info.Options[runner.RootOption], root) {
+			records = append(records, session.FromInfo(info))
+		}
+	}
+	return r, root, infos, records, nil
+}
+
 // updateSessions loads the records, passes them to change and saves what
 // change returns. The lock keeps bot-sessions N, the wrappers and prune from
-// overwriting each other's changes.
+// overwriting each other's changes. A record that change adds goes to the
+// multiplexer session that its wrapper runs in, or to the session that held
+// its worktree's record, and is dropped when neither exists. A record that
+// change removes leaves its multiplexer session, which ends when it holds a
+// failed or exited session.
 func (e *env) updateSessions(change func([]session.Session) ([]session.Session, error)) error {
 	dir, err := e.sessionsDir(e)
 	if err != nil {
@@ -93,30 +116,101 @@ func (e *env) updateSessions(change func([]session.Session) ([]session.Session, 
 		return err
 	}
 	defer unlock()
-	records, err := readSessions(dir)
+	r, root, infos, records, err := e.readRecords()
 	if err != nil {
 		return err
 	}
-	records, err = change(records)
+	before := map[string]session.Session{}
+	for _, rec := range records {
+		before[rec.Name] = rec
+	}
+	records, err = change(slices.Clone(records))
 	if err != nil {
 		return err
 	}
-	return writeSessions(dir, records)
+	kept := map[string]bool{}
+	for _, rec := range records {
+		kept[rec.Name] = rec.Name != ""
+	}
+	var errs []error
+	for _, rec := range records {
+		name := rec.Name
+		if name == "" {
+			if name = e.sessionFor(rec, infos, before, kept, root); name == "" {
+				continue
+			}
+			kept[name] = true
+		}
+		after := rec.Options()
+		old, ok := before[name]
+		var oldOptions map[string]string
+		if ok {
+			oldOptions = old.Options()
+		} else {
+			after[runner.RootOption] = root
+		}
+		if changed := session.ChangedOptions(oldOptions, after); len(changed) > 0 {
+			errs = append(errs, r.Set(name, changed))
+		}
+	}
+	for _, info := range infos {
+		if old, ok := before[info.Name]; ok && !kept[info.Name] {
+			errs = append(errs, e.removeRecord(r, info, old))
+		}
+	}
+	return errors.Join(errs...)
 }
 
-// loadSessions returns the records. A missing file means there are none.
-// It takes the lock too, because Windows refuses to rename a file over one
-// that another process has open.
-func (e *env) loadSessions() (records []session.Session, err error) {
-	err = e.withSessionsLock(func(dir string) error {
-		records, err = readSessions(dir)
-		return err
-	})
+// sessionFor names the multiplexer session for rec, a record without one:
+// the session whose process is rec's wrapper, or this process when rec
+// lacks one, and that lacks another root's record, or else the session that held a record for rec's worktree. It
+// returns "" when neither exists, or when another record keeps the session.
+func (e *env) sessionFor(rec session.Session, infos []runner.Info, before map[string]session.Session, kept map[string]bool, root string) string {
+	// A wrapper adds a record without its own process, such as a failed
+	// hand-off's.
+	pid := rec.WrapperPID
+	if pid == 0 {
+		pid = os.Getpid()
+	}
+	for _, info := range infos {
+		owner := info.Options[runner.RootOption]
+		if info.PanePID == pid && !info.Dead && !kept[info.Name] && (owner == "" || e.samePath(owner, root)) {
+			return info.Name
+		}
+	}
+	for name, old := range before {
+		if !kept[name] && rec.Worktree != "" && e.samePath(old.Worktree, rec.Worktree) {
+			return name
+		}
+	}
+	return ""
+}
+
+// removeRecord removes rec's record from info, its multiplexer session. A
+// session whose process exited, or that failed to start, ends. Another
+// session keeps running without the record, such as a wrapper that runs its
+// hand-off command, and ends when its process exits.
+func (e *env) removeRecord(r runner.Runner, info runner.Info, rec session.Session) error {
+	if info.Dead || rec.Error != "" {
+		return r.Kill(info.Name)
+	}
+	unset := map[string]string{runner.RootOption: ""}
+	for k, v := range rec.Options() {
+		if v != "" {
+			unset[k] = ""
+		}
+	}
+	return r.Set(info.Name, unset)
+}
+
+// loadSessions returns the records.
+func (e *env) loadSessions() ([]session.Session, error) {
+	_, _, _, records, err := e.readRecords()
 	return records, err
 }
 
-// withSessionsLock runs read on the records' folder under the records'
-// lock. A missing folder skips read.
+// withSessionsLock runs read on the sessions folder under its lock. A
+// missing folder skips read.
 func (e *env) withSessionsLock(read func(dir string) error) error {
 	dir, err := e.sessionsDir(e)
 	if err != nil {
@@ -136,13 +230,18 @@ func (e *env) withSessionsLock(read func(dir string) error) error {
 // loadSessionsAndQueue returns the records and the queue, as loadSessions
 // and loadQueue do, under one lock.
 func (e *env) loadSessionsAndQueue() (records []session.Session, q queueState, err error) {
+	locked := false
 	err = e.withSessionsLock(func(dir string) error {
-		if records, err = readSessions(dir); err != nil {
+		locked = true
+		if records, err = e.loadSessions(); err != nil {
 			return err
 		}
 		q, err = readQueue(dir)
 		return err
 	})
+	if err == nil && !locked {
+		records, err = e.loadSessions()
+	}
 	return records, q, err
 }
 
@@ -162,29 +261,6 @@ func (e *env) lockSessions(dir string) (func(), error) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-}
-
-func readSessions(dir string) ([]session.Session, error) {
-	path := filepath.Join(dir, sessionsFile)
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var records []session.Session
-	if err := json.Unmarshal(data, &records); err != nil {
-		return nil, fmt.Errorf("%s: %v", path, err)
-	}
-	return records, nil
-}
-
-func writeSessions(dir string, records []session.Session) error {
-	if records == nil {
-		records = []session.Session{}
-	}
-	return writeJSONFile(dir, sessionsFile, records)
 }
 
 // writeJSONFile renames a temporary file into place, so a reader never sees

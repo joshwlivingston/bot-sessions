@@ -2,7 +2,7 @@ show which open issues are ready, in progress, blocked or not ready
 
 Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready to plan and Ready to build list only issues with the bot-sessions label. Not ready lists the open issues without it that lack a running session, an open pull request and blockers. A running session whose issue has closed shows under its step, with a note that names bot-sessions end N.
 
-status reads only the local copy of GitHub and the files in the clone, and starts no other program. It lists only the sessions that bot-sessions recorded. When the background refresh is stopped, status says so and names bot-sessions refresh, which starts it.
+status reads the local copy of GitHub, the files in the clone and the multiplexer's sessions. It runs no program but tmux, or psmux on Windows, and git in the worktree of an ended session. It lists only the sessions that bot-sessions started. An issue whose session has ended, and whose worktree holds commits that no remote branch holds, gets the note ended session. When the background refresh is stopped, status says so and names bot-sessions refresh, which starts it.
 
 Usage:
   bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [--all | N...]

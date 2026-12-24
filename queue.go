@@ -27,7 +27,7 @@ func newQueueCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(queueSynopsis, "bot-sessions "),
 		Short:       queueSummary,
 		Long:        queueSummary + "\n\n" + queueHelp,
-		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "wt", "tmux")),
+		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "tmux")),
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
 		opts.intervalSet = cmd.Flags().Changed("interval")

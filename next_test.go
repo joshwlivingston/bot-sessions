@@ -3,14 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,45 +23,221 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
-// fakeRunner records the command lines that would open each window instead
-// of running them. It finds and ends real processes.
+// fakeRunner records the tmux command line that would start each session
+// instead of running it. It keeps each multiplexer session in a file in the
+// sessions folder, so a bot-sessions that a test runs in another process
+// shares them. It finds and ends real processes.
 type fakeRunner struct {
-	runner.Terminal
+	runner.Multiplexer
 	argvs *[][]string
-	// haveSession is whether the detached tmux session exists.
-	haveSession bool
-	// fail returns the error of a command line, or nil when it opens.
+	// fail returns the error of a command line, or nil when it starts.
 	fail func(argv []string) error
-	// run stands in for the wrapper in each window that opens, and may be
+	// run stands in for the wrapper in each session that starts, and may be
 	// nil.
-	run func(w runner.Window)
+	run func(spec runner.Spec)
+	// file is the file that holds the sessions.
+	file func() (string, error)
+	// killWait is how long End waits for a process to end.
+	killWait func() time.Duration
+	// listErr, when set, is the error of every List, and attachErr of
+	// every Attach.
+	listErr, attachErr error
+	mu                 sync.Mutex
+	// calls records the Interrupt, Kill and Attach calls, such as
+	// "kill app#12".
+	calls []string
 }
 
-func (f *fakeRunner) Open(windows []runner.Window, opened func(i int)) (string, error) {
-	argvs, attach := runner.Commands(f.GOOS, os.Getenv("TMUX") != "", f.haveSession, windows)
-	for i, argv := range argvs {
-		*f.argvs = append(*f.argvs, argv)
-		if f.fail != nil {
-			if err := f.fail(argv); err != nil {
-				return "", fmt.Errorf("%s: %v", argv[0], err)
+// newFakeRunner keeps its sessions in e's sessions folder.
+func newFakeRunner(e *env) *fakeRunner {
+	argvs := [][]string{}
+	return &fakeRunner{
+		argvs: &argvs,
+		file: func() (string, error) {
+			dir, err := e.sessionsDir(e)
+			return filepath.Join(dir, "fake-multiplexer.json"), err
+		},
+		killWait: func() time.Duration { return e.killWait },
+	}
+}
+
+func (f *fakeRunner) End(pid int, started time.Time) error {
+	return runner.Multiplexer{KillWait: f.killWait()}.End(pid, started)
+}
+
+// update passes the sessions to change under the file's lock, and saves
+// what change returns.
+func (f *fakeRunner) update(change func([]runner.Info) []runner.Info) error {
+	path, err := f.file()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Dir(path)); errors.Is(err, fs.ErrNotExist) {
+		// A missing folder holds no sessions, and a read leaves it missing.
+		if change == nil {
+			return nil
+		}
+		if infos := change(nil); infos == nil {
+			return nil
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	var unlock func()
+	for deadline := time.Now().Add(lockTimeout); ; {
+		var busy bool
+		if unlock, busy, err = tryLock(path + ".lock"); !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s.lock stays locked", path)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	var infos []runner.Info
+	data, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(data, &infos)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if change == nil {
+		return nil
+	}
+	data, err = json.Marshal(change(infos))
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Dir(path), filepath.Base(path), data)
+}
+
+// read returns every session.
+func (f *fakeRunner) read() ([]runner.Info, error) {
+	var all []runner.Info
+	err := f.update(func(infos []runner.Info) []runner.Info { all = infos; return infos })
+	return all, err
+}
+
+// all returns every session.
+func (f *fakeRunner) all(t *testing.T) []runner.Info {
+	t.Helper()
+	all, err := f.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return all
+}
+
+// add adds sessions.
+func (f *fakeRunner) add(t *testing.T, sessions ...runner.Info) {
+	t.Helper()
+	if err := f.update(func(infos []runner.Info) []runner.Info { return append(infos, sessions...) }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *fakeRunner) Start(spec runner.Spec) error {
+	argv := append([]string{"tmux", "new-session", "-d", "-s", spec.Name, "-c", spec.Dir, "--"}, spec.Argv...)
+	*f.argvs = append(*f.argvs, argv)
+	if f.fail != nil {
+		if err := f.fail(argv); err != nil {
+			return fmt.Errorf("tmux: %v", err)
+		}
+	}
+	options := map[string]string{}
+	for k, v := range spec.Options {
+		if v != "" {
+			options[k] = v
+		}
+	}
+	err := f.update(func(infos []runner.Info) []runner.Info {
+		return append(infos, runner.Info{Name: spec.Name, Options: options})
+	})
+	if err != nil {
+		return err
+	}
+	if f.run != nil {
+		f.run(spec)
+	}
+	return nil
+}
+
+func (f *fakeRunner) List(root string) ([]runner.Info, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	infos, err := f.read()
+	var listed []runner.Info
+	for _, s := range infos {
+		if root == "" || strings.EqualFold(filepath.Clean(s.Options[runner.RootOption]), filepath.Clean(root)) {
+			listed = append(listed, s)
+		}
+	}
+	return listed, err
+}
+
+func (f *fakeRunner) Set(name string, options map[string]string) error {
+	found := false
+	err := f.update(func(infos []runner.Info) []runner.Info {
+		for i := range infos {
+			if infos[i].Name != name {
+				continue
+			}
+			found = true
+			if infos[i].Options == nil {
+				infos[i].Options = map[string]string{}
+			}
+			for k, v := range options {
+				if v == "" {
+					delete(infos[i].Options, k)
+				} else {
+					infos[i].Options[k] = v
+				}
 			}
 		}
-		opened(i)
+		return infos
+	})
+	if err == nil && !found {
+		err = fmt.Errorf("tmux set-option: can't find session: %s", name)
 	}
-	for _, w := range windows {
-		if f.run != nil {
-			f.run(w)
-		}
-	}
-	return attach, nil
+	return err
 }
 
-// fakeRunnerOf returns the fakeRunner that fakeStart installed.
+func (f *fakeRunner) Interrupt(name string, pid int, _ time.Time) error {
+	f.record(fmt.Sprintf("interrupt %s %d", name, pid))
+	return nil
+}
+
+func (f *fakeRunner) Kill(name string) error {
+	f.record("kill " + name)
+	return f.update(func(infos []runner.Info) []runner.Info {
+		return slices.DeleteFunc(infos, func(s runner.Info) bool { return s.Name == name })
+	})
+}
+
+func (f *fakeRunner) Attach(name string) error {
+	f.record("attach " + name)
+	return f.attachErr
+}
+
+func (f *fakeRunner) record(call string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, call)
+}
+
+// fakeRunnerOf returns the fakeRunner that testEnv installed.
 func fakeRunnerOf(t *testing.T, e *env) *fakeRunner {
 	t.Helper()
 	f, ok := e.newRunner(e).(*fakeRunner)
 	if !ok {
-		t.Fatal("fakeStart has not run")
+		t.Fatal("the env lacks the fake runner")
 	}
 	return f
 }
@@ -81,8 +260,8 @@ func fakeStart(t *testing.T, e *env, system string) *[][]string {
 	e.goos = system
 	e.lookPath = func(file string) (string, error) { return file, nil }
 	e.toolVersion, e.ghAuth = fakeVersions, ghSignedIn
-	fake := &fakeRunner{Terminal: defaultNewRunner(e).(runner.Terminal), argvs: &argvs}
-	e.newRunner = func(*env) runner.Runner { return fake }
+	fake := fakeRunnerOf(t, e)
+	fake.argvs, fake.fail, fake.run = &argvs, nil, nil
 	// The fake runner runs no wrappers, unless a test sets run.
 	e.launchWait = 0
 	return &argvs
@@ -165,28 +344,29 @@ func newUnplannedRepo(t *testing.T) string {
 
 func TestNextMissingSetup(t *testing.T) {
 	t.Parallel()
-	t.Run("no wt", func(t *testing.T) {
-		e := testEnv(t, newStartRepo(t))
-		argvs := fakeStart(t, e, "windows")
-		e.lookPath = func(file string) (string, error) {
-			if file == "wt" {
-				return "", errors.New("not found")
+	for system, fix := range map[string]string{
+		"windows": "winget install psmux",
+		"linux":   "https://github.com/tmux/tmux/wiki/Installing",
+		"darwin":  "brew install tmux",
+	} {
+		t.Run("no tmux on "+system, func(t *testing.T) {
+			e := testEnv(t, newStartRepo(t))
+			argvs := fakeStart(t, e, system)
+			e.lookPath = missingTool("tmux")
+			// The tools are checked before GitHub is asked about the numbers.
+			e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) {
+				t.Error("bot-sessions asked GitHub before it checked the tools")
+				return nil, nil
 			}
-			return file, nil
-		}
-		// The tools are checked before GitHub is asked about the numbers.
-		e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) {
-			t.Error("bot-sessions asked GitHub before it checked the tools")
-			return nil, nil
-		}
-		code, stdout, stderr := runNextCode(e, "12")
-		if want := "bot-sessions: wt is not installed; install it with: winget install --id Microsoft.WindowsTerminal -e\n"; code != 1 || stderr != want || stdout != "" {
-			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
-		}
-		if len(*argvs) != 0 {
-			t.Errorf("commands = %q, want none", *argvs)
-		}
-	})
+			code, stdout, stderr := runNextCode(e, "12")
+			if want := "bot-sessions: tmux is not installed; install it with: " + fix + "\n"; code != 1 || stderr != want || stdout != "" {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
+			}
+			if len(*argvs) != 0 {
+				t.Errorf("commands = %q, want none", *argvs)
+			}
+		})
+	}
 	t.Run("usage error before the tools", func(t *testing.T) {
 		e := testEnv(t, newStartRepo(t))
 		fakeStart(t, e, "windows")
@@ -354,7 +534,7 @@ func TestNextFetchesOnce(t *testing.T) {
 	argvs := fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
 	origin := strings.TrimSpace(mustGit(t, dir, "remote", "get-url", "origin"))
-	fakeRunnerOf(t, e).run = func(runner.Window) {
+	fakeRunnerOf(t, e).run = func(runner.Spec) {
 		if err := os.RemoveAll(origin); err != nil {
 			t.Error(err)
 		}
@@ -1166,7 +1346,7 @@ func TestNextWithoutArgumentsPrintsHelp(t *testing.T) {
 func wrapperRun(t *testing.T, e *env, wait time.Duration, change func(r *session.Session)) {
 	t.Helper()
 	e.launchWait = wait
-	e.newRunner(e).(*fakeRunner).run = func(w runner.Window) {
+	e.newRunner(e).(*fakeRunner).run = func(w runner.Spec) {
 		if change == nil {
 			return
 		}
@@ -1183,7 +1363,7 @@ func registerOnSecondTab(t *testing.T, e *env, wait time.Duration) {
 	t.Helper()
 	e.launchWait = wait
 	var dirs []string
-	e.newRunner(e).(*fakeRunner).run = func(w runner.Window) {
+	e.newRunner(e).(*fakeRunner).run = func(w runner.Spec) {
 		dirs = append(dirs, w.Dir)
 		if len(dirs) != 2 {
 			return
@@ -1259,7 +1439,7 @@ func TestNextRecordsTabsThatNeverStart(t *testing.T) {
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
 	wrapperRun(t, e, 10*time.Millisecond, nil)
 	code, _, stderr := runNextCode(e, "14", "16")
-	reason := "its tab opened, but the session didn't start within 10ms; the tab may show why"
+	reason := "its multiplexer session started, but the wrapper didn't register within 10ms"
 	want := "bot-sessions plan: #14's plan session failed to start: " + reason + "\n" +
 		"bot-sessions plan: #16's plan session failed to start: " + reason + "\n"
 	if code != 1 || stderr != want {
@@ -1273,7 +1453,7 @@ func TestNextRecordsTabsThatNeverStart(t *testing.T) {
 
 func TestNextWaitsBeforeRestartingOwnSession(t *testing.T) {
 	t.Parallel()
-	reason := "its tab opened, but the session didn't start within 10ms; the tab may show why"
+	reason := "its multiplexer session started, but the wrapper didn't register within 10ms"
 	for _, tc := range []struct {
 		name    string
 		change  func(r *session.Session)
@@ -1375,7 +1555,7 @@ func TestLaunchRecordsATabWhoseWrapperNeverStarts(t *testing.T) {
 	fakeStart(t, e, "windows")
 	wrapperRun(t, e, 10*time.Millisecond, nil)
 	code, _, stderr := runPlanCode(e, "14")
-	reason := "its tab opened, but the session didn't start within 10ms; the tab may show why"
+	reason := "its multiplexer session started, but the wrapper didn't register within 10ms"
 	if want := "bot-sessions plan: #14's plan session failed to start: " + reason + "\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -1399,7 +1579,7 @@ func TestLaunchKeepsTheRunningSessionThatItFailedToReplace(t *testing.T) {
 	}
 	wrapperRun(t, e, 10*time.Millisecond, nil)
 	code, _, stderr := runRestartCode(e, "14")
-	if want := "bot-sessions restart: #14's build session failed to start: its tab opened, but the session didn't start within 10ms; the tab may show why\n"; code != 1 || stderr != want {
+	if want := "bot-sessions restart: #14's build session failed to start: its multiplexer session started, but the wrapper didn't register within 10ms\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	if after, err := e.loadSessions(); err != nil || !reflect.DeepEqual(after, before) {

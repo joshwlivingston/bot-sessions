@@ -4,6 +4,7 @@ package main
 
 import (
 	"io"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -11,6 +12,10 @@ import (
 // otherProcesses returns nil, because git removes a worktree that a
 // process works in on Linux and macOS.
 func (e *env) otherProcesses(rec session.Session) []process { return nil }
+
+// waitMultiplexerGone returns at once, because only psmux, on Windows, runs
+// a server in the session's worktree.
+func (e *env) waitMultiplexerGone(dir string, wait time.Duration) {}
 
 // adoptSessions returns nil, because only Windows lists the processes that
 // work in a folder.

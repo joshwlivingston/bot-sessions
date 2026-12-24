@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ import (
 
 // countdownRunner reports a process as running for its first checks.
 type countdownRunner struct {
-	runner.Terminal
+	runner.Multiplexer
 	checks int
 }
 
@@ -336,10 +337,15 @@ func TestCloseSessionRemovesWithoutRoborev(t *testing.T) {
 	}
 }
 
-// endingRunner records the processes that its End ends.
+// endingRunner records the processes that its End ends and the Ctrl+C
+// that its Interrupt sends. It runs one multiplexer session.
 type endingRunner struct {
-	runner.Terminal
-	ended []int
+	runner.Multiplexer
+	session     runner.Info
+	ended       []int
+	interrupted []string
+	killed      []string
+	killErr     error
 }
 
 func (r *endingRunner) End(pid int, _ time.Time) error {
@@ -347,36 +353,108 @@ func (r *endingRunner) End(pid int, _ time.Time) error {
 	return nil
 }
 
+func (r *endingRunner) List(string) ([]runner.Info, error) {
+	return []runner.Info{r.session}, nil
+}
+
+func (r *endingRunner) Kill(name string) error {
+	r.killed = append(r.killed, name)
+	return r.killErr
+}
+
+func (r *endingRunner) Interrupt(name string, pid int, _ time.Time) error {
+	r.interrupted = append(r.interrupted, fmt.Sprintf("%s %d", name, pid))
+	return nil
+}
+
 func TestEndSessionSkipsCtrlCForCodex(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	e.goos = "windows"
-	fake := &endingRunner{}
+	fake := &endingRunner{session: runner.Info{Name: "app#14", Options: map[string]string{"worktree": "/w/14"}}}
 	e.newRunner = func(*env) runner.Runner { return fake }
-	// Alive rejects PID 0, so the runner without Ctrl+C ends nothing.
-	rec := session.Session{Agent: "codex"}
-	if err := e.endSession(rec); err != nil || len(fake.ended) != 0 {
-		t.Errorf("endSession for Codex = %v and ended %v through the runner with Ctrl+C, want no call", err, fake.ended)
-	}
-	rec.Agent = ""
-	if err := e.endSession(rec); err != nil || !slices.Equal(fake.ended, []int{0}) {
-		t.Errorf("endSession for Claude Code = %v and ended %v, want the wrapper ended through the session's runner", err, fake.ended)
+	e.sharesConsole = func(int) bool { return false }
+	sleeper := startSleeper(t)
+	rec := session.Session{Agent: "codex", AgentPID: sleeper.pid, Started: sleeper.started, Worktree: "/w/14", Name: "app#14"}
+	if err := e.endSession(rec); err != nil || len(fake.interrupted) != 0 {
+		t.Errorf("endSession for Codex = %v and interrupted %q, want no Ctrl+C", err, fake.interrupted)
 	}
 }
 
-func TestEndSessionEndsClaudeCodeThroughTheRunner(t *testing.T) {
+func TestEndSessionInterruptsClaudeCodeThroughTheMultiplexer(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Claude Code gets Ctrl+C before it ends only on Windows")
+	}
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	e.goos = "windows"
-	fake := &endingRunner{}
+	e.killWait = 100 * time.Millisecond
+	fake := &endingRunner{session: runner.Info{Name: "app#14", Options: map[string]string{"worktree": "/w/14"}}}
 	e.newRunner = func(*env) runner.Runner { return fake }
-	var interrupted []int
-	e.interrupt = func(_ *env, pid int) error {
-		interrupted = append(interrupted, pid)
-		return nil
+	shared := false
+	e.sharesConsole = func(int) bool { return shared }
+	agent := startSleeper(t)
+	rec := session.Session{AgentPID: agent.pid, Started: agent.started, Worktree: "/w/14", Name: "app#14"}
+	if err := e.endSession(rec); err != nil || !slices.Equal(fake.interrupted, []string{fmt.Sprintf("app#14 %d", agent.pid)}) || agent.running() {
+		t.Errorf("endSession = %v, interrupted %q, agent running %v, want Ctrl+C to app#14 for %d and the agent ended", err, fake.interrupted, agent.running(), agent.pid)
 	}
-	rec := session.Session{AgentPID: 4242}
-	if err := e.endSession(rec); err != nil || !slices.Equal(fake.ended, []int{4242}) || len(interrupted) != 0 {
-		t.Errorf("endSession = %v, ended %v and interrupted %v, want only 4242 ended through the session's runner", err, fake.ended, interrupted)
+	// A session that ends itself shares the agent's console.
+	shared = true
+	fake.interrupted = nil
+	agent = startSleeper(t)
+	rec.AgentPID, rec.Started = agent.pid, agent.started
+	if err := e.endSession(rec); err != nil || len(fake.interrupted) != 0 || agent.running() {
+		t.Errorf("endSession of a session that ends itself = %v, interrupted %q, agent running %v, want the agent ended without Ctrl+C", err, fake.interrupted, agent.running())
+	}
+}
+
+func TestEndAgentInterruptsOnTheWrappersConsole(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Claude Code gets Ctrl+C before it ends only on Windows")
+	}
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	e.goos = "windows"
+	e.killWait = 100 * time.Millisecond
+	fake := &endingRunner{session: runner.Info{Name: "app#14", Options: map[string]string{"worktree": "/w/14"}}}
+	e.newRunner = func(*env) runner.Runner { return fake }
+	// The wrapper shares Claude Code's console on a hand-off, and ignores
+	// the Ctrl+C.
+	e.sharesConsole = func(int) bool { return true }
+	agent := startSleeper(t)
+	rec := session.Session{AgentPID: agent.pid, Started: agent.started, Worktree: "/w/14", Name: "app#14"}
+	if err := e.endAgent(rec); err != nil || !slices.Equal(fake.interrupted, []string{fmt.Sprintf("app#14 %d", agent.pid)}) {
+		t.Errorf("endAgent = %v and interrupted %q, want Ctrl+C to app#14 for %d", err, fake.interrupted, agent.pid)
+	}
+}
+
+func TestEndSessionSendsNoCtrlCOnLinux(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	e.goos = "linux"
+	fake := &endingRunner{session: runner.Info{Name: "app#14", Options: map[string]string{"worktree": "/w/14"}}}
+	e.newRunner = func(*env) runner.Runner { return fake }
+	e.sharesConsole = func(int) bool { return false }
+	rec := session.Session{WrapperPID: 41, AgentPID: 42, Worktree: "/w/14", Name: "app#14"}
+	if err := e.endSession(rec); err != nil || len(fake.interrupted) != 0 || !slices.Equal(fake.ended, []int{41}) || !slices.Equal(fake.killed, []string{"app#14"}) {
+		t.Errorf("endSession on Linux = %v, interrupted %q, ended %v, killed %q, want only the wrapper ended and app#14 killed", err, fake.interrupted, fake.ended, fake.killed)
+	}
+}
+
+func TestEndSessionReportsAFailedKill(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	e.goos = "linux"
+	fake := &endingRunner{session: runner.Info{Name: "app#14"}, killErr: errors.New("tmux kill-session: exit status 1")}
+	e.newRunner = func(*env) runner.Runner { return fake }
+	rec := session.Session{WrapperPID: 41, Worktree: "/w/14", Name: "app#14"}
+	if err := e.endSession(rec); err == nil || err.Error() != "tmux kill-session: exit status 1" {
+		t.Errorf("endSession with a session that stays = %v, want the kill's error", err)
+	}
+	// A session that ended with its wrapper is gone, and the kill's error
+	// counts for nothing.
+	fake.session.Name = "app#16"
+	if err := e.endSession(rec); err != nil {
+		t.Errorf("endSession with a session that ended = %v, want nil", err)
 	}
 }

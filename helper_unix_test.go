@@ -9,8 +9,6 @@ import (
 
 func groupAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setpgid: true} }
 
-func allowCtrlC() {}
-
 // consoleState returns an empty string, because only Windows gives a
 // process a console.
 func consoleState() string { return "" }

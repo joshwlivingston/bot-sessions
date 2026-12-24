@@ -106,6 +106,8 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
 
+Each session runs in tmux. On Windows, install [psmux](https://github.com/psmux/psmux), which provides the `tmux` command, with `winget install psmux`.
+
 ## Supported agents
 
 | Agent | Minimum version | Install | Get started |
@@ -125,6 +127,13 @@ bot-sessions N
 
 This command runs whichever of plan, build, review, merge and end comes next for issue N.
 
+## Watch a session
+```sh
+bot-sessions attach N
+```
+
+This command shows issue N's session in your terminal.
+
 ## Prompts in a session
 
 A Claude Code session that bot-sessions starts can ask you for a decision in four ways:
@@ -132,4 +141,4 @@ A Claude Code session that bot-sessions starts can ask you for a decision in fou
 - The run tool asks before a bot-sessions command runs. You answer in the Claude app.
 - The agent asks a question with `AskUserQuestion`. You answer in the Claude app.
 - Claude Code's auto permission mode blocks a call. The agent names the command and the reason in chat, and you answer its question in the Claude app.
-- A prompt shows only in the session's terminal tab. Claude Code refuses the call after its countdown, and the agent asks you in the Claude app.
+- A prompt shows only in the session's terminal, which `bot-sessions attach N` shows. Claude Code refuses the call after its countdown, and the agent asks you in the Claude app.

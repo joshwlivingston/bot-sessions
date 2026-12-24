@@ -232,12 +232,12 @@ func TestSessionHookLeavesRecordsOnFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := setSessionsDir(t, e)
 			addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{ready: true}))
-			before := readFile(t, filepath.Join(dir, sessionsFile))
+			before := readFile(t, filepath.Join(dir, "fake-multiplexer.json"))
 			stderr, _ := runSessionHookWith(t, e, tc.input)
 			if !strings.HasPrefix(stderr, tc.stderr) || (tc.stderr == "") != (stderr == "") {
 				t.Errorf("stderr = %q, want it to start with %q", stderr, tc.stderr)
 			}
-			if after := readFile(t, filepath.Join(dir, sessionsFile)); after != before {
+			if after := readFile(t, filepath.Join(dir, "fake-multiplexer.json")); after != before {
 				t.Errorf("records changed:\n%s\nwant\n%s", after, before)
 			}
 		})

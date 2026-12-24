@@ -27,7 +27,7 @@ func newReleaseCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(releaseSynopsis, "bot-sessions "),
 		Short:       summary,
 		Long:        summary + "\n\n" + releaseHelp,
-		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
+		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runRelease(notes, args, stdout, stderr)
 		}),

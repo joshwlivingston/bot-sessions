@@ -46,6 +46,28 @@ type pebLayout struct {
 	parameters, currentDir, commandLine, buffer, pointer, environment, environmentSize uintptr
 }
 
+// multiplexerProcess reports whether p is psmux's, such as the server that
+// runs the session's multiplexer session in the worktree, or the console
+// that the server hosts. The server can outlive the wrapper for a moment
+// after the session ends. A psmux server started by hand in the worktree
+// counts too; a removal that then fails puts the worktree back.
+func multiplexerProcess(p process) bool {
+	mux := func(name string) bool {
+		name = strings.TrimSuffix(strings.ToLower(name), ".exe")
+		return name == "tmux" || name == "psmux"
+	}
+	return mux(p.name) || strings.EqualFold(p.name, "conhost.exe") && mux(p.host)
+}
+
+// waitMultiplexerGone waits up to wait for psmux's processes to leave dir,
+// because Windows refuses to remove a folder that a process works in.
+func (e *env) waitMultiplexerGone(dir string, wait time.Duration) {
+	deadline := time.Now().Add(wait)
+	for slices.ContainsFunc(e.processesIn(dir), multiplexerProcess) && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 // otherProcesses lists the processes that work in rec's worktree, other than
 // bot-sessions, the session's running wrapper and the agent, the processes
 // those two started, and the session's own processes that ownProcesses
@@ -65,6 +87,9 @@ func (e *env) otherProcesses(rec session.Session) []process {
 	}
 	var others []process
 	for _, p := range e.processesIn(rec.Worktree) {
+		if multiplexerProcess(p) {
+			continue
+		}
 		if e.sharedHelper(p) || !skip[p.pid] && (p.session != nil || !e.ownedBy(p.pid, rec.Worktree)) {
 			others = append(others, p)
 		}

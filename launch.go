@@ -22,14 +22,14 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
-// opening is a request to open a session's tab. Its flags describe the one
-// tab, and sessions.json never holds them.
+// opening is a request to start a session. Its flags describe the one
+// start, and the session's record never holds them.
 type opening struct {
 	*session.Session
 	// promptFile holds the session's first prompt, in place of the step's
 	// first prompt. The wrapper reads it, instead of taking the prompt as
-	// an argument, so a message with newlines skips the quoting that wt and
-	// tmux do.
+	// an argument, so a message with newlines skips the quoting that tmux
+	// does.
 	promptFile string
 	// existing is true when the session opens in a worktree that is already
 	// there, which stays when the tab fails to open.
@@ -46,7 +46,7 @@ type opening struct {
 	messageNamed bool
 }
 
-// title is the tab's name, under root, the main worktree.
+// title is the session's name in the agent, under root, the main worktree.
 func (o opening) title(root string) string {
 	return o.Step().Title(filepath.Base(root))
 }
@@ -60,7 +60,16 @@ func (o opening) issue() int {
 	return o.Issue
 }
 
-// firstPrompt is the prompt on the tab's command line, or "" when the
+// attachLabel names the session in bot-sessions attach: its issue's number,
+// or its worktree's folder for a step without an issue, such as draft-1.
+func (o opening) attachLabel() string {
+	if n := o.issue(); n > 0 {
+		return strconv.Itoa(n)
+	}
+	return filepath.Base(o.Worktree)
+}
+
+// firstPrompt is the prompt on the wrapper's command line, or "" when the
 // prompt file holds it.
 func (o opening) firstPrompt() string {
 	if o.promptFile != "" {
@@ -112,16 +121,17 @@ func (e *env) openNew(root string, sessions []opening, ask bool, before func() e
 }
 
 // launch creates each session's worktree from base, or records the session
-// in its existing worktree, and opens its tab or window. When a tab fails to
-// open, it removes the worktrees, records and prompt files of the sessions
-// that never opened. An existing worktree stays. Inside a batch, launch adds
+// in its existing worktree, and starts its multiplexer session. When a
+// session fails to start, it removes the worktrees, records and prompt files
+// of the sessions that never started. An existing worktree stays. Inside a batch, launch adds
 // the opened sessions to the batch, which waits for them after the last
 // command; otherwise it waits for them itself.
 func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writer) (err error) {
 	created, launched := 0, 0
-	// cleared holds the error of each failed record that a replacing tab
-	// would clear, by worktree. opening is set once every record is ready.
-	cleared := map[string]string{}
+	// failed holds the error of each failed record that a new session
+	// would replace, by worktree. opening is set once every worktree is
+	// ready.
+	failed := map[string]string{}
 	opening := false
 	defer func() {
 		for _, s := range sessions[launched:] {
@@ -129,32 +139,24 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 				os.Remove(s.promptFile)
 			}
 		}
-		// A worktree whose tab never opened would block the next start.
+		// A worktree whose session never started would block the next
+		// start.
 		for _, s := range sessions[launched:created] {
 			if s.replace {
-				// The failed session that the tab would have replaced
-				// stays failed, with the error of the tab that failed to
-				// open.
-				reason, ok := cleared[s.Worktree]
-				if opening {
-					reason = err.Error()
-				}
-				if ok {
-					if ferr := e.failRecord(s.Worktree, 0, reason); ferr != nil {
+				// The failed session that the new one would have replaced
+				// stays failed, with the error of the start that failed.
+				if _, ok := failed[s.Worktree]; ok && opening {
+					if ferr := e.failRecord(s.Worktree, 0, err.Error()); ferr != nil {
 						err = errors.Join(err, ferr)
 					}
 				}
 				continue
 			}
 			if s.existing {
-				if derr := e.dropRecord(s.Worktree); derr != nil {
-					err = errors.Join(err, derr)
-				}
 				continue
 			}
-			// closeSession says why a worktree stays.
-			if _, cerr := e.closeSession(root, session.Session{Worktree: s.Worktree}, false, false, func(string) bool { return false }, stdout); cerr != nil {
-				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.Worktree, cerr))
+			if rerr := e.removeUnstarted(root, s.Worktree, stdout); rerr != nil {
+				err = errors.Join(err, rerr)
 			}
 		}
 	}()
@@ -172,19 +174,14 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 		}
 		switch {
 		case s.replace:
-			// A failed record lets every command replace the session.
-			// Cleared, it counts as starting until the new wrapper claims
-			// it.
-			_, err = e.updateRecord(s.Worktree, func(r *session.Session) {
+			var records []session.Session
+			records, err = e.loadSessions()
+			for _, r := range records {
 				if e.samePath(r.Worktree, s.Worktree) && r.Error != "" {
-					cleared[s.Worktree] = r.Error
-					r.Error, r.Started = "", e.now()
+					failed[s.Worktree] = r.Error
 				}
-			})
+			}
 		case s.existing:
-			err = e.updateSessions(func(r []session.Session) ([]session.Session, error) {
-				return append(r, session.Session{Agent: s.Agent, Model: s.Model, Effort: s.Effort, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now(), Auto: s.Auto}), nil
-			})
 		default:
 			err = e.addWorktree(root, s, base)
 		}
@@ -194,22 +191,39 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 		created++
 	}
 
-	windows := make([]runner.Window, len(sessions))
-	for i, s := range sessions {
-		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, extras[i]...)}
-	}
 	opened := e.now()
 	opening = true
-	attach, err := e.newRunner(e).Open(windows, func(i int) {
-		launched++
-		if prompt := sessions[i].firstPrompt(); prompt == "" {
-			fmt.Fprintf(stdout, "started %s\n", sessions[i].title(root))
-		} else {
-			fmt.Fprintf(stdout, "started %s: %s\n", sessions[i].title(root), prompt)
+	r := e.newRunner(e)
+	// Another repository's session can hold a name too.
+	taken, err := r.List("")
+	for i, s := range sessions {
+		if err != nil {
+			break
 		}
-	})
-	if attach != "" {
-		fmt.Fprintf(stdout, "to see the sessions, run: %s\n", attach)
+		label := s.attachLabel()
+		spec := runner.Spec{
+			Name: runner.SessionName(root, label, taken),
+			Dir:  s.Worktree,
+			Argv: sessionArgs(root, self, s, extras[i]...),
+		}
+		// A session that replaces another one gets its record when its
+		// wrapper has ended the old session, so the worktree keeps one
+		// record.
+		if !s.replace {
+			spec.Options = session.Session{Agent: s.Agent, Model: s.Model, Effort: s.Effort, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now(), Auto: s.Auto}.Options()
+			spec.Options[runner.RootOption] = root
+		}
+		if err = r.Start(spec); err != nil {
+			break
+		}
+		taken = append(taken, runner.Info{Name: spec.Name})
+		launched++
+		if prompt := s.firstPrompt(); prompt == "" {
+			fmt.Fprintf(stdout, "started %s\n", s.title(root))
+		} else {
+			fmt.Fprintf(stdout, "started %s: %s\n", s.title(root), prompt)
+		}
+		fmt.Fprintf(stdout, "attach with: %s\n", e.selfCommand("attach", label))
 	}
 	waiting := make([]openedSession, launched)
 	for i, s := range sessions[:launched] {
@@ -218,10 +232,29 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 	finish := func(results []startResult) error {
 		var errs, closeErrs []error
 		var started []int
+		var records []session.Session
+		var loadErr error
+		loaded := false
 		for i, r := range results {
 			errs = append(errs, r.err)
 			if r.started {
 				started = append(started, waiting[i].Issue)
+			}
+			// A session whose command exited before its wrapper ran leaves
+			// no record, and its new worktree would block the next start.
+			if s := waiting[i]; !r.started && !r.failed && !s.existing && !s.replace {
+				if !loaded {
+					records, loadErr = e.loadSessions()
+					loaded = true
+				}
+				// Only a worktree known to lack a record goes. The wait
+				// already reports a failed read.
+				if loadErr == nil && !slices.ContainsFunc(records, func(rec session.Session) bool { return e.samePath(rec.Worktree, s.Worktree) }) {
+					if rerr := e.removeUnstarted(root, s.Worktree, stdout); rerr != nil {
+						closeErrs = append(closeErrs, rerr)
+					}
+					continue
+				}
 			}
 			// A failed plan, build or review session keeps its worktree
 			// for restart. A failed draft's wrapper moved its message out
@@ -258,7 +291,7 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 	return errors.Join(err, waitErr, finish(results))
 }
 
-// openedSession is a session whose tab opened at opened.
+// openedSession is a session whose multiplexer session started at opened.
 type openedSession struct {
 	opening
 	opened time.Time
@@ -282,7 +315,7 @@ type launchGroup struct {
 	finish   func([]startResult) error
 }
 
-// wait waits once for every session in the batch, so that every tab opens
+// wait waits once for every session in the batch, so that every session starts
 // before the first wait. It prints each command's errors on stderr, and
 // reports false when any session failed to start.
 func (b *launchBatch) wait(e *env, stderr io.Writer) bool {
@@ -318,15 +351,16 @@ func (b *launchBatch) flush(e *env) bool {
 	return len(b.errs) == before
 }
 
-// launchWait is how long launch waits for a new tab's wrapper by default.
+// launchWait is how long launch waits for a new session's wrapper by default.
 const launchWait = 30 * time.Second
 
 // launchPoll is how often launch reads the records while it waits.
 const launchPoll = 200 * time.Millisecond
 
 // waitStarted waits until each wrapper has registered its child since its
-// tab opened, or has recorded why it failed. A terminal can open a tab
-// whose command never runs, and nothing else would report it. A session
+// multiplexer session started, or has recorded why it failed. A session's
+// command can fail before the wrapper runs, and nothing else would report
+// it. A session
 // whose wrapper never starts gets an error on its record, unless an older
 // wrapper that may still run holds the record. results holds one result for
 // each session, and err a failed read of the records.
@@ -378,7 +412,7 @@ func (e *env) waitStarted(sessions []openedSession) (results []startResult, err 
 	}
 	for _, i := range pending {
 		s := sessions[i]
-		reason := fmt.Sprintf("its tab opened, but the session didn't start within %s; the tab may show why", e.launchWait)
+		reason := fmt.Sprintf("its multiplexer session started, but the wrapper didn't register within %s", e.launchWait)
 		results[i].err = errors.Join(e.failRecord(s.Worktree, 0, reason), failure(s, reason))
 	}
 	return results, nil
@@ -479,30 +513,31 @@ func (e *env) fetchBase(root, remote string) (string, error) {
 	return "", fmt.Errorf("%s has neither a default branch nor a main branch; its branches are %s; run: git remote set-head %s <branch>", remote, strings.Join(branches, ", "), remote)
 }
 
-// addWorktree creates the session's worktree, detached at base, and records
-// the session.
+// removeUnstarted removes a worktree that launch created for a session that
+// never got a record. The worktree is new, so it holds no work.
+func (e *env) removeUnstarted(root, worktree string, stdout io.Writer) error {
+	if out, err := e.git.Cmd(root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
+		return fmt.Errorf("git worktree remove %s: %v: %s", worktree, err, strings.TrimSpace(string(out)))
+	}
+	fmt.Fprintf(stdout, "removed %s\n", worktree)
+	return nil
+}
+
+// addWorktree creates the session's worktree, detached at base. Start
+// records the session.
 func (e *env) addWorktree(root string, s opening, base string) error {
 	// The check runs again under the lock, because another start for the
-	// same issue can pass the first check while this one fetches.
-	err := e.updateSessions(func(r []session.Session) ([]session.Session, error) {
+	// same issue can pass the first check while this one fetches. The
+	// worktree is added under the lock too, so the other start finds it.
+	return e.updateSessions(func(r []session.Session) ([]session.Session, error) {
 		if err := e.checkWorktreePath(s, r); err != nil {
 			return nil, err
 		}
-		// checkWorktreePath let only a record with an unknown mode through.
-		// Left in place, it would share the path, and prune or end would
-		// remove the new session's worktree with it.
-		r = slices.DeleteFunc(r, func(old session.Session) bool { return e.samePath(old.Worktree, s.Worktree) })
-		return append(r, session.Session{Agent: s.Agent, Model: s.Model, Effort: s.Effort, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now(), Auto: s.Auto}), nil
+		if out, err := e.git.Cmd(root, "worktree", "add", "-q", "--detach", s.Worktree, base).CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("git worktree add %s: %v: %s", s.Worktree, err, strings.TrimSpace(string(out)))
+		}
+		return r, nil
 	})
-	if err != nil {
-		return err
-	}
-	if out, err := e.git.Cmd(root, "worktree", "add", "-q", "--detach", s.Worktree, base).CombinedOutput(); err != nil {
-		err = fmt.Errorf("git worktree add %s: %v: %s", s.Worktree, err, strings.TrimSpace(string(out)))
-		// A record without a worktree would block the next start.
-		return errors.Join(err, e.dropRecord(s.Worktree))
-	}
-	return nil
 }
 
 func sessionArgs(root, self string, s opening, extra ...string) []string {

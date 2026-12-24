@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -657,16 +656,14 @@ func TestAdoptCodexSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrapper, child, _ := startAgentWrapper(t, e, wt, 14, "build", "codex")
+	// The wrapper runs in a multiplexer session that lacks a record.
+	fakeRunnerOf(t, e).add(t, runner.Info{Name: "app#14-2", PanePID: wrapper})
 	if err := e.adoptSessions(e.dir, 14, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	records, err := e.loadSessions()
 	if err != nil || len(records) != 1 || records[0].Agent != "codex" || records[0].WrapperPID != wrapper || records[0].AgentPID != child {
 		t.Fatalf("adopted %+v, %v", records, err)
-	}
-	e.interrupt = func(*env, int) error {
-		t.Error("sent Ctrl+C to a Codex session's console")
-		return errors.New("tests send no Ctrl+C")
 	}
 	unrelated := startSleeper(t)
 	rec := records[0]
@@ -850,5 +847,79 @@ func TestPruneKeepsSessionForIssue(t *testing.T) {
 	}
 	if !runner.Alive(child, time.Time{}) {
 		t.Error("the session for #14 was ended")
+	}
+}
+
+func TestEndKeepsAnEndedWorktreeThatAProgramUses(t *testing.T) {
+	t.Parallel()
+	e, wt := startedSession(t)
+	setPRs(t, e, nil, nil)
+	// The session's multiplexer session ends without bot-sessions.
+	if err := fakeRunnerOf(t, e).update(func([]runner.Info) []runner.Info { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	plain := helperCommand("sleep")
+	plain.Dir = wt
+	if err := plain.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = plain.Process.Kill(); _ = plain.Wait() })
+	waitForProcessIn(t, e, wt, plain.Process.Pid)
+	code, _, stderr := runEndCode(t, e, "14")
+	if want := wt + " stays, because other programs work in it"; code != 1 || !strings.Contains(stderr, want) {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("%s went while a program worked in it: %v", wt, err)
+	}
+}
+
+func TestMultiplexerProcess(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		p    process
+		want bool
+	}{
+		{process{name: "tmux.exe"}, true},
+		{process{name: "psmux.exe"}, true},
+		{process{name: "conhost.exe", host: "tmux.exe"}, true},
+		{process{name: "conhost.exe", host: "WindowsTerminal.exe"}, false},
+		{process{name: "pwsh.exe", host: "tmux.exe"}, false},
+		{process{name: "git.exe"}, false},
+	} {
+		if got := multiplexerProcess(tc.p); got != tc.want {
+			t.Errorf("multiplexerProcess(%+v) = %v, want %v", tc.p, got, tc.want)
+		}
+	}
+}
+
+func TestWaitMultiplexerGone(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	dir := t.TempDir()
+	cmd := exec.Command(copyTestBinary(t, "psmux"))
+	cmd.Env = append(os.Environ(), "BOT_SESSIONS_HELPER=sleep")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	found := waitForProcessIn(t, e, dir, cmd.Process.Pid)
+	if !slices.ContainsFunc(found, func(p process) bool { return p.pid == cmd.Process.Pid && multiplexerProcess(p) }) {
+		t.Fatalf("processes in the folder = %+v, want psmux.exe as process %d", found, cmd.Process.Pid)
+	}
+	start := time.Now()
+	e.waitMultiplexerGone(dir, 300*time.Millisecond)
+	if d := time.Since(start); d < 300*time.Millisecond {
+		t.Errorf("waitMultiplexerGone returned after %s while psmux works in the folder, want 300ms", d)
+	}
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		_ = cmd.Process.Kill()
+	}()
+	start = time.Now()
+	e.waitMultiplexerGone(dir, 10*time.Second)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("waitMultiplexerGone returned after %s, want it soon after psmux exited", d)
 	}
 }

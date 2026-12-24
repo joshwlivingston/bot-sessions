@@ -164,6 +164,73 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 	return true, e.dropRecord(rec.Worktree)
 }
 
+// removingSuffix marks a worktree that removeEnded has moved aside for its
+// removal. endedWorktrees skips it.
+const removingSuffix = ".removing"
+
+// removeEnded removes the worktree of an ended session, which lacks a
+// record. As closeSession does, it waits for the worktree's reviews, asks
+// before removing uncommitted or unpushed work, and refuses while other
+// programs work in the worktree. Under the lock, it keeps a worktree that
+// has gained a record, such as a new session's, and otherwise moves the
+// worktree aside, so no new session opens there during the removal.
+func (e *env) removeEnded(root, worktree string, confirm func(string) bool, stdout io.Writer) error {
+	if err := e.awaitReviews(root, worktree, stdout); err != nil {
+		return err
+	}
+	work, err := e.unsavedWork(worktree)
+	if err != nil {
+		return err
+	}
+	args := []string{"worktree", "remove"}
+	if work != "" {
+		if !confirm(fmt.Sprintf("%s has %s. Remove it anyway?", worktree, work)) {
+			fmt.Fprintf(stdout, "kept %s, which has %s\n", worktree, work)
+			return nil
+		}
+		args = append(args, "--force")
+	}
+	used := false
+	moved := worktree + removingSuffix
+	err = e.updateSessions(func(records []session.Session) ([]session.Session, error) {
+		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, worktree) }) {
+			used = true
+			return records, nil
+		}
+		if others := e.remainingProcesses(session.Session{Worktree: worktree}); len(others) > 0 {
+			return nil, fmt.Errorf("%s stays, because other programs work in it: %s; %s, then run the command again", worktree, describeProcesses(others), stopHint(root, others))
+		}
+		// The move is a rename, so it holds the lock briefly, and no new
+		// session can open in the path once the lock is released.
+		if out, err := e.git.Cmd(root, "worktree", "move", worktree, moved).CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("git worktree move %s: %v: %s", worktree, err, strings.TrimSpace(string(out)))
+		}
+		return records, nil
+	})
+	switch {
+	case err != nil:
+		return err
+	case used:
+		fmt.Fprintf(stdout, "kept %s, which a new session now uses\n", worktree)
+		return nil
+	}
+	// git can take seconds to remove a large worktree, so it runs after the
+	// lock's release.
+	if out, err := e.git.Cmd(root, append(args, moved)...).CombinedOutput(); err != nil {
+		err = fmt.Errorf("git worktree remove %s: %v: %s", moved, err, strings.TrimSpace(string(out)))
+		// Back at its own path, the worktree is one that end and prune
+		// find again.
+		if out, merr := e.git.Cmd(root, "worktree", "move", moved, worktree).CombinedOutput(); merr != nil {
+			// A removal that stopped partway can take the .git file, which
+			// every git worktree command needs.
+			return fmt.Errorf("%w; it stays at %s, which git worktree move fails to put back (%v: %s); delete that folder, then run: git -C %s worktree prune", err, moved, merr, strings.TrimSpace(string(out)), shellQuote(root))
+		}
+		return err
+	}
+	fmt.Fprintf(stdout, "removed %s\n", worktree)
+	return nil
+}
+
 // handOver ends a running session and keeps its worktree, so another
 // session can open there. The claim makes the session's wrapper leave the
 // worktree alone when Claude Code exits.
@@ -438,29 +505,64 @@ func (e *env) dropRecord(worktree string) error {
 }
 
 // endAgent ends rec's agent and the processes it started, and leaves the
-// wrapper running.
+// wrapper running. The wrapper calls it on a hand-off, and ignores the
+// Ctrl+C that reaches its console.
 func (e *env) endAgent(rec session.Session) error {
-	p := agent.Process{PID: rec.AgentPID, Started: rec.Started, KillWait: e.killWait, End: e.newRunner(e).End}
-	if e.interrupt != nil {
-		p.Interrupt = func(pid int) error { return e.interrupt(e, pid) }
-	}
-	return agentOrDefault(agentList(e.claude), recordedAgent(rec.Agent)).End(p)
+	return e.endAgentWith(rec, false)
 }
 
-// endSession ends a session's agent and its wrapper, which closes the
-// tab. Windows Terminal keeps a tab open when its program fails, so on
-// Windows only the agent's tree is ended: the wrapper then sees the claim
-// and exits with status 0. tmux closes a window however its program ends, so
-// elsewhere the wrapper's process group is ended.
-func (e *env) endSession(rec session.Session) error {
+// endAgentWith ends rec's agent as endAgent does. On Windows it sends
+// Ctrl+C to Claude Code through rec's multiplexer session first, so Claude
+// Code ends its Remote Control session. With skipShared, it skips the Ctrl+C
+// when the agent shares this process's console, as it does when a session
+// ends itself, because the Ctrl+C would end this process too.
+func (e *env) endAgentWith(rec session.Session, skipShared bool) error {
 	r := e.newRunner(e)
-	if e.goos == "windows" && !agentOrDefault(agentList(e.claude), recordedAgent(rec.Agent)).Interruptible() {
-		r = runner.Terminal{KillWait: e.killWait}
+	a := agentOrDefault(agentList(e.claude), recordedAgent(rec.Agent))
+	p := agent.Process{PID: rec.AgentPID, Started: rec.Started, KillWait: e.killWait, End: r.End}
+	if e.goos == "windows" && a.Interruptible() && (!skipShared || !e.sharesConsole(rec.AgentPID)) {
+		if rec.Name != "" {
+			p.Interrupt = func(pid int) error { return r.Interrupt(rec.Name, pid, rec.Started) }
+		}
 	}
+	return a.End(p)
+}
+
+// endSession ends a session's agent and its wrapper, then its multiplexer
+// session, which remain-on-exit can keep. A session without a running
+// wrapper keeps its multiplexer session: a wrapper that runs its hand-off
+// command there exits on its own. On Windows the agent ends first, with
+// Ctrl+C through the multiplexer session for Claude Code: Ctrl+C from the
+// console API fails to reach a process inside psmux. The wrapper then sees
+// the claim and exits with status 0. Elsewhere the wrapper's process group
+// is ended.
+func (e *env) endSession(rec session.Session) error {
+	if err := e.endProcesses(rec); err != nil {
+		return err
+	}
+	if rec.WrapperPID == 0 || rec.Name == "" {
+		return nil
+	}
+	// The session ends with its wrapper unless remain-on-exit keeps it, so
+	// a failed kill matters only while the session is still listed.
+	r := e.newRunner(e)
+	if err := r.Kill(rec.Name); err != nil {
+		infos, lerr := r.List("")
+		if lerr != nil || slices.ContainsFunc(infos, func(i runner.Info) bool { return i.Name == rec.Name }) {
+			return err
+		}
+	}
+	// psmux's server for the session works in the worktree, and exits a
+	// moment after the kill.
+	e.waitMultiplexerGone(rec.Worktree, e.killWait)
+	return nil
+}
+
+// endProcesses ends rec's agent and wrapper, as endSession describes.
+func (e *env) endProcesses(rec session.Session) error {
+	r := e.newRunner(e)
 	if e.goos == "windows" && rec.AgentPID > 0 {
-		// The runner skips Ctrl+C when the agent shares this process's
-		// console, as it does when a session ends itself.
-		if err := r.End(rec.AgentPID, rec.Started); err != nil {
+		if err := e.endAgentWith(rec, true); err != nil {
 			return err
 		}
 		wait := e.killWait
@@ -478,13 +580,10 @@ func (e *env) endSession(rec session.Session) error {
 	return r.End(rec.WrapperPID, rec.Started)
 }
 
-// defaultNewRunner opens, finds and ends sessions in e's terminal.
+// defaultNewRunner starts, finds and ends sessions in tmux, or psmux on
+// Windows.
 func defaultNewRunner(e *env) runner.Runner {
-	t := runner.Terminal{GOOS: e.goos, KillWait: e.killWait}
-	if e.interrupt != nil {
-		t.Interrupt = func(pid int) error { return e.interrupt(e, pid) }
-	}
-	return t
+	return runner.Multiplexer{KillWait: e.killWait, Fields: session.OptionNames()}
 }
 
 // startGrace is how long a record may wait for its wrapper to start.

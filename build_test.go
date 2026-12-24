@@ -145,7 +145,7 @@ func TestBuildSavedPlan(t *testing.T) {
 	e, dir, _, argvs := buildPlans(t, []int{14}, []int{14})
 	code, stdout, stderr := runBuildCode(e, "14")
 	want := "#14's plan is already saved in plans/14.md\nclosing the plan session for #14\nremoved " + worktreeOf(t, e, 14) + "\n" +
-		"started " + filepath.Base(dir) + "/14 (build): build 14\n"
+		"started " + filepath.Base(dir) + "/14 (build): build 14\nattach with: bot-sessions attach 14\n"
 	if code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -351,7 +351,7 @@ func TestBuildSessionsAll(t *testing.T) {
 	repo := filepath.Base(dir)
 	want := "closing the plan session for #14\nremoved " + worktreeOf(t, e, 14) + "\n" +
 		"closing the plan session for #16\nremoved " + worktreeOf(t, e, 16) + "\n" +
-		"started " + repo + "/14 (build): build 14\nstarted " + repo + "/16 (build): build 16\n"
+		"started " + repo + "/14 (build): build 14\nattach with: bot-sessions attach 14\nstarted " + repo + "/16 (build): build 16\nattach with: bot-sessions attach 16\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
@@ -821,14 +821,14 @@ func TestBuildSessionsFromWorktreeBuildsMainPlan(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if want := "started " + filepath.Base(mainWT) + "/12 (build): build 12\n"; !strings.HasSuffix(stdout, want) {
+	if want := "started " + filepath.Base(mainWT) + "/12 (build): build 12\nattach with: bot-sessions attach 12\n"; !strings.HasSuffix(stdout, want) {
 		t.Errorf("stdout = %q, want it to end with %q", stdout, want)
 	}
 	if len(*argvs) != 1 {
 		t.Fatalf("commands = %q, want one", *argvs)
 	}
-	if j := slices.Index((*argvs)[0], "-d"); j < 0 || (*argvs)[0][j+1] != want {
-		t.Errorf("argv = %q, want -d %s", (*argvs)[0], want)
+	if j := slices.Index((*argvs)[0], "-c"); j < 0 || (*argvs)[0][j+1] != want {
+		t.Errorf("argv = %q, want -c %s", (*argvs)[0], want)
 	}
 	if wt == mainWT {
 		t.Fatal("startBuildSessions ran in the main worktree")
