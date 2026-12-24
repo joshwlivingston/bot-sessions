@@ -77,14 +77,20 @@ func (m Multiplexer) tmux(args ...string) ([]byte, error) {
 		return m.run(args...)
 	}
 	cmd := exec.Command("tmux", args...)
-	// The server that the first call starts passes its environment to every
-	// session.
-	cmd.Env = OutsideSession()
+	cmd.Env = tmuxEnv()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return out, fmt.Errorf("tmux %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
 	}
 	return out, nil
+}
+
+// tmuxEnv is the environment of each tmux call. The server that the first
+// call starts passes its environment to every session. psmux otherwise
+// starts a spare server that keeps the last session's folder open, which
+// blocks the worktree's removal on Windows. tmux ignores the variable.
+func tmuxEnv() []string {
+	return append(OutsideSession(), "PSMUX_NO_WARM=1")
 }
 
 // Start starts spec's command in a new detached session, which leaves focus
@@ -288,6 +294,7 @@ func (m Multiplexer) Attach(name string) error {
 		return err
 	}
 	cmd := exec.Command("tmux", args...)
+	cmd.Env = tmuxEnv()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("tmux %s: %v", args[0], err)

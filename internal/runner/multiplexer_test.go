@@ -243,3 +243,10 @@ func TestMultiplexer(t *testing.T) {
 	}
 }
 
+func TestTmuxEnvStopsPsmuxsSpareServer(t *testing.T) {
+	t.Setenv(ModeEnv, "build")
+	env := tmuxEnv()
+	if !slices.Contains(env, "PSMUX_NO_WARM=1") || slices.Contains(env, ModeEnv+"=build") {
+		t.Errorf("tmuxEnv = %q, want PSMUX_NO_WARM=1 and no session variables", env)
+	}
+}
