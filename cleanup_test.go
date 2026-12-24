@@ -345,6 +345,7 @@ type endingRunner struct {
 	ended       []int
 	interrupted []string
 	killed      []string
+	killErr     error
 }
 
 func (r *endingRunner) End(pid int, _ time.Time) error {
@@ -358,7 +359,7 @@ func (r *endingRunner) List(string) ([]runner.Info, error) {
 
 func (r *endingRunner) Kill(name string) error {
 	r.killed = append(r.killed, name)
-	return nil
+	return r.killErr
 }
 
 func (r *endingRunner) Interrupt(name string, pid int, _ time.Time) error {
@@ -437,5 +438,23 @@ func TestEndSessionSendsNoCtrlCOnLinux(t *testing.T) {
 	rec := session.Session{WrapperPID: 41, AgentPID: 42, Worktree: "/w/14", Name: "app#14"}
 	if err := e.endSession(rec); err != nil || len(fake.interrupted) != 0 || !slices.Equal(fake.ended, []int{41}) || !slices.Equal(fake.killed, []string{"app#14"}) {
 		t.Errorf("endSession on Linux = %v, interrupted %q, ended %v, killed %q, want only the wrapper ended and app#14 killed", err, fake.interrupted, fake.ended, fake.killed)
+	}
+}
+
+func TestEndSessionReportsAFailedKill(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	e.goos = "linux"
+	fake := &endingRunner{session: runner.Info{Name: "app#14"}, killErr: errors.New("tmux kill-session: exit status 1")}
+	e.newRunner = func(*env) runner.Runner { return fake }
+	rec := session.Session{WrapperPID: 41, Worktree: "/w/14", Name: "app#14"}
+	if err := e.endSession(rec); err == nil || err.Error() != "tmux kill-session: exit status 1" {
+		t.Errorf("endSession with a session that stays = %v, want the kill's error", err)
+	}
+	// A session that ended with its wrapper is gone, and the kill's error
+	// counts for nothing.
+	fake.session.Name = "app#16"
+	if err := e.endSession(rec); err != nil {
+		t.Errorf("endSession with a session that ended = %v, want nil", err)
 	}
 }

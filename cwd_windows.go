@@ -59,6 +59,15 @@ func multiplexerProcess(p process) bool {
 	return mux(p.name) || strings.EqualFold(p.name, "conhost.exe") && mux(p.host)
 }
 
+// waitMultiplexerGone waits up to wait for psmux's processes to leave dir,
+// because Windows refuses to remove a folder that a process works in.
+func (e *env) waitMultiplexerGone(dir string, wait time.Duration) {
+	deadline := time.Now().Add(wait)
+	for slices.ContainsFunc(e.processesIn(dir), multiplexerProcess) && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 // otherProcesses lists the processes that work in rec's worktree, other than
 // bot-sessions, the session's running wrapper and the agent, the processes
 // those two started, and the session's own processes that ownProcesses

@@ -540,10 +540,21 @@ func (e *env) endSession(rec session.Session) error {
 	if err := e.endProcesses(rec); err != nil {
 		return err
 	}
-	if rec.WrapperPID > 0 && rec.Name != "" {
-		// The session ends with its wrapper unless remain-on-exit keeps it.
-		_ = e.newRunner(e).Kill(rec.Name)
+	if rec.WrapperPID == 0 || rec.Name == "" {
+		return nil
 	}
+	// The session ends with its wrapper unless remain-on-exit keeps it, so
+	// a failed kill matters only while the session is still listed.
+	r := e.newRunner(e)
+	if err := r.Kill(rec.Name); err != nil {
+		infos, lerr := r.List("")
+		if lerr != nil || slices.ContainsFunc(infos, func(i runner.Info) bool { return i.Name == rec.Name }) {
+			return err
+		}
+	}
+	// psmux's server for the session works in the worktree, and exits a
+	// moment after the kill.
+	e.waitMultiplexerGone(rec.Worktree, e.killWait)
 	return nil
 }
 
