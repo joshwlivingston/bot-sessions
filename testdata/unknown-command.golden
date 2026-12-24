@@ -30,6 +30,7 @@ Available Commands:
   render-plan   check issue N's plan form and render it as the plan draft
   replan        start each issue over in a new plan session, and close the old session
   restart       open a new session in each issue's worktree and mode, and close the old one
+  resume        continue issue N's latest session and its conversation
   review        open a review session that checks each issue's branch against the issue
   rules         print one topic of the shared rules, filled in for the current repository
   search        list issues or pull requests that match keywords, from the local copy of GitHub

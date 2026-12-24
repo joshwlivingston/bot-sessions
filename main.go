@@ -203,9 +203,8 @@ type env struct {
 	// since, oldest first.
 	fetchChanges func(e *env, root, remote string, n int, since time.Time) ([]gh.Change, error)
 	// fetchUnlabeled asks GitHub which of the issues are open and lack
-	// gh.ReadyLabel, and returns them with the repository as gh's --repo
-	// takes it: OWNER/NAME on github.com, and HOST/OWNER/NAME elsewhere.
-	fetchUnlabeled func(e *env, root, remote string, issues []int) (unlabeled []int, repo string, err error)
+	// gh.ReadyLabel.
+	fetchUnlabeled func(e *env, root, remote string, issues []int) ([]int, error)
 	// askOptIn asks whether to opt the repository in for an agent.
 	askOptIn func(e *env, root string, a agent.Agent, stdout io.Writer) error
 	// runCommand runs one command that bot-sessions N prints. With ask
@@ -335,7 +334,7 @@ type env struct {
 	startDraft func(e *env, dir, message string, stdout, stderr io.Writer) error
 	// startPoller starts the queue's poller in root as a background
 	// process, and returns its process id and a time after it started.
-	startPoller func(e *env, root string) (pid int, started time.Time, err error)
+	startPoller func(e *env, root string, restarted bool) (pid int, started time.Time, err error)
 	// queueInterval is how long the poller waits between checks.
 	queueInterval time.Duration
 	// copyDir is the folder that holds the local copy of GitHub, its log
@@ -344,9 +343,12 @@ type env struct {
 	// localCopy opens the local copy for a remote's repository, as
 	// localCopy does. The caller closes it.
 	localCopy func(e *env, root, remote string) (*ghcopy.DB, ghcopy.Repo, error)
+	// restarted says that the process runs the installed bot-sessions in
+	// place of a background process that met a newer local copy.
+	restarted bool
 	// startRefresher starts the background refresh, and returns its process
 	// id and a time after it started.
-	startRefresher func(e *env) (pid int, started time.Time, err error)
+	startRefresher func(e *env, restarted bool) (pid int, started time.Time, err error)
 	// killProcess ends a process.
 	killProcess func(pid int) error
 	// refreshInterval is how long the background refresh waits between
@@ -392,6 +394,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		lookPath:           exec.LookPath,
 		ghShim:             defaultGhShim,
 		selfPath:           os.Executable,
+		restarted:          os.Getenv(restartedEnv) == "1",
 		pathBinaries:       binariesOnPath,
 		toolVersion:        defaultToolVersion,
 		ghAuth:             defaultGhAuth,
@@ -563,11 +566,13 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newProjectHookCmd(e),
 		newPruneCmd(e),
 		newQueueCmd(e),
+		newReadyCmd(e),
 		newRefreshCmd(e),
 		newReleaseCmd(e),
 		newRenderPlanCmd(e),
 		newReplanCmd(e),
 		newRestartCmd(e),
+		newResumeCmd(e),
 		newReviewCmd(e),
 		newReviewBranchCmd(e),
 		newReviewGateCmd(e),

@@ -44,6 +44,12 @@ type opening struct {
 	// messageNamed is true when the wrapper's error already names the file
 	// that keeps a failed draft's message.
 	messageNamed bool
+	// resume is the agent's ID for the conversation that the session
+	// continues, without a first prompt.
+	resume string
+	// chosen is the agent, model and effort that the session keeps, in
+	// place of the command's flags and the defaults, or nil.
+	chosen *choice
 }
 
 // title is the session's name in the agent, under root, the main worktree.
@@ -72,7 +78,7 @@ func (o opening) attachLabel() string {
 // firstPrompt is the prompt on the wrapper's command line, or "" when the
 // prompt file holds it.
 func (o opening) firstPrompt() string {
-	if o.promptFile != "" {
+	if o.promptFile != "" || o.resume != "" {
 		return ""
 	}
 	return o.Step().FirstPrompt()
@@ -163,6 +169,9 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 	extras := make([][]string, len(sessions))
 	for i, s := range sessions {
 		c, _, cerr := e.sessionChoice(s.issue(), s.Mode)
+		if s.chosen != nil {
+			c, cerr = *s.chosen, nil
+		}
 		if cerr != nil {
 			return cerr
 		}
@@ -560,6 +569,9 @@ func sessionArgs(root, self string, s opening, extra ...string) []string {
 	}
 	if s.fresh != "" {
 		argv = append(argv, "--fresh", s.fresh)
+	}
+	if s.resume != "" {
+		argv = append(argv, "--resume", s.resume)
 	}
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)

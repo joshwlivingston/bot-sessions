@@ -75,7 +75,7 @@ func Open(path string) (*DB, error) {
 	d := &DB{db: db, path: path}
 	if err := d.migrate(); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("%s: %v", path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return d, nil
 }
@@ -89,12 +89,45 @@ func (d *DB) Close() error { return d.db.Close() }
 // Path is the database's file.
 func (d *DB) Path() string { return d.path }
 
-// migrate drops every table when the database's version differs from
+// NewerError reports a copy that a newer bot-sessions wrote. An older
+// process that rebuilt it would empty the copy and break the newer binary's
+// commands, so the copy stays as it is.
+type NewerError struct {
+	Copy   int
+	Binary int
+}
+
+func (e *NewerError) Error() string {
+	return fmt.Sprintf("the local copy has schema version %d, and this bot-sessions has schema version %d; restart the process that runs the older bot-sessions", e.Copy, e.Binary)
+}
+
+// CheckVersion returns a *NewerError when a newer bot-sessions has rebuilt
+// the copy since it was opened.
+func (d *DB) CheckVersion() error {
+	var v int
+	if err := d.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	return newer(v)
+}
+
+func newer(v int) error {
+	if v > schemaVersion {
+		return &NewerError{Copy: v, Binary: schemaVersion}
+	}
+	return nil
+}
+
+// migrate drops every table when the database's version is lower than
 // schemaVersion, and creates the schema. The copy is a cache of GitHub, so
-// the next refresh fills it again instead of a migration.
+// the next refresh fills it again instead of a migration. A higher version
+// returns a *NewerError and leaves the copy as it is.
 func (d *DB) migrate() error {
 	var v int
 	if err := d.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	if err := newer(v); err != nil {
 		return err
 	}
 	if v == schemaVersion {
@@ -102,6 +135,9 @@ func (d *DB) migrate() error {
 	}
 	return d.write(func(tx *sql.Tx) error {
 		if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v == schemaVersion {
+			return err
+		}
+		if err := newer(v); err != nil {
 			return err
 		}
 		rows, err := tx.Query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")

@@ -146,6 +146,7 @@ func testEnv(t *testing.T, dir string) *env {
 // its local copy in copyDir.
 func stubbedEnv(dir, copyDir string) *env {
 	e := newEnvIn(dir, strings.NewReader(""))
+	e.restarted = false
 	// Tests that close sessions would otherwise ask the developer's roborev
 	// daemon for jobs.
 	e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return nil, nil }
@@ -166,7 +167,7 @@ func stubbedEnv(dir, copyDir string) *env {
 	// lookup.
 	e.fetchChanges = func(*env, string, string, int, time.Time) ([]gh.Change, error) { return nil, nil }
 	// Every issue has gh.ReadyLabel, unless a test sets its own lookup.
-	e.fetchUnlabeled = func(*env, string, string, []int) ([]int, string, error) { return nil, "o/r", nil }
+	e.fetchUnlabeled = func(*env, string, string, []int) ([]int, error) { return nil, nil }
 	// The developer's own rules would change what rules prints.
 	e.userRulesDir = func() (string, error) { return "", errors.New("tests have no user level") }
 	e.userAutoFile = func() (string, error) { return "", errors.New("tests have no user level") }
@@ -185,11 +186,13 @@ func stubbedEnv(dir, copyDir string) *env {
 	// A test that names a Codex thread sets its own rename.
 	e.renameThread = func(string, string, string) error { return errors.New("tests rename no Codex thread") }
 	// A test that queues an issue sets its own poller.
-	e.startPoller = func(*env, string) (int, time.Time, error) { return 0, time.Time{}, errors.New("tests start no poller") }
+	e.startPoller = func(*env, string, bool) (int, time.Time, error) {
+		return 0, time.Time{}, errors.New("tests start no poller")
+	}
 	// Each test has its own local copy, and starts no background refresh
 	// unless it sets its own start.
 	e.copyDir = func() (string, error) { return copyDir, nil }
-	e.startRefresher = func(*env) (int, time.Time, error) {
+	e.startRefresher = func(*env, bool) (int, time.Time, error) {
 		return 0, time.Time{}, errors.New("tests start no background refresh")
 	}
 	e.killProcess = func(int) error { return errors.New("tests end no process") }

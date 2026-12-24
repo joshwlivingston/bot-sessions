@@ -1,0 +1,12 @@
+continue issue N's latest session and its conversation
+
+The session opens in its mode, agent, model and effort, in the worktree folder that it used, with Remote Control under its original name. It works after bot-sessions end N, which removed the worktree, and after a session that ended without bot-sessions, such as on a restart of your machine. When the worktree is gone, resume adds it again: on the session's branch, from the local branch or the upstream remote's branch, when that branch's history holds the session's last commit, or detached at that commit for a session without a branch. resume refuses an issue whose session runs, and an issue that never had a session.
+
+Usage:
+  bot-sessions resume N
+
+Flags:
+  -h, --help   help for resume
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

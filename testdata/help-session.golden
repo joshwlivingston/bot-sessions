@@ -3,7 +3,7 @@ run Claude Code or Codex CLI in a session's tab and clean up when it exits
 Each tab that bot-sessions opens runs this command.
 
 Usage:
-  bot-sessions session [--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH] -- claude|codex ARGS...
+  bot-sessions session [--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH | --resume ID] | --mode draft --prompt-file PATH] -- claude|codex ARGS...
 
 Flags:
       --effort string        the agent's effort, which the session's record keeps
@@ -14,6 +14,7 @@ Flags:
       --model string         the agent's model, which the session's record keeps
       --prompt-file string   the file that holds the first prompt, which draft mode needs
       --replace              end the session recorded in this worktree before the agent starts
+      --resume string        continue the agent's conversation with this ID instead of starting one
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

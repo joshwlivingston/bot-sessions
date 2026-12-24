@@ -169,8 +169,12 @@ type Launch struct {
 	Token string
 	// Mode is the session's mode, or "" for a session without one.
 	Mode string
-	// Argv is the agent's command line, with the first prompt last.
+	// Argv is the agent's command line, with the first prompt last. A
+	// resumed session lacks a first prompt.
 	Argv []string
+	// Resume is the agent's ID for the conversation that the session
+	// continues, or "" for a new conversation.
+	Resume string
 	// Step is the session's step. A session without a mode lacks one.
 	Step session.Step
 	// InPlace reports whether the session runs in a folder that
@@ -204,9 +208,13 @@ type Start struct {
 	// session, or 0. The session's approvals trust it.
 	ServerPID int
 	// Open starts the session's thread in the shared server, and returns
-	// the command line that the wrapper runs in the session's tab, and
-	// leave, which the wrapper calls after that command exits.
-	Open func() (argv []string, leave func(), err error)
+	// the command line that the wrapper runs in the session's tab, the
+	// thread's ID, and leave, which the wrapper calls after that command
+	// exits.
+	Open func() (argv []string, conversation string, leave func(), err error)
+	// Conversation is the agent's ID for the session's conversation, or ""
+	// when Open returns it or the session lacks an issue.
+	Conversation string
 }
 
 // Requirement holds an agent's version command, the oldest version that

@@ -88,7 +88,7 @@ func (e *env) ruleText(dir, call string) (string, error) {
 // command line with --auto always asks, so an agent can't widen its own
 // list. A command line with --skip-check always asks, so an agent can't
 // merge past a failed CI check on its own. The plan drafts of approve and
-// build stay unchecked when the command runs without a prompt. The title and
+// build stay checked when the command runs without a prompt. The title and
 // body of submit come from approval.Describe and stay checked.
 func (e env) approvalTargets(dir string, args []string) (approval.Targets, error) {
 	t, name, flags, err := e.resolveTargets(dir, args)
@@ -122,9 +122,6 @@ func (e env) approvalTargets(dir string, args []string) (approval.Targets, error
 				t.AutoProblem = autoErr.Error()
 			}
 		}
-	}
-	if t.Auto {
-		t.Drafts = nil
 	}
 	return t, nil
 }

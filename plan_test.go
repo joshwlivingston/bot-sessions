@@ -217,16 +217,16 @@ func TestPlanStopsAtUnlabeledIssue(t *testing.T) {
 		prompts string
 	}{
 		{"labeled", []string{"12"}, 0, "", "plan 12"},
-		{"unlabeled", []string{"12", "14"}, 1, "bot-sessions plan: #14 lacks the bot-sessions label; add it with: gh issue edit 14 --repo o/r --add-label bot-sessions\n", ""},
+		{"unlabeled", []string{"12", "14"}, 1, "bot-sessions plan: #14 lacks the bot-sessions label; add it with: bot-sessions ready 14\n", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := testEnv(t, newStartRepo(t))
 			argvs := fakeStart(t, e, "windows")
-			e.fetchUnlabeled = func(_ *env, _, _ string, issues []int) ([]int, string, error) {
+			e.fetchUnlabeled = func(_ *env, _, _ string, issues []int) ([]int, error) {
 				if slices.Contains(issues, 14) {
-					return []int{14}, "o/r", nil
+					return []int{14}, nil
 				}
-				return nil, "o/r", nil
+				return nil, nil
 			}
 			code, _, stderr := runPlanCode(e, tt.args...)
 			if code != tt.code || stderr != tt.stderr {
@@ -241,9 +241,9 @@ func TestPlanStopsAtUnlabeledIssue(t *testing.T) {
 
 func TestDefaultFetchUnlabeled(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct{ host, repo, want string }{
-		{"github.com", "github.com/o/r", "o/r"},
-		{"ghe.example.com", "ghe.example.com/o/r", "ghe.example.com/o/r"},
+	for _, tt := range []struct{ host, repo string }{
+		{"github.com", "github.com/o/r"},
+		{"ghe.example.com", "ghe.example.com/o/r"},
 	} {
 		e := testEnv(t, t.TempDir())
 		e.ghRepo = func(*env, string, string) (string, string, error) { return tt.host, tt.repo, nil }
@@ -254,9 +254,9 @@ func TestDefaultFetchUnlabeled(t *testing.T) {
 			ghcopy.Item{Number: 4, State: "CLOSED"},
 			ghcopy.Item{Number: 5, IsPR: true, State: "OPEN"},
 		)
-		unlabeled, repo, err := defaultFetchUnlabeled(e, "", "", []int{1, 2, 3, 4, 5})
-		if err != nil || !slices.Equal(unlabeled, []int{3}) || repo != tt.want {
-			t.Errorf("defaultFetchUnlabeled = %v, %q, %v, want [3], %s and no error", unlabeled, repo, err, tt.want)
+		unlabeled, err := defaultFetchUnlabeled(e, "", "", []int{1, 2, 3, 4, 5})
+		if err != nil || !slices.Equal(unlabeled, []int{3}) {
+			t.Errorf("%s: defaultFetchUnlabeled = %v, %v, want [3] and no error", tt.host, unlabeled, err)
 		}
 	}
 }

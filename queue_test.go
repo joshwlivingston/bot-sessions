@@ -67,7 +67,7 @@ func logPath(t *testing.T, e *env) string {
 // Each started poller gets process id 4321.
 func fakePoller(e *env) *int {
 	var starts int
-	e.startPoller = func(*env, string) (int, time.Time, error) {
+	e.startPoller = func(*env, string, bool) (int, time.Time, error) {
 		starts++
 		return 4321, time.Now(), nil
 	}
@@ -321,7 +321,7 @@ func TestQueueSavesIntervalBeforeStartingPoller(t *testing.T) {
 	for _, args := range [][]string{{"40", "--interval", "2m"}, {"--all", "--yes", "--interval", "2m"}} {
 		e := newQueueEnv(t)
 		var saved []string
-		e.startPoller = func(e *env, _ string) (int, time.Time, error) {
+		e.startPoller = func(e *env, _ string, _ bool) (int, time.Time, error) {
 			// startPoller runs under the records' lock, so it reads the file
 			// directly.
 			dir, err := e.sessionsDir(e)
@@ -499,7 +499,7 @@ func TestQueueStartsOnePoller(t *testing.T) {
 func TestQueueStartFailureKeepsIssues(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)
-	e.startPoller = func(*env, string) (int, time.Time, error) { return 0, time.Time{}, errors.New("boom") }
+	e.startPoller = func(*env, string, bool) (int, time.Time, error) { return 0, time.Time{}, errors.New("boom") }
 	code, _, stderr := runQueueCode(e, "40")
 	if want := "bot-sessions queue: can't start the poller: boom\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -703,6 +703,79 @@ func TestPollExitsWhenAnotherPollerRuns(t *testing.T) {
 	}
 	if len(*ran) != 0 {
 		t.Errorf("commands = %q, want none", *ran)
+	}
+}
+
+func TestPollRestartsForNewerCopy(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	ran := recordCommands(t, e)
+	setQueue(t, e, 61)
+	setPoller(t, e, &pollerState{PID: os.Getpid(), Started: time.Now(), Checked: time.Now(), Interval: "1m0s"})
+	var starts []bool
+	e.startPoller = func(_ *env, _ string, restarted bool) (int, time.Time, error) {
+		starts = append(starts, restarted)
+		return 4321, time.Now(), nil
+	}
+	ne := raiseCopyVersion(t, e)
+	code, stdout, stderr := runPoll(t, e, 5)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	for _, want := range []string{
+		fmt.Sprintf(" the local copy has schema version 99, and this bot-sessions has schema version %d; starting the installed bot-sessions in its place\n", ne.Binary),
+		" started the poller as process 4321; this poller exits\n",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout = %q, want it to hold %q", stdout, want)
+		}
+	}
+	if !slices.Equal(starts, []bool{true}) {
+		t.Errorf("starts = %v, want one restarted start", starts)
+	}
+	if len(*ran) != 0 {
+		t.Errorf("commands = %q, want none", *ran)
+	}
+	q := loadQueue(t, e)
+	if !slices.Equal(q.Issues, []int{61}) || q.Poller == nil || q.Poller.PID != 4321 || q.Poller.Interval != "1m0s" {
+		t.Errorf("queue = %+v, want issue 61 and process 4321 as the poller", q)
+	}
+}
+
+func TestRestartedPollRestartsForLaterNewerCopy(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	e.restarted = true
+	recordCommands(t, e)
+	starts := fakePoller(e)
+	setQueue(t, e, 40)
+	setPoller(t, e, &pollerState{PID: os.Getpid(), Started: time.Now(), Checked: time.Now()})
+	e.sleep = func(context.Context, time.Duration) bool {
+		_ = raiseCopyVersion(t, e)
+		return true
+	}
+	if code, _, stderr := runQueueCode(e, "--poll"); code != 0 || *starts != 1 {
+		t.Errorf("exit code = %d, starts = %d, stderr = %q, want 0 and 1", code, *starts, stderr)
+	}
+}
+
+func TestRestartedPollExitsForNewerCopy(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	e.restarted = true
+	ran := recordCommands(t, e)
+	starts := fakePoller(e)
+	setQueue(t, e, 61)
+	ne := raiseCopyVersion(t, e)
+	code, _, stderr := runPoll(t, e, 5)
+	if want := " bot-sessions queue: " + ne.Error() + "\n"; code != 1 || !strings.HasSuffix(stderr, want) {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if *starts != 0 || len(*ran) != 0 {
+		t.Errorf("starts = %d, commands = %q, want none", *starts, *ran)
+	}
+	if q := loadQueue(t, e); !slices.Equal(q.Issues, []int{61}) || q.Poller == nil || q.Poller.PID != os.Getpid() {
+		t.Errorf("queue = %+v, want issue 61 and this process as the poller", q)
 	}
 }
 
