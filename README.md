@@ -115,7 +115,6 @@ Each session runs in tmux. On Windows, install [psmux](https://github.com/psmux/
 | Claude Code | 2.1.332 | [Setup page](https://code.claude.com/docs/en/setup) | `bot-sessions setup` |
 | Codex CLI | 0.176.0 | [CLI page](https://developers.openai.com/codex/cli/) | `bot-sessions setup --agent codex` |
 
-
 ## Get started
 ```sh
 bot-sessions setup
