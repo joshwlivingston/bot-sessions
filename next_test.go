@@ -39,9 +39,10 @@ type fakeRunner struct {
 	file func() (string, error)
 	// killWait is how long End waits for a process to end.
 	killWait func() time.Duration
-	// listErr, when set, is the error of every List.
-	listErr error
-	mu      sync.Mutex
+	// listErr, when set, is the error of every List, and attachErr of
+	// every Attach.
+	listErr, attachErr error
+	mu                 sync.Mutex
 	// calls records the Interrupt, Kill and Attach calls, such as
 	// "kill app#12".
 	calls []string
@@ -222,7 +223,7 @@ func (f *fakeRunner) Kill(name string) error {
 
 func (f *fakeRunner) Attach(name string) error {
 	f.record("attach " + name)
-	return nil
+	return f.attachErr
 }
 
 func (f *fakeRunner) record(call string) {
