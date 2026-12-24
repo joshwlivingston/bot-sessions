@@ -380,6 +380,14 @@ func (e *env) refreshLoop(stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "the background refresh started as process %d\n", pid)
 	for {
+		// A newer bot-sessions's rebuild clears the meta row too, so the
+		// version comes first.
+		if err := db.CheckVersion(); errors.As(err, &ne) {
+			closeDB()
+			return e.restartRefresher(ne, release, stdout, stderr)
+		} else if err != nil {
+			return fail(err)
+		}
 		m, err := db.Meta()
 		if err != nil {
 			return fail(err)
@@ -387,12 +395,6 @@ func (e *env) refreshLoop(stdout, stderr io.Writer) int {
 		if m.PID != pid {
 			fmt.Fprintln(stdout, "the background refresh was stopped; this one exits")
 			return 0
-		}
-		if err := db.CheckVersion(); errors.As(err, &ne) {
-			closeDB()
-			return e.restartRefresher(ne, release, stdout, stderr)
-		} else if err != nil {
-			return fail(err)
 		}
 		if err := e.refresher(db).Pass(context.Background()); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions refresh: %v\n", err)

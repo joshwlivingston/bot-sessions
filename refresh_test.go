@@ -299,10 +299,14 @@ func TestRefreshLoopRestartsForNewerCopy(t *testing.T) {
 		starts = append(starts, restarted)
 		return 4321, time.Now(), nil
 	}
+	db := openTestCopy(t, e)
 	var ne *ghcopy.NewerError
-	// The copy turns newer while the loop waits, as a newer bot-sessions
-	// leaves it.
+	// The copy turns newer while the loop waits, as a newer bot-sessions's
+	// rebuild leaves it, without the refresh's record.
 	e.sleep = func(context.Context, time.Duration) bool {
+		if err := db.ClearRefresher(os.Getpid()); err != nil {
+			t.Fatal(err)
+		}
 		ne = raiseCopyVersion(t, e)
 		return true
 	}
