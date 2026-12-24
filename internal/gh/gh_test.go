@@ -319,7 +319,6 @@ func TestItemViewFields(t *testing.T) {
 		`"author":{"login":"ann"},"url":"https://github.com/o/r/pull/7","createdAt":"2026-01-02T00:00:00Z","updatedAt":"2026-01-03T00:00:00Z",` +
 		`"milestone":{"title":"v1"},"labels":{"nodes":[{"name":"zeta"},{"name":"Alpha"}]},` +
 		`"assignees":{"nodes":[{"login":"bob"},{"login":"cy"}]},` +
-		`"projectItems":{"nodes":[{"project":{"title":"Board"},"status":{"name":"Doing"}},{"project":{"title":"Plain"},"status":null}]},` +
 		`"comments":{"totalCount":120,"nodes":[]},` +
 		`"isDraft":true,"additions":10,"deletions":3,"autoMergeRequest":{"mergeMethod":"SQUASH","enabledBy":{"login":"ann"}},` +
 		`"reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"User","login":"dee"}},{"requestedReviewer":{"__typename":"Team","organization":{"login":"o"},"slug":"core"}},{"requestedReviewer":null}]},` +
@@ -336,7 +335,6 @@ func TestItemViewFields(t *testing.T) {
 	want := Item{Number: 7, IsPR: true, State: "OPEN", Author: "ann", URL: "https://github.com/o/r/pull/7",
 		CreatedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), UpdatedAt: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC),
 		Milestone: "v1", Labels: []string{"zeta", "Alpha"}, Assignees: []string{"bob", "cy"},
-		Projects:     []Project{{Title: "Board", Status: "Doing"}, {Title: "Plain"}},
 		CommentCount: 120, IsDraft: true, Additions: 10, Deletions: 3,
 		AutoMerge:      &AutoMerge{EnabledBy: "ann", Method: "SQUASH"},
 		ReviewRequests: []string{"dee", "o/core"},

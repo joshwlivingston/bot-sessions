@@ -49,8 +49,6 @@ type Item struct {
 	// CommentCount counts every comment, and can pass len(Comments).
 	CommentCount int
 	Assignees    []string
-	// Projects lists each project that holds the item, with its status.
-	Projects []Project
 	// The fields below are a pull request's.
 	IsDraft   bool
 	Additions int
@@ -62,12 +60,6 @@ type Item struct {
 	ReviewRequests []string
 	// Reviews lists the pull request's reviews, oldest first.
 	Reviews []Review
-}
-
-// Project is a project that holds an item, with the item's status there.
-type Project struct {
-	Title  string `json:"title"`
-	Status string `json:"status"`
 }
 
 // AutoMerge is a pull request's auto-merge request.
@@ -102,11 +94,12 @@ func Ref(repo string, number int, state string) IssueRef {
 
 // itemCommon are the fields that issues and pull requests share, with the
 // fields that gh issue view and gh pr view print. Labels come in the order
-// that gh's own query reads them.
+// that gh's own query reads them. Projects stay out: reading them needs the
+// read:project scope, and a move on a project board leaves the issue's
+// feeds quiet, so the copy could never keep them current.
 const itemCommon = `number fullDatabaseId state title body lastEditedAt author { login } url createdAt updatedAt milestone { title }
 labels(first: 100) { nodes { name } }
 assignees(first: 100) { nodes { login } }
-projectItems(first: 100) { nodes { project { title } status: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }
 comments(last: 100) { totalCount nodes { author { login } body url createdAt lastEditedAt } }`
 
 // issueFields read an Item from an issue.
@@ -173,16 +166,6 @@ type itemNode struct {
 			Login string `json:"login"`
 		} `json:"nodes"`
 	} `json:"assignees"`
-	ProjectItems struct {
-		Nodes []struct {
-			Project struct {
-				Title string `json:"title"`
-			} `json:"project"`
-			Status *struct {
-				Name string `json:"name"`
-			} `json:"status"`
-		} `json:"nodes"`
-	} `json:"projectItems"`
 	Comments struct {
 		TotalCount int `json:"totalCount"`
 		Nodes      []struct {
@@ -285,13 +268,6 @@ func (n itemNode) item(repo string) Item {
 	}
 	for _, a := range n.Assignees.Nodes {
 		it.Assignees = append(it.Assignees, a.Login)
-	}
-	for _, p := range n.ProjectItems.Nodes {
-		pr := Project{Title: p.Project.Title}
-		if p.Status != nil {
-			pr.Status = p.Status.Name
-		}
-		it.Projects = append(it.Projects, pr)
 	}
 	for _, c := range n.Comments.Nodes {
 		ic := ItemComment{Body: c.Body, URL: c.URL, CreatedAt: c.CreatedAt, LastEditedAt: c.LastEditedAt}

@@ -235,7 +235,7 @@ func TestItemKeepsViewFields(t *testing.T) {
 	d := openTest(t)
 	want := Item{Number: 7, IsPR: true, State: "OPEN", Title: "view", Author: "ann", URL: "https://github.com/o/app/pull/7",
 		CreatedAt: *at(1), UpdatedAt: *at(2), Milestone: "v1", Labels: []string{"zeta", "Alpha"}, Assignees: []string{"bob"},
-		Projects: []gh.Project{{Title: "Board", Status: "Doing"}}, CommentCount: 120, IsDraft: true, Additions: 10, Deletions: 3,
+		CommentCount: 120, IsDraft: true, Additions: 10, Deletions: 3,
 		AutoMerge: &gh.AutoMerge{EnabledBy: "ann", Method: "SQUASH"}, ReviewRequests: []string{"dee", "o/core"},
 		Reviews: []gh.Review{{Author: "eve", State: "APPROVED"}},
 		Head: gh.Head{Branch: "b", Checks: []gh.Check{

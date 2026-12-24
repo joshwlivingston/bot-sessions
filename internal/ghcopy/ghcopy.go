@@ -419,12 +419,12 @@ func saveItem(tx *sql.Tx, r Repo, it Item) error {
 	if _, err := tx.Exec("DELETE FROM gone WHERE host = ? AND repo = ? AND number = ?", r.Host, r.Name, it.Number); err != nil {
 		return err
 	}
-	var labels, assignees, projects, autoMerge, requests, reviews string
+	var labels, assignees, autoMerge, requests, reviews string
 	var err error
 	for _, f := range []struct {
 		to *string
 		v  any
-	}{{&labels, it.Labels}, {&assignees, it.Assignees}, {&projects, it.Projects}, {&requests, it.ReviewRequests}, {&reviews, it.Reviews}} {
+	}{{&labels, it.Labels}, {&assignees, it.Assignees}, {&requests, it.ReviewRequests}, {&reviews, it.Reviews}} {
 		if *f.to, err = marshalList(f.v); err != nil {
 			return err
 		}
@@ -438,11 +438,11 @@ func saveItem(tx *sql.Tx, r Repo, it Item) error {
 	}
 	h := it.Head
 	if _, err := tx.Exec(`INSERT INTO items (host, repo, number, id, is_pr, state, title, body, labels, last_edited, timeline_updated, head_ref, head_repo, head_sha, base, mergeable,
-		author, url, created, updated, milestone, comment_count, assignees, projects, is_draft, additions, deletions, auto_merge, review_requests, reviews)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		author, url, created, updated, milestone, comment_count, assignees, is_draft, additions, deletions, auto_merge, review_requests, reviews)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.Host, r.Name, it.Number, it.ID, it.IsPR, it.State, it.Title, it.Body, labels, formatTime(it.LastEditedAt), formatTime(it.TimelineUpdatedAt),
 		h.Branch, h.Repo, h.SHA, h.Base, h.Mergeable,
-		it.Author, it.URL, formatTime(&it.CreatedAt), formatTime(&it.UpdatedAt), it.Milestone, it.CommentCount, assignees, projects,
+		it.Author, it.URL, formatTime(&it.CreatedAt), formatTime(&it.UpdatedAt), it.Milestone, it.CommentCount, assignees,
 		it.IsDraft, it.Additions, it.Deletions, autoMerge, requests, reviews); err != nil {
 		return err
 	}

@@ -63,24 +63,11 @@ func viewIssue(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) bool {
 	fmt.Fprintf(w, "labels:\t%s\n", strings.Join(ghcopy.SortedLabels(it.Labels), ", "))
 	fmt.Fprintf(w, "comments:\t%d\n", it.CommentCount)
 	fmt.Fprintf(w, "assignees:\t%s\n", strings.Join(it.Assignees, ", "))
-	fmt.Fprintf(w, "projects:\t%s\n", projectList(it.Projects))
+	// itemCommon says why the copy leaves projects out.
+	fmt.Fprintln(w, "projects:\t")
 	fmt.Fprintf(w, "milestone:\t%s\n", it.Milestone)
 	fmt.Fprintf(w, "number:\t%d\n", it.Number)
 	fmt.Fprintln(w, "--")
 	fmt.Fprintln(w, it.Body)
 	return true
-}
-
-// projectList names each project with the item's status there, as gh's
-// issueProjectList does.
-func projectList(projects []gh.Project) string {
-	var names []string
-	for _, p := range projects {
-		status := p.Status
-		if status == "" {
-			status = "No Status"
-		}
-		names = append(names, fmt.Sprintf("%s (%s)", p.Title, status))
-	}
-	return strings.Join(names, ", ")
 }

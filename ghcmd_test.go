@@ -209,8 +209,7 @@ func fillViewCopy(t *testing.T, e *env) {
 	t.Helper()
 	fillCopy(t, e, infoRepo,
 		ghcopy.Item{Number: 9, State: "OPEN", Title: "Nine", Body: "Body of nine.", Author: "ann", URL: "https://github.com/o/r/issues/9",
-			Labels: []string{"feat", "Bot-sessions"}, Assignees: []string{"bob", "cy"}, Milestone: "v1", CommentCount: 2,
-			Projects: []gh.Project{{Title: "Board", Status: "Doing"}, {Title: "Plain"}}},
+			Labels: []string{"feat", "Bot-sessions"}, Assignees: []string{"bob", "cy"}, Milestone: "v1", CommentCount: 2},
 		ghcopy.Item{Number: 30, IsPR: true, State: "OPEN", Title: "Fix nine", Body: "Closes #9.", Author: "ann", URL: "https://github.com/o/r/pull/30",
 			Head: gh.Head{Branch: "feat/nine", Repo: "o/r", Base: "main"}},
 	)

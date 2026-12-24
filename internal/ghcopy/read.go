@@ -64,13 +64,13 @@ func (s snap) need(r Repo) error {
 }
 
 func (s snap) item(r Repo, n int) (it Item, ok bool, err error) {
-	var labels, lastEdited, timeline, created, updated, assignees, projects, autoMerge, requests, reviews string
+	var labels, lastEdited, timeline, created, updated, assignees, autoMerge, requests, reviews string
 	h := &it.Head
 	err = s.tx.QueryRow(`SELECT id, is_pr, state, title, body, labels, last_edited, timeline_updated, head_ref, head_repo, head_sha, base, mergeable,
-		author, url, created, updated, milestone, comment_count, assignees, projects, is_draft, additions, deletions, auto_merge, review_requests, reviews
+		author, url, created, updated, milestone, comment_count, assignees, is_draft, additions, deletions, auto_merge, review_requests, reviews
 		FROM items WHERE host = ? AND repo = ? AND number = ?`, r.Host, r.Name, n).
 		Scan(&it.ID, &it.IsPR, &it.State, &it.Title, &it.Body, &labels, &lastEdited, &timeline, &h.Branch, &h.Repo, &h.SHA, &h.Base, &h.Mergeable,
-			&it.Author, &it.URL, &created, &updated, &it.Milestone, &it.CommentCount, &assignees, &projects, &it.IsDraft, &it.Additions, &it.Deletions, &autoMerge, &requests, &reviews)
+			&it.Author, &it.URL, &created, &updated, &it.Milestone, &it.CommentCount, &assignees, &it.IsDraft, &it.Additions, &it.Deletions, &autoMerge, &requests, &reviews)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Item{}, false, nil
 	}
@@ -84,7 +84,7 @@ func (s snap) item(r Repo, n int) (it Item, ok bool, err error) {
 	for _, f := range []struct {
 		from string
 		to   any
-	}{{assignees, &it.Assignees}, {projects, &it.Projects}, {requests, &it.ReviewRequests}, {reviews, &it.Reviews}} {
+	}{{assignees, &it.Assignees}, {requests, &it.ReviewRequests}, {reviews, &it.Reviews}} {
 		if err := unmarshalList(f.from, f.to); err != nil {
 			return Item{}, false, err
 		}
