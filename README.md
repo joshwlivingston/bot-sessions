@@ -94,6 +94,23 @@ flowchart TD
 
 ```
 
+## Quickstart
+
+### Create a new issue
+```sh
+bot-sessions draft "bot-sessions status lists a merged PR under Reviewing"
+```
+
+### Work on an issue
+```sh
+bot-sessions N
+```
+
+### View open issues
+```sh
+bot-sessions status
+```
+
 ## Install
 
 Linux or macOS:
@@ -114,20 +131,3 @@ Each session runs in tmux. On Windows, install [psmux](https://github.com/psmux/
 |---|---|---|---|
 | Claude Code | 2.1.332 | [Setup page](https://code.claude.com/docs/en/setup) | `bot-sessions setup` |
 | Codex CLI | 0.176.0 | [CLI page](https://developers.openai.com/codex/cli/) | `bot-sessions setup --agent codex` |
-
-## Quickstart
-
-### Create a new issue
-```sh
-bot-sessions draft "bot-sessions status lists a merged PR under Reviewing"
-```
-
-### Work on an issue
-```sh
-bot-sessions N
-```
-
-### View open issues
-```sh
-bot-sessions status
-```

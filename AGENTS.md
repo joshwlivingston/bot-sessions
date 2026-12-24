@@ -38,7 +38,7 @@ Commands live in `package main`. Code that wraps one external program or forms i
 
 ### README
 
-The README shows the workflow as a Mermaid diagram before the Install section. After Install and Supported agents, the README has a Quickstart section and no other sections. Quickstart has one command section each for `bot-sessions draft`, `bot-sessions N` and `bot-sessions status`, in that order. Each command section has its own heading and one code block with its command, and leaves out prose. The Supported agents table names `bot-sessions setup`. Flags and command details stay in `bot-sessions <command> -h`. README.md has at most 70 lines, leaving out the Mermaid block with its fences and the Supported agents table.
+The README shows the workflow as a Mermaid diagram, followed by the Quickstart, Install and Supported agents sections, in that order, and no other sections. Quickstart has one command section each for `bot-sessions draft`, `bot-sessions N` and `bot-sessions status`, in that order. Each command section has its own heading and one code block with its command, and leaves out prose. The Supported agents table names `bot-sessions setup`. Flags and command details stay in `bot-sessions <command> -h`. README.md has at most 70 lines, leaving out the Mermaid block with its fences and the Supported agents table.
 
 ### Cutting a release
 
