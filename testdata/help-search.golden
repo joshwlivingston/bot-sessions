@@ -1,0 +1,18 @@
+list issues or pull requests that match keywords, from the local copy of GitHub
+
+search lists this repository's issues, or its pull requests with --prs, newest first. Each KEYWORD must appear, ignoring case, in an item's title, body or one of its comments. Without KEYWORD, search lists every item in the state.
+
+Each issue gets one line with its number, state and title, and then a line each for its parent, its blockers and its sub-issues, with their states. Each pull request gets one line with its number, state and title, and then a line for the issues that it closes.
+
+search reads only the local copy of GitHub and the files in the clone, and starts no other program. The background refresh reads GitHub. search exits 2 on a usage error.
+
+Usage:
+  bot-sessions search [--state open|closed|all] [--prs] [KEYWORD...]
+
+Flags:
+  -h, --help           help for search
+      --prs            list pull requests instead of issues
+  -s, --state string   list items in this state: open, closed or all (default "all")
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

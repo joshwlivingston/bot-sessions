@@ -1,0 +1,20 @@
+print an issue or a pull request from the local copy of GitHub
+
+N is an issue or pull request number in this repository.
+
+For an issue, info prints its title, state, numeric id, labels, parent, blockers and sub-issues with their states, its body, and its comments. For a pull request, info prints its title, state, numeric id, labels, head branch and commit, base branch, whether it merges without conflicts, the issues that it closes with their states, its body, its comments, each CI check on its head, and a line that says whether CI on the head passed, failed, is running, or has no checks.
+
+--watch waits until the head has at least one check and none is running. info then exits 0 when CI passed, and 1 when a check failed or on Ctrl+C.
+
+info reads only the local copy of GitHub and the files in the clone, and starts no other program. The background refresh reads GitHub. info exits 2 on a usage error, and 1 when the local copy lacks N.
+
+Usage:
+  bot-sessions info [--log-failed] [--watch] N
+
+Flags:
+  -h, --help         help for info
+      --log-failed   for a pull request, also print the saved log of each failed CI run on its head
+  -w, --watch        for a pull request, wait until CI on its head has finished, then print it
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

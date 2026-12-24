@@ -66,9 +66,9 @@ func (s snap) need(r Repo) error {
 func (s snap) item(r Repo, n int) (it Item, ok bool, err error) {
 	var labels, lastEdited, timeline string
 	h := &it.Head
-	err = s.tx.QueryRow(`SELECT is_pr, state, title, body, labels, last_edited, timeline_updated, head_ref, head_repo, head_sha, base, mergeable
+	err = s.tx.QueryRow(`SELECT id, is_pr, state, title, body, labels, last_edited, timeline_updated, head_ref, head_repo, head_sha, base, mergeable
 		FROM items WHERE host = ? AND repo = ? AND number = ?`, r.Host, r.Name, n).
-		Scan(&it.IsPR, &it.State, &it.Title, &it.Body, &labels, &lastEdited, &timeline, &h.Branch, &h.Repo, &h.SHA, &h.Base, &h.Mergeable)
+		Scan(&it.ID, &it.IsPR, &it.State, &it.Title, &it.Body, &labels, &lastEdited, &timeline, &h.Branch, &h.Repo, &h.SHA, &h.Base, &h.Mergeable)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Item{}, false, nil
 	}
@@ -744,4 +744,52 @@ func (d *DB) Missing(r Repo, numbers []int) ([]int, error) {
 // and that the copy lacks.
 func (d *DB) Unread(r Repo) ([]int, error) {
 	return view(d, func(s snap) ([]int, error) { return s.unread(r) })
+}
+
+// likeEscape escapes LIKE's wildcards in s, for a pattern with ESCAPE '\'.
+var likeEscape = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func (s snap) search(r Repo, keywords []string, state string, prs bool) ([]Item, error) {
+	if err := s.need(r); err != nil {
+		return nil, err
+	}
+	query := "SELECT number FROM items WHERE host = ? AND repo = ? AND is_pr = ?"
+	args := []any{r.Host, r.Name, prs}
+	switch state {
+	case "open":
+		query += " AND state = 'OPEN'"
+	case "closed":
+		query += " AND state <> 'OPEN'"
+	}
+	for _, k := range keywords {
+		query += ` AND (title LIKE ? ESCAPE '\' OR body LIKE ? ESCAPE '\' OR EXISTS (SELECT 1 FROM comments c
+			WHERE c.host = items.host AND c.repo = items.repo AND c.number = items.number AND c.body LIKE ? ESCAPE '\'))`
+		pattern := "%" + likeEscape.Replace(k) + "%"
+		args = append(args, pattern, pattern, pattern)
+	}
+	rows, err := s.tx.Query(query+" ORDER BY number DESC", args...)
+	if err != nil {
+		return nil, err
+	}
+	var numbers []int
+	for rows.Next() {
+		var n int
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		numbers = append(numbers, n)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return s.items(r, numbers)
+}
+
+// Search lists r's issues, or its pull requests with prs, newest first, in
+// state: open, closed or all. Each keyword appears, ignoring case, in the
+// title, the body or a comment of each item listed.
+func (d *DB) Search(r Repo, keywords []string, state string, prs bool) ([]Item, error) {
+	return view(d, func(s snap) ([]Item, error) { return s.search(r, keywords, state, prs) })
 }

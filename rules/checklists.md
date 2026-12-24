@@ -2,17 +2,17 @@
 
 When choosing the next issue, check every place GitHub records dependencies, and the issue text:
 
-- Check blockers. To list open issues with their counts, run `gh api --paginate "repos/{upstreamRepo}/issues?state=open&per_page=100" --jq '.[] | select(.pull_request|not) | "#\(.number) blocked by \(.issue_dependencies_summary.blocked_by), blocking \(.issue_dependencies_summary.blocking), sub-issues \(.sub_issues_summary.total)"'`. To list one issue's blockers, run `gh api "repos/{upstreamRepo}/issues/<n>/dependencies/blocked_by" --jq 'map("#\(.number) \(.state)")'`.
-- Check the parent with `gh api "repos/{upstreamRepo}/issues/<n>/parent" --jq '"#\(.number) \(.state)"'`, where a 404 means the issue lacks one. Check sub-issues with `gh api "repos/{upstreamRepo}/issues/<n>/sub_issues" --jq 'map("#\(.number) \(.state)")'`. Pick an open sub-issue instead of the parent.
-- Read every open issue's body and comments, beyond the titles. Look for "Depends on", issues named in questions or criteria, and work another issue would redo. A dependency found only in text is a missing blocker. Propose adding it.
-- List open pull requests with `gh pr list --state open --limit 1000 --json number,title,closingIssuesReferences --jq '.[] | "#\(.number) \(.title) closes \(.closingIssuesReferences|map("#\(.number)")|join(" "))"'`. Read each body (`gh pr view <n>`) for issues it names without closing.
+- Check blockers. To list open issues with their parents, blockers and sub-issues and their states, run `bot-sessions search --state open`. To read one issue's parent, blockers and sub-issues, run `bot-sessions info <n>`.
+- Check each issue's parent and sub-issues in the output of `bot-sessions search --state open`. An issue without a `Parent:` line lacks a parent. Pick an open sub-issue instead of the parent.
+- Read every open issue's body and comments with `bot-sessions info <n>`, beyond the titles. Look for "Depends on", issues named in questions or criteria, and work another issue would redo. A dependency found only in text is a missing blocker. Propose adding it.
+- List open pull requests and the issues that each one closes with `bot-sessions search --state open --prs`. Read each body with `bot-sessions info <n>` for issues it names without closing.
 - Run `bot-sessions status`. An issue it lists under Planning, Building, Reviewing or Ready to review is already in progress, by a running session or an open PR.
 
 Skip an issue with an open blocker or an open dependency, or one that `bot-sessions status` lists as in progress. Check the parent's blockers too. When recommending an issue, name each dependency found, or say that the issue is free of dependencies.
 
 Before presenting an issue, incidental ones included:
 
-1. A search with `gh issue list --repo {upstreamRepo} --state all --search "<keywords>"` finds every open and closed issue that covers the work. The message that shows the draft names each match, or says that none was found.
+1. A search with `bot-sessions search <keywords>` finds every open and closed issue that covers the work. The message that shows the draft names each match, or says that none was found.
 2. The open issues have been checked for a parent and for blockers, as [Choosing the next issue](#checklists) describes. The draft names each one found, or says that the issue lacks them.
 3. The body has the headings `## Problem`, `## Desired outcome` and `## Acceptance criteria`, in that order, and follows [Issues](#issues).
 4. Every sentence follows [Writing style](#writing-style) and [What a person reads](#what-a-person-reads).

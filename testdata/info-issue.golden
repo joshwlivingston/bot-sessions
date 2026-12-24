@@ -1,0 +1,18 @@
+#9 Nine
+State: OPEN
+ID: 1009
+Labels: bot-sessions, feat
+Parent: #2 OPEN
+Blocked by:
+  #3 CLOSED
+  o/lib#4 OPEN
+Sub-issues:
+  #5 OPEN
+
+Body of nine.
+
+--- ann commented at 2026-01-02 03:04 UTC
+First.
+
+--- ghost commented at 2026-01-02 04:00 UTC (edited)
+Second.

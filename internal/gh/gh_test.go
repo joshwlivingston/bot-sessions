@@ -281,7 +281,7 @@ func TestChangeFieldsCountMentions(t *testing.T) {
 
 func TestItemTimelineChanges(t *testing.T) {
 	t.Parallel()
-	out := `{"data":{"repository":{"nameWithOwner":"o/r","n7":{"__typename":"Issue","number":7,"state":"OPEN",` +
+	out := `{"data":{"repository":{"nameWithOwner":"o/r","n7":{"__typename":"Issue","number":7,"fullDatabaseId":"3141592653","state":"OPEN",` +
 		`"timelineItems":{"nodes":[` +
 		`{"__typename":"LabeledEvent","createdAt":"2026-01-05T00:00:00Z","label":{"name":"bug"}},` +
 		`{"__typename":"BlockedByAddedEvent","createdAt":"2026-01-07T00:00:00Z","blockingIssue":{"number":3}},` +
@@ -294,6 +294,9 @@ func TestItemTimelineChanges(t *testing.T) {
 	items, _, err := parseItems([]byte(out), []int{7})
 	if err != nil || len(items) != 1 {
 		t.Fatalf("parseItems = %+v, %v", items, err)
+	}
+	if got := items[0].ID; got != "3141592653" {
+		t.Errorf("ID = %q, want 3141592653", got)
 	}
 	day := func(d int) time.Time { return time.Date(2026, 1, d, 0, 0, 0, 0, time.UTC) }
 	want := []Change{

@@ -58,6 +58,8 @@ Available Commands:
   gh            run gh, and update the local copy with each
                 issue and pull request that a write touched
   help          Help about any command
+  info          print an issue or a pull request from the
+                local copy of GitHub
   issue         file an issue with its labels, blockers and
                 parent
   merge         squash-merge each pull request, or the open
@@ -87,6 +89,8 @@ Available Commands:
                 issue's branch against the issue
   rules         print one topic of the shared rules, filled
                 in for the current repository
+  search        list issues or pull requests that match
+                keywords, from the local copy of GitHub
   sessions      show each session that bot-sessions opened,
                 its issue's state and its process
   setup         open a session that checks this repository

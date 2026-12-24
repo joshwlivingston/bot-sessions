@@ -1,6 +1,7 @@
 package gh
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -202,6 +203,25 @@ func (g GH) RerunRun(dir, repo string, id int64) error {
 		return wrap(args, err)
 	}
 	return nil
+}
+
+// FailedLog reads the log of the failed steps of the workflow run in repo,
+// in the HOST/OWNER/NAME form, on host. It sets GH_HOST and GH_REPO as
+// Query does, because gh run view lacks --hostname.
+func (g GH) FailedLog(ctx context.Context, host, repo string, run string) ([]byte, error) {
+	var env []string
+	if host != "" {
+		env = append(env, "GH_HOST="+host)
+	}
+	if repo != "" {
+		env = append(env, "GH_REPO="+repo)
+	}
+	args := []string{"run", "view", "--log-failed", run}
+	out, err := g.run(ctx, call{env: env}, args...)
+	if err != nil {
+		return nil, wrap(args, err)
+	}
+	return out, nil
 }
 
 // HeadPR is a pull request whose head is a branch, in any state.
