@@ -63,6 +63,8 @@ func (e *env) answerRead(args []string, stdout io.Writer) (code int, ok bool) {
 		ok = listItems(&out, db, r, rd)
 	case "pr checks":
 		code, ok = prChecks(&out, db, r, rd)
+	case "run view":
+		ok = runLog(&out, db, r, rd)
 	}
 	if !ok {
 		return 0, false
@@ -361,4 +363,18 @@ func prChecks(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) (int, bool)
 		return 8, true
 	}
 	return 0, true
+}
+
+// runLog prints the failed steps' log of the run that rd names, as the copy
+// saved it from gh run view --log-failed. Only --log-failed reads a log.
+func runLog(w io.Writer, db *ghcopy.DB, r ghcopy.Repo, rd gh.Read) bool {
+	if _, ok := rd.Flags["--log-failed"]; !ok {
+		return false
+	}
+	log, ok, err := db.Log(r, rd.Arg)
+	if err != nil || !ok {
+		return false
+	}
+	_, err = io.WriteString(w, log.Text)
+	return err == nil
 }

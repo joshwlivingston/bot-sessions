@@ -27,6 +27,7 @@ var (
 	repoFlag  = readFlag{[]string{"--repo", "-R"}, true}
 	stateFlag = readFlag{[]string{"--state", "-s"}, true}
 	limitFlag = readFlag{[]string{"--limit", "-L"}, true}
+	logFailed = readFlag{[]string{"--log-failed"}, false}
 )
 
 // readForms lists each read that the local copy answers, with the flags
@@ -38,6 +39,7 @@ var readForms = map[string]struct {
 	"issue view": {[]readFlag{repoFlag}, true},
 	"pr view":    {[]readFlag{repoFlag}, true},
 	"pr checks":  {[]readFlag{repoFlag}, true},
+	"run view":   {[]readFlag{repoFlag, logFailed}, true},
 	"issue list": {[]readFlag{repoFlag, stateFlag, limitFlag}, false},
 	"pr list":    {[]readFlag{repoFlag, stateFlag, limitFlag}, false},
 }

@@ -386,3 +386,22 @@ func TestGhPRChecksFromCopy(t *testing.T) {
 		assertGhAnswers(t, e, calls, line, line)
 	}
 }
+
+func TestGhRunLogFromCopy(t *testing.T) {
+	t.Parallel()
+	e, _ := viewEnv(t)
+	fillViewCopy(t, e)
+	text := "test\tgo test\tFAIL TestNine\n"
+	if err := openTestCopy(t, e).SaveLog(infoRepo, "77", ghcopy.RunLog{Attempt: "2026-01-02T05:00:00Z", Text: text}); err != nil {
+		t.Fatal(err)
+	}
+	calls := stubGhCommand(e, "from gh", false)
+	code, stdout, stderr := runGhArgs(e, "run view 77 --log-failed")
+	if code != 0 || stdout != text || stderr != "" || len(*calls) != 0 {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, gh got %q, want the saved log without a gh run", code, stdout, stderr, *calls)
+	}
+	for _, line := range []string{"run view 78 --log-failed", "run view 77", "run view 77 --log", "run view 77 --log-failed --job 5"} {
+		*calls = nil
+		assertGhAnswers(t, e, calls, line, line)
+	}
+}
