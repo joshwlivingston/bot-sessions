@@ -86,6 +86,8 @@ Available Commands:
                 session, and close the old session
   restart       open a new session in each issue's worktree
                 and mode, and close the old one
+  resume        continue issue N's latest session and its
+                conversation
   review        open a review session that checks each
                 issue's branch against the issue
   rules         print one topic of the shared rules, filled
