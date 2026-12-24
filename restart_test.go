@@ -352,7 +352,7 @@ func TestRestartHandsOffInsideReadySession(t *testing.T) {
 	t.Setenv(worktreeEnv, wt)
 	e.moveTo(wt)
 	code, stdout, stderr := runRestartCode(e, "--mode", "review", "14")
-	if want := "the build session for #14 closes after this turn when it is ready, and then bot-sessions restart --mode review 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "the build session for #14 closes after this turn when it is ready, and then bot-sessions restart --mode review 14 runs\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {
@@ -483,7 +483,7 @@ func TestRestartRefusesStartingSession(t *testing.T) {
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
 	addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now()})
 	code, _, stderr := runRestartCode(e, "14")
-	want := "bot-sessions restart: #14's session in " + wt + " is still starting; run the command again after its tab opens\n"
+	want := "bot-sessions restart: #14's session in " + wt + " is still starting; run the command again after it starts\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -509,7 +509,7 @@ func TestRestartReplacesFailedSession(t *testing.T) {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
 	code, _, stderr := runRestartCode(e, "14")
-	if want := "bot-sessions restart: #14's session in " + wt + " is still starting; run the command again after its tab opens\n"; code != 1 || stderr != want {
+	if want := "bot-sessions restart: #14's session in " + wt + " is still starting; run the command again after it starts\n"; code != 1 || stderr != want {
 		t.Errorf("second restart: exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 }

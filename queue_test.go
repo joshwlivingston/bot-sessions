@@ -169,7 +169,7 @@ func TestQueueHandsOffInsideFiledDraftSession(t *testing.T) {
 	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}))
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runQueueCode(e, "61")
-	if want := "the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions queue 61 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions queue 61 runs\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if got := queuedIssues(t, e); len(got) != 0 || *starts != 0 {
@@ -208,7 +208,7 @@ func TestQueueAllAsksAtOnceInsideFiledDraftSession(t *testing.T) {
 		t.Errorf("queue = %v, want [40 41 52]", got)
 	}
 	code, stdout, stderr := runQueueCode(e, "--all", "--yes")
-	if want := "the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions queue --all --yes runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions queue --all --yes runs\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("--all --yes: exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 }

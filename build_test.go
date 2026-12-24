@@ -73,7 +73,7 @@ func TestBuildHandsOffInsidePlanSession(t *testing.T) {
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runBuildCode(e, "14")
-	if want := "approved #14\nthe plan session for #14 closes after this turn when it is ready, and then bot-sessions 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "approved #14\nthe plan session for #14 closes after this turn when it is ready, and then bot-sessions 14 runs\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {
@@ -658,7 +658,7 @@ func TestBuildSessionsAllHandsOffBeforeRestarting(t *testing.T) {
 	mustGit(t, worktreeOf(t, e, 16), "checkout", "-q", "-b", "feat/x")
 	t.Setenv(worktreeEnv, worktreeOf(t, e, 14))
 	code, stdout, stderr := runBuildSessions(e, "--all")
-	if want := "the plan session for #14 closes after this turn when it is ready, and then bot-sessions 14 16 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "the plan session for #14 closes after this turn when it is ready, and then bot-sessions 14 16 runs\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {

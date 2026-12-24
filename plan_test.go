@@ -56,7 +56,7 @@ func TestPlanHandsOffInsideFiledDraftSession(t *testing.T) {
 	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}))
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runPlanCode(e, "50")
-	if want := "the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 50 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 50 runs\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {

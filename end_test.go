@@ -77,7 +77,7 @@ func TestEndHandsOffInsideReviewSession(t *testing.T) {
 	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runEndCode(t, e, "12", "14")
-	if want := "the review session for #14 closes after this turn when it is ready, and then bot-sessions end 12 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "the review session for #14 closes after this turn when it is ready, and then bot-sessions end 12 14 runs\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if !wrapper.running() {
@@ -115,7 +115,7 @@ func TestEndHandsOffInsideBuildSessionOfClosedIssue(t *testing.T) {
 	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runEndCode(t, e, "14")
-	if want := "the build session for #14 closes after this turn when it is ready, and then bot-sessions end 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "the build session for #14 closes after this turn when it is ready, and then bot-sessions end 14 runs\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if !wrapper.running() {

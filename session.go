@@ -833,14 +833,14 @@ func (e *env) register(rec session.Session) error {
 	})
 }
 
-// pause keeps the tab open until Enter, so an error stays readable.
+// pause keeps the session open until Enter, so an error stays readable.
 func (e *env) pause(stdout io.Writer) {
-	fmt.Fprint(stdout, "Press Enter to close this tab.")
+	fmt.Fprint(stdout, "Press Enter to close this session.")
 	_, _ = bufio.NewReader(e.stdin).ReadString('\n')
 }
 
 // handOff records this run's command on the session that it runs in, for
-// the session's wrapper to run in its tab after a turn that ends ready, and
+// the session's wrapper to run after a turn that ends ready, and
 // says so on stdout. It reports false, and records nothing, outside a
 // session, when the session's step isn't done, or when the session already
 // has a next command. The command then runs at once. Claude Code passes the
@@ -872,6 +872,6 @@ func (e *env) handOff(stdout io.Writer) (bool, error) {
 	}); err != nil || !recorded {
 		return false, err
 	}
-	fmt.Fprintf(stdout, "the %s session for %s closes after this turn when it is ready, and then %s runs in its tab\n", rec.Mode, rec.Label(), quoteWords(append([]string{"bot-sessions"}, next...)))
+	fmt.Fprintf(stdout, "the %s session for %s closes after this turn when it is ready, and then %s runs\n", rec.Mode, rec.Label(), quoteWords(append([]string{"bot-sessions"}, next...)))
 	return true, nil
 }

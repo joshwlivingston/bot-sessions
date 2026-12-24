@@ -1371,7 +1371,7 @@ func TestSessionRefusesWhenAnotherWrapperRuns(t *testing.T) {
 	if want := fmt.Sprintf("bot-sessions session: #14 already has a plan session in %s (process %d)\n", wt, other.pid); code != 0 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and %q", code, stderr, want)
 	}
-	if want := "Press Enter to close this tab."; stdout != want {
+	if want := "Press Enter to close this session."; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if _, err := os.Stat(copied); !os.IsNotExist(err) {
@@ -2644,9 +2644,9 @@ func TestHandOff(t *testing.T) {
 		{"step unfinished", wt, session.Session{Mode: session.SetupMode, Worktree: wt}, false, nil, ""},
 		{"session without a mode", wt, session.Session{Worktree: wt}, false, nil, ""},
 		{"unfiled draft session", wt, session.Session{Mode: "draft", Worktree: wt}, true, []string{"plan", "51"},
-			"the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 51 runs in its tab\n"},
+			"the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 51 runs\n"},
 		{"filed draft session", wt, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}), true, []string{"plan", "51"},
-			"the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 51 runs in its tab\n"},
+			"the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 51 runs\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setSessionsDir(t, e)
