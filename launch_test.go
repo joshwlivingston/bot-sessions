@@ -1,12 +1,15 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -288,5 +291,29 @@ func TestLaunchStartsNamedSessions(t *testing.T) {
 		if j := slices.Index(argv, "-c"); j < 0 || argv[j+1] != want[i].Options["worktree"] || !slices.Contains(argv, "session") {
 			t.Errorf("command %d = %q, want the wrapper in %s", i, argv, want[i].Options["worktree"])
 		}
+	}
+}
+
+func TestLaunchRemovesTheWorktreeOfASessionThatExited(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	fake := fakeRunnerOf(t, e)
+	e.launchWait = 50 * time.Millisecond
+	// The session's command exits before its wrapper runs, and its
+	// multiplexer session ends with it.
+	fake.run = func(spec runner.Spec) { _ = fake.Kill(spec.Name) }
+	wt := worktreeOf(t, e, 12)
+	code, stdout, stderr := runPlanCode(e, "12")
+	if code != 1 || !strings.Contains(stdout, "removed "+wt+"\n") || !strings.Contains(stderr, "#12's plan session failed to start") {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, the worktree removed and the failure", code, stdout, stderr)
+	}
+	if _, err := os.Stat(wt); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s stays: %v", wt, err)
+	}
+	fake.run = nil
+	e.launchWait = 0
+	if code, _, stderr := runPlanCode(e, "12"); code != 0 {
+		t.Errorf("second plan: exit code = %d, stderr:\n%s", code, stderr)
 	}
 }

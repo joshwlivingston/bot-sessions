@@ -792,8 +792,10 @@ func (e *env) dropOwnRecord(worktree string, pid int) error {
 }
 
 // keepOnExit keeps the wrapper's multiplexer session, with its output,
-// after the wrapper exits, so bot-sessions attach shows why it failed. It
-// reports false when the wrapper runs outside a multiplexer session.
+// after the wrapper exits, so bot-sessions attach shows why it failed. A
+// session without a record ends with the wrapper: it would replace another
+// session, whose record holds the error. It reports false when the wrapper
+// runs outside a multiplexer session, and the wrapper then waits for Enter.
 func (e *env) keepOnExit() bool {
 	r := e.newRunner(e)
 	infos, err := r.List("")
@@ -801,9 +803,13 @@ func (e *env) keepOnExit() bool {
 		return false
 	}
 	for _, info := range infos {
-		if info.PanePID == os.Getpid() && !info.Dead {
-			return r.Set(info.Name, map[string]string{runner.RemainOnExit: "on"}) == nil
+		if info.PanePID != os.Getpid() || info.Dead {
+			continue
 		}
+		if info.Options[runner.RootOption] == "" {
+			return true
+		}
+		return r.Set(info.Name, map[string]string{runner.RemainOnExit: "on"}) == nil
 	}
 	return false
 }

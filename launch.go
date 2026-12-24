@@ -155,9 +155,8 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 			if s.existing {
 				continue
 			}
-			// closeSession says why a worktree stays.
-			if _, cerr := e.closeSession(root, session.Session{Worktree: s.Worktree}, false, false, func(string) bool { return false }, stdout); cerr != nil {
-				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.Worktree, cerr))
+			if rerr := e.removeUnstarted(root, s.Worktree, stdout); rerr != nil {
+				err = errors.Join(err, rerr)
 			}
 		}
 	}()
@@ -233,10 +232,26 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 	finish := func(results []startResult) error {
 		var errs, closeErrs []error
 		var started []int
+		var records []session.Session
+		loaded := false
 		for i, r := range results {
 			errs = append(errs, r.err)
 			if r.started {
 				started = append(started, waiting[i].Issue)
+			}
+			// A session whose command exited before its wrapper ran leaves
+			// no record, and its new worktree would block the next start.
+			if s := waiting[i]; !r.started && !r.failed && !s.existing && !s.replace {
+				if !loaded {
+					records, _ = e.loadSessions()
+					loaded = true
+				}
+				if !slices.ContainsFunc(records, func(rec session.Session) bool { return e.samePath(rec.Worktree, s.Worktree) }) {
+					if rerr := e.removeUnstarted(root, s.Worktree, stdout); rerr != nil {
+						closeErrs = append(closeErrs, rerr)
+					}
+					continue
+				}
 			}
 			// A failed plan, build or review session keeps its worktree
 			// for restart. A failed draft's wrapper moved its message out
@@ -493,6 +508,16 @@ func (e *env) fetchBase(root, remote string) (string, error) {
 	// set-head --auto fails when the remote's HEAD names a missing branch,
 	// so the advice names a branch that exists.
 	return "", fmt.Errorf("%s has neither a default branch nor a main branch; its branches are %s; run: git remote set-head %s <branch>", remote, strings.Join(branches, ", "), remote)
+}
+
+// removeUnstarted removes a worktree that launch created for a session that
+// never got a record. The worktree is new, so it holds no work.
+func (e *env) removeUnstarted(root, worktree string, stdout io.Writer) error {
+	if out, err := e.git.Cmd(root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
+		return fmt.Errorf("git worktree remove %s: %v: %s", worktree, err, strings.TrimSpace(string(out)))
+	}
+	fmt.Fprintf(stdout, "removed %s\n", worktree)
+	return nil
 }
 
 // addWorktree creates the session's worktree, detached at base. Start

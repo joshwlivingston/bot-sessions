@@ -228,15 +228,20 @@ func (e *env) withSessionsLock(read func(dir string) error) error {
 }
 
 // loadSessionsAndQueue returns the records and the queue, as loadSessions
-// and loadQueue do. The queue is read under the lock.
+// and loadQueue do, under one lock.
 func (e *env) loadSessionsAndQueue() (records []session.Session, q queueState, err error) {
-	if records, err = e.loadSessions(); err != nil {
-		return nil, q, err
-	}
+	locked := false
 	err = e.withSessionsLock(func(dir string) error {
+		locked = true
+		if records, err = e.loadSessions(); err != nil {
+			return err
+		}
 		q, err = readQueue(dir)
 		return err
 	})
+	if err == nil && !locked {
+		records, err = e.loadSessions()
+	}
 	return records, q, err
 }
 

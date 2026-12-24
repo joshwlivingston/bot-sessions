@@ -270,4 +270,12 @@ func TestFailedStartKeepsItsSession(t *testing.T) {
 	if control.keepOnExit() {
 		t.Error("keepOnExit = true outside a multiplexer session")
 	}
+	// A wrapper that would replace another session lacks a record.
+	fakeRunnerOf(t, control).add(t, runner.Info{Name: "app#12-2", PanePID: os.Getpid()})
+	if !control.keepOnExit() {
+		t.Error("keepOnExit = false in the wrapper's own session")
+	}
+	if infos := fakeRunnerOf(t, control).all(t); len(infos) != 1 || infos[0].Options[runner.RemainOnExit] != "" {
+		t.Errorf("sessions = %+v, want app#12-2 left to end with its wrapper", infos)
+	}
 }
