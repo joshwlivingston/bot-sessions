@@ -1,6 +1,6 @@
-run Claude Code or Codex CLI in a session's tab and clean up when it exits
+run Claude Code or Codex CLI in a session and clean up when it exits
 
-Each tab that bot-sessions opens runs this command.
+Each session that bot-sessions opens runs this command.
 
 Usage:
   bot-sessions session [--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH] -- claude|codex ARGS...

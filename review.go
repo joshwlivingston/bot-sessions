@@ -45,7 +45,7 @@ const reviewUsage = "usage: " + reviewSynopsis
 const reviewHelp = selectionHelp + " An issue number names the issue and its open pull request, when it has one. A pull request number names the pull request and each issue in this repository that it closes. Each review checks the branch against each issue that its pull request closes and the named issue, and checks the pull request's title and body. The branch needs an open pull request, which bot-sessions submit N opens. A pull request number opens one review session, for an issue that it closes and that N also names, or else for the first issue that it closes. --all names each issue whose recorded build session is ready. An error with one issue leaves the other issues' reviews to open."
 
 // reviewInsideHelp explains review inside the session that it replaces.
-const reviewInsideHelp = "Run inside a build session that it replaces, review opens the other issues' reviews first. It then waits for the session's turn to end, ends the session, and reviews the session's issue in its tab."
+const reviewInsideHelp = "Run inside a build session that it replaces, review opens the other issues' reviews first. It then waits for the session's turn to end, ends the session, and then reviews the session's issue."
 
 // defaultFetchPRHead reads pull request pr's head from the local copy.
 func defaultFetchPRHead(e *env, root, remote string, pr int) (gh.Head, error) {

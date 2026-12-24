@@ -58,10 +58,10 @@ func addNextFlags(root *cobra.Command, e *env) {
 	addAutoFlag(root, e, issueAutoHelp)
 }
 
-const nextHelp = selectionArgsHelp + " " + prClosesHelp + ` N may also be a draft session's label, such as draft-1. A hand-off command is the command that a session records to run in its tab after its turn ends. For each issue, bot-sessions N uses the first rule that matches:
+const nextHelp = selectionArgsHelp + " " + prClosesHelp + ` N may also be a draft session's label, such as draft-1. A hand-off command is the command that a session records to run after its turn ends. For each issue, bot-sessions N uses the first rule that matches:
 
-  1. A session of the issue has a hand-off command, and its tab has stopped: it runs the hand-off command.
-  2. A session of the issue has a hand-off command, and its tab still runs: it prints that the session hands off to that command after its turn.
+  1. A session of the issue has a hand-off command, and the session has stopped: it runs the hand-off command.
+  2. A session of the issue has a hand-off command, and the session still runs: it prints that the session hands off to that command after its turn.
   3. The issue is closed and has recorded sessions: it runs bot-sessions end N.
   4. The issue is closed: it prints that the issue is done.
   5. One open pull request closes the issue, and its branch reviews are done and closed: it runs bot-sessions merge N.

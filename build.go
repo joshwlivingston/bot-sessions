@@ -40,7 +40,7 @@ func newBuildCmd(e *env) *cobra.Command {
 
 const buildSynopsis = "bot-sessions build (--all | N...)"
 
-const buildHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. build runs bot-sessions approve on the named issues, then opens a build session for each issue that approve accepted. approve refuses a draft that differs from the rendering of plans/N.json, and build refuses a saved plans/N.md that differs from it. Run inside the plan session that it replaces, build approves the plan, waits for the session's turn to end, ends the session, and then runs bot-sessions N in the session's tab. For an issue without a recorded session, build opens a build session when plans/N.md is saved after the issue's last change."
+const buildHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. build runs bot-sessions approve on the named issues, then opens a build session for each issue that approve accepted. approve refuses a draft that differs from the rendering of plans/N.json, and build refuses a saved plans/N.md that differs from it. Run inside the plan session that it replaces, build approves the plan, waits for the session's turn to end, ends the session, and then runs bot-sessions N. For an issue without a recorded session, build opens a build session when plans/N.md is saved after the issue's last change."
 
 const buildUsage = "usage: " + buildSynopsis
 

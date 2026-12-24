@@ -27,11 +27,11 @@ import (
 
 func newSessionCmd(e *env) *cobra.Command {
 	opts := opening{Session: &session.Session{}}
-	const summary = "run Claude Code or Codex CLI in a session's tab and clean up when it exits"
+	const summary = "run Claude Code or Codex CLI in a session and clean up when it exits"
 	cmd := &cobra.Command{
 		Use:    strings.TrimPrefix(sessionSynopsis, "bot-sessions "),
 		Short:  summary,
-		Long:   summary + "\n\nEach tab that bot-sessions opens runs this command.",
+		Long:   summary + "\n\nEach session that bot-sessions opens runs this command.",
 		Hidden: true,
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runSession(opts, args, stdout, stderr)
