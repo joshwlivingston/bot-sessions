@@ -2753,28 +2753,35 @@ func TestSessionClosesInsideItsMultiplexerSession(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			pane := func() string {
+				out, err := exec.Command("tmux", "capture-pane", "-p", "-J", "-t", "="+spec.Name).CombinedOutput()
+				if err != nil {
+					t.Fatalf("tmux capture-pane: %v: %s", err, out)
+				}
+				return string(out)
+			}
 			listed := slices.ContainsFunc(worktrees, func(p string) bool { return e.samePath(filepath.FromSlash(p), wt) })
 			_, statErr := os.Stat(wt)
 			if !held {
-				if info != nil || listed || !errors.Is(statErr, fs.ErrNotExist) {
-					t.Errorf("session %+v, worktree listed %v, worktree folder %v, want the session ended and the worktree gone", info, listed, statErr)
+				if info != nil {
+					t.Errorf("session %+v, wrapper output:\n%s\nwant the session ended", info, pane())
+				}
+				if listed || !errors.Is(statErr, fs.ErrNotExist) {
+					t.Errorf("worktree listed %v, worktree folder %v, want the worktree gone", listed, statErr)
 				}
 				if infos, err := m.List(root); err != nil || len(infos) != 0 {
 					t.Errorf("sessions of %s = %+v, %v, want none", root, infos, err)
 				}
 				return
 			}
-			out, err := exec.Command("tmux", "capture-pane", "-p", "-J", "-t", "="+spec.Name).CombinedOutput()
-			if err != nil {
-				t.Fatalf("tmux capture-pane: %v: %s", err, out)
-			}
+			out := pane()
 			want := "Permission denied"
 			if runtime.GOOS == "windows" {
 				want = fmt.Sprintf("(process %d)", holder)
 			}
 			// The pane wraps long lines, and psmux ignores -J.
 			squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
-			if statErr != nil || !strings.Contains(squeeze(string(out)), squeeze(want)) {
+			if statErr != nil || !strings.Contains(squeeze(out), squeeze(want)) {
 				t.Errorf("worktree folder %v, wrapper output:\n%s\nwant the worktree kept and %q", statErr, out, want)
 			}
 			release()
