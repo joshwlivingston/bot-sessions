@@ -65,3 +65,53 @@ func TestParseWrite(t *testing.T) {
 		}
 	}
 }
+
+func TestParseRead(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		line, envRepo string
+		want          Read
+		ok            bool
+	}{
+		{"issue view 9", "", Read{Command: "issue view", Arg: "9"}, true},
+		{"issue view #9", "o/env", Read{Command: "issue view", Repo: "o/env", Arg: "9"}, true},
+		{"issue view 9 --repo o/r", "o/env", Read{Command: "issue view", Repo: "o/r", Arg: "9", Flags: map[string][]string{"--repo": {"o/r"}}}, true},
+		{"issue view -R o/r 9", "", Read{Command: "issue view", Repo: "o/r", Arg: "9", Flags: map[string][]string{"--repo": {"o/r"}}}, true},
+		{"issue view --repo=o/r 9", "", Read{Command: "issue view", Repo: "o/r", Arg: "9", Flags: map[string][]string{"--repo": {"o/r"}}}, true},
+		{"issue view https://github.com/o/r/issues/9", "o/env", Read{Command: "issue view", Repo: "github.com/o/r", Arg: "9"}, true},
+		{"issue view 9 --json title", "", Read{}, false},
+		{"issue view 9 --jq .title", "", Read{}, false},
+		{"issue view 9 --web", "", Read{}, false},
+		{"issue view 9 --comments", "", Read{}, false},
+		{"issue view 9 -c", "", Read{}, false},
+		{"issue view 9 --help", "", Read{}, false},
+		{"issue view 9 --repo", "", Read{}, false},
+		{"issue view", "", Read{}, false},
+		{"issue view 9 10", "", Read{}, false},
+		{"issue view feat/x", "", Read{}, false},
+		{"pr view", "", Read{}, false},
+		{"pr view feat/x", "", Read{Command: "pr view", Arg: "feat/x"}, true},
+		{"pr view https://github.com/o/r/pull/30", "", Read{Command: "pr view", Repo: "github.com/o/r", Arg: "30"}, true},
+		{"pr view 30 --web", "", Read{}, false},
+		{"pr view 30 31", "", Read{}, false},
+		{"issue list -s closed -L 5", "", Read{Command: "issue list", Flags: map[string][]string{"--state": {"closed"}, "--limit": {"5"}}}, true},
+		{"pr list --state=merged", "", Read{Command: "pr list", Flags: map[string][]string{"--state": {"merged"}}}, true},
+		{"issue list 9", "", Read{}, false},
+		{"issue list --label bug", "", Read{}, false},
+		{"pr list --search x", "", Read{}, false},
+		{"pr checks 30", "", Read{Command: "pr checks", Arg: "30"}, true},
+		{"pr checks 30 --watch", "", Read{}, false},
+		{"run view 77 --log-failed", "", Read{Command: "run view", Arg: "77", Flags: map[string][]string{"--log-failed": {""}}}, true},
+		{"run view 77 --log-failed=true", "", Read{}, false},
+		{"run view 77 --job 5 --log-failed", "", Read{}, false},
+		{"issue comment 9 --body x", "", Read{}, false},
+		{"api repos/o/r/issues/9", "", Read{}, false},
+		{"search issues x", "", Read{}, false},
+	}
+	for _, tt := range tests {
+		got, ok := ParseRead(strings.Fields(tt.line), tt.envRepo)
+		if ok != tt.ok || !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("ParseRead(%q) = %+v, %v, want %+v, %v", tt.line, got, ok, tt.want, tt.ok)
+		}
+	}
+}

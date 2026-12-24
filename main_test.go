@@ -897,6 +897,22 @@ func TestMainArgsRunsGhAsShim(t *testing.T) {
 	}
 }
 
+func TestShimAnswersIssueViewFromCopy(t *testing.T) {
+	t.Setenv(gh.GHPathEnv, "real-gh")
+	args, err := mainArgs([]string{filepath.Join("bin", "gh"), "issue", "view", "9"}, os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ := viewEnv(t)
+	fillViewCopy(t, e)
+	calls := stubGhCommand(e, "", false)
+	var stdout, stderr bytes.Buffer
+	if code := e.run(args, &stdout, &stderr); code != 0 || len(*calls) != 0 {
+		t.Errorf("exit code = %d, stderr = %q, gh calls = %q, want 0 without a gh run", code, stderr.String(), *calls)
+	}
+	assertGolden(t, "gh-issue-view", stdout.String())
+}
+
 func TestMainArgsSkipsShimFolder(t *testing.T) {
 	shim, real := t.TempDir(), t.TempDir()
 	name := "gh"

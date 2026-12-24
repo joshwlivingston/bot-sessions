@@ -1,0 +1,10 @@
+$ issue list
+9	OPEN	Nine	feat, Bot-sessions	2026-01-02T09:00:00Z
+7	OPEN	Seven		2026-01-02T07:00:00Z
+$ issue list --state closed
+8	CLOSED	Eight done	zeta, alpha	2026-01-02T08:00:00Z
+$ issue list -L 1
+9	OPEN	Nine	feat, Bot-sessions	2026-01-02T09:00:00Z
+$ issue list --state=all --limit 2
+9	OPEN	Nine	feat, Bot-sessions	2026-01-02T09:00:00Z
+8	CLOSED	Eight done	zeta, alpha	2026-01-02T08:00:00Z

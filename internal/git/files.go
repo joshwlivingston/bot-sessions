@@ -264,6 +264,19 @@ func (f *Files) Remotes() []string {
 	return remotes
 }
 
+// GhDefault reports whether gh picks the repository at UpstreamRemote when
+// a command names none. gh picks a remote that gh repo set-default marked
+// with gh-resolved first, and ranks a remote named github above origin.
+func (f *Files) GhDefault() bool {
+	for _, e := range f.config {
+		if e.section == "remote" && e.key == "gh-resolved" {
+			return false
+		}
+	}
+	remotes := f.Remotes()
+	return slices.Contains(remotes, "upstream") || !slices.Contains(remotes, "github")
+}
+
 // RemoteURL is remote's first URL. It leaves out the url.<base>.insteadOf
 // rewrites that git remote get-url applies.
 func (f *Files) RemoteURL(remote string) (string, error) {

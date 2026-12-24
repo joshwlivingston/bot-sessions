@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -39,6 +40,41 @@ type Item struct {
 	Changes []Change
 	// Head is a pull request's head, with its CI checks.
 	Head Head
+	// Author is the author's login, or "" for a deleted account.
+	Author    string
+	URL       string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	// Milestone is the milestone's title, or "" without one.
+	Milestone string
+	// CommentCount counts every comment, and can pass len(Comments).
+	CommentCount int
+	Assignees    []string
+	// The fields below are a pull request's.
+	IsDraft   bool
+	Additions int
+	Deletions int
+	// AutoMerge is nil while auto-merge is off.
+	AutoMerge *AutoMerge
+	// ReviewRequests lists the login of each requested user, or the slug
+	// of each requested team, as ORG/SLUG.
+	ReviewRequests []string
+	// Reviews lists the pull request's reviews, oldest first.
+	Reviews []Review
+}
+
+// AutoMerge is a pull request's auto-merge request.
+type AutoMerge struct {
+	EnabledBy string `json:"enabledBy"`
+	// Method is MERGE, SQUASH or REBASE.
+	Method string `json:"method"`
+}
+
+// Review is one review of a pull request.
+type Review struct {
+	Author string `json:"author"`
+	// State is APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED or PENDING.
+	State string `json:"state"`
 }
 
 // ItemComment is one comment on an issue or pull request.
@@ -57,10 +93,15 @@ func Ref(repo string, number int, state string) IssueRef {
 	return r
 }
 
-// itemCommon are the fields that issues and pull requests share.
-const itemCommon = `number fullDatabaseId state title body lastEditedAt
-labels(first: 20, orderBy: {field: NAME, direction: ASC}) { nodes { name } }
-comments(last: 100) { nodes { author { login } body url createdAt lastEditedAt } }`
+// itemCommon are the fields that issues and pull requests share, with the
+// fields that gh issue view and gh pr view print. Labels come in the order
+// that gh's own query reads them. Projects stay out: reading them needs the
+// read:project scope, and a move on a project board leaves the issue's
+// feeds quiet, so the copy could never keep them current.
+const itemCommon = `number fullDatabaseId state title body lastEditedAt author { login } url createdAt updatedAt milestone { title }
+labels(first: 100) { nodes { name } }
+assignees(first: 100) { nodes { login } }
+comments(last: 100) { totalCount nodes { author { login } body url createdAt lastEditedAt } }`
 
 // issueFields read an Item from an issue.
 var issueFields = itemCommon + `
@@ -76,14 +117,32 @@ var (
 	prFragment    = " fragment PullRequestItem on PullRequest { " + prFields + " }"
 )
 
+// CheckPage is how many checks prFields reads on a pull request's head.
+const CheckPage = 100
+
 // prFields read an Item from a pull request, with the check fields that gh
 // pr view --json statusCheckRollup reads.
-const prFields = itemCommon + `
+var prFields = itemCommon + `
 headRefName headRefOid headRepositoryOwner { login } headRepository { name } baseRefName mergeable
+isDraft additions deletions autoMergeRequest { mergeMethod enabledBy { login } }
+reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { organization { login } slug } } } }
+reviews(first: 100) { nodes { author { login } state } }
 closingIssuesReferences(first: 50) { nodes { ` + refFields + ` } }
-commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename
-  ... on CheckRun { name startedAt status conclusion detailsUrl checkSuite { workflowRun { workflow { name } } } }
-  ... on StatusContext { context state targetUrl } } } } } } }`
+commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: ` + strconv.Itoa(CheckPage) + `) { nodes { __typename
+  ... on CheckRun { name startedAt completedAt status conclusion detailsUrl checkSuite { workflowRun { event workflow { name } } } }
+  ... on StatusContext { context state targetUrl description } } } } } } }`
+
+// login is a GraphQL actor, which is null for a deleted account.
+type login *struct {
+	Login string `json:"login"`
+}
+
+func loginOf(l login) string {
+	if l == nil {
+		return ""
+	}
+	return l.Login
+}
 
 // itemNode is one issue or pull request that issueFields or prFields read.
 type itemNode struct {
@@ -94,13 +153,26 @@ type itemNode struct {
 	Title        string     `json:"title"`
 	Body         string     `json:"body"`
 	LastEditedAt *time.Time `json:"lastEditedAt"`
-	Labels       struct {
+	Author       login      `json:"author"`
+	URL          string     `json:"url"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	UpdatedAt    time.Time  `json:"updatedAt"`
+	Milestone    *struct {
+		Title string `json:"title"`
+	} `json:"milestone"`
+	Labels struct {
 		Nodes []struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
 	} `json:"labels"`
-	Comments struct {
+	Assignees struct {
 		Nodes []struct {
+			Login string `json:"login"`
+		} `json:"nodes"`
+	} `json:"assignees"`
+	Comments struct {
+		TotalCount int `json:"totalCount"`
+		Nodes      []struct {
 			Author *struct {
 				Login string `json:"login"`
 			} `json:"author"`
@@ -125,31 +197,59 @@ type itemNode struct {
 	HeadRepo *struct {
 		Name string `json:"name"`
 	} `json:"headRepository"`
-	BaseRefName string  `json:"baseRefName"`
-	Mergeable   string  `json:"mergeable"`
-	Closing     RefList `json:"closingIssuesReferences"`
-	Commits     struct {
+	BaseRefName string `json:"baseRefName"`
+	Mergeable   string `json:"mergeable"`
+	IsDraft     bool   `json:"isDraft"`
+	Additions   int    `json:"additions"`
+	Deletions   int    `json:"deletions"`
+	AutoMerge   *struct {
+		MergeMethod string `json:"mergeMethod"`
+		EnabledBy   login  `json:"enabledBy"`
+	} `json:"autoMergeRequest"`
+	ReviewRequests struct {
+		Nodes []struct {
+			Reviewer *struct {
+				Typename     string `json:"__typename"`
+				Login        string `json:"login"`
+				Slug         string `json:"slug"`
+				Organization *struct {
+					Login string `json:"login"`
+				} `json:"organization"`
+			} `json:"requestedReviewer"`
+		} `json:"nodes"`
+	} `json:"reviewRequests"`
+	Reviews struct {
+		Nodes []struct {
+			Author login  `json:"author"`
+			State  string `json:"state"`
+		} `json:"nodes"`
+	} `json:"reviews"`
+	Closing RefList `json:"closingIssuesReferences"`
+	Commits struct {
 		Nodes []struct {
 			Commit struct {
 				Rollup *struct {
 					Contexts struct {
 						Nodes []struct {
-							Typename   string `json:"__typename"`
-							Name       string `json:"name"`
-							StartedAt  string `json:"startedAt"`
-							Status     string `json:"status"`
-							Conclusion string `json:"conclusion"`
-							DetailsURL string `json:"detailsUrl"`
-							CheckSuite *struct {
+							Typename    string `json:"__typename"`
+							Name        string `json:"name"`
+							StartedAt   string `json:"startedAt"`
+							CompletedAt string `json:"completedAt"`
+							Status      string `json:"status"`
+							Conclusion  string `json:"conclusion"`
+							DetailsURL  string `json:"detailsUrl"`
+							CheckSuite  *struct {
 								WorkflowRun *struct {
+									Event    string `json:"event"`
 									Workflow struct {
 										Name string `json:"name"`
 									} `json:"workflow"`
 								} `json:"workflowRun"`
 							} `json:"checkSuite"`
-							Context   string `json:"context"`
-							State     string `json:"state"`
-							TargetURL string `json:"targetUrl"`
+							Context     string `json:"context"`
+							State       string `json:"state"`
+							TargetURL   string `json:"targetUrl"`
+							Description string `json:"description"`
 						} `json:"nodes"`
 					} `json:"contexts"`
 				} `json:"statusCheckRollup"`
@@ -162,9 +262,16 @@ type itemNode struct {
 func (n itemNode) item(repo string) Item {
 	it := Item{Number: n.Number, ID: n.ID, IsPR: n.Typename == "PullRequest", State: n.State, Title: n.Title, Body: n.Body,
 		LastEditedAt: n.LastEditedAt, TimelineUpdatedAt: n.Timeline.UpdatedAt, Parent: n.Parent,
-		BlockedBy: n.BlockedBy.Nodes, SubIssues: n.SubIssues.Nodes, Closes: n.Closing.Nodes}
+		BlockedBy: n.BlockedBy.Nodes, SubIssues: n.SubIssues.Nodes, Closes: n.Closing.Nodes,
+		Author: loginOf(n.Author), URL: n.URL, CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt, CommentCount: n.Comments.TotalCount}
+	if n.Milestone != nil {
+		it.Milestone = n.Milestone.Title
+	}
 	for _, l := range n.Labels.Nodes {
 		it.Labels = append(it.Labels, l.Name)
+	}
+	for _, a := range n.Assignees.Nodes {
+		it.Assignees = append(it.Assignees, a.Login)
 	}
 	for _, c := range n.Comments.Nodes {
 		ic := ItemComment{Body: c.Body, URL: c.URL, CreatedAt: c.CreatedAt, LastEditedAt: c.LastEditedAt}
@@ -179,6 +286,22 @@ func (n itemNode) item(repo string) Item {
 	if !it.IsPR {
 		return it
 	}
+	it.IsDraft, it.Additions, it.Deletions = n.IsDraft, n.Additions, n.Deletions
+	if n.AutoMerge != nil {
+		it.AutoMerge = &AutoMerge{EnabledBy: loginOf(n.AutoMerge.EnabledBy), Method: n.AutoMerge.MergeMethod}
+	}
+	for _, r := range n.ReviewRequests.Nodes {
+		switch {
+		case r.Reviewer == nil:
+		case r.Reviewer.Typename == "Team" && r.Reviewer.Organization != nil:
+			it.ReviewRequests = append(it.ReviewRequests, r.Reviewer.Organization.Login+"/"+r.Reviewer.Slug)
+		default:
+			it.ReviewRequests = append(it.ReviewRequests, r.Reviewer.Login)
+		}
+	}
+	for _, r := range n.Reviews.Nodes {
+		it.Reviews = append(it.Reviews, Review{Author: loginOf(r.Author), State: r.State})
+	}
 	h := Head{Branch: n.HeadRefName, SHA: n.HeadRefOid, Base: n.BaseRefName, Mergeable: n.Mergeable}
 	if n.HeadOwner != nil && n.HeadRepo != nil {
 		h.Repo = n.HeadOwner.Login + "/" + n.HeadRepo.Name
@@ -189,12 +312,13 @@ func (n itemNode) item(repo string) Item {
 		}
 		for _, c := range cm.Commit.Rollup.Contexts.Nodes {
 			if c.Typename == "StatusContext" {
-				h.Checks = append(h.Checks, Check{Name: c.Context, State: c.State, URL: c.TargetURL})
+				h.Checks = append(h.Checks, Check{Name: c.Context, State: c.State, URL: c.TargetURL, Description: c.Description})
 				continue
 			}
-			check := Check{Name: c.Name, StartedAt: c.StartedAt, Status: c.Status, Conclusion: c.Conclusion, URL: c.DetailsURL}
+			check := Check{Name: c.Name, StartedAt: c.StartedAt, CompletedAt: c.CompletedAt, Status: c.Status, Conclusion: c.Conclusion, URL: c.DetailsURL}
 			if c.CheckSuite != nil && c.CheckSuite.WorkflowRun != nil {
 				check.Workflow = c.CheckSuite.WorkflowRun.Workflow.Name
+				check.Event = c.CheckSuite.WorkflowRun.Event
 			}
 			h.Checks = append(h.Checks, check)
 		}

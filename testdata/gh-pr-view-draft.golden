@@ -1,0 +1,15 @@
+title:	Draft nine
+state:	DRAFT
+author:	ann
+labels:	Bot-sessions, feat
+assignees:	bob
+reviewers:	eve (Approved), ghost (Commented), dee (Requested), o/core (Requested)
+projects:	
+milestone:	v1
+number:	31
+url:	https://github.com/o/r/pull/31
+additions:	10
+deletions:	3
+auto-merge:	enabled	ann	squash
+--
+Draft body.

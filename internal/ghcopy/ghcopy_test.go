@@ -230,6 +230,43 @@ func TestItemID(t *testing.T) {
 	}
 }
 
+func TestItemKeepsViewFields(t *testing.T) {
+	t.Parallel()
+	d := openTest(t)
+	want := Item{Number: 7, IsPR: true, State: "OPEN", Title: "view", Author: "ann", URL: "https://github.com/o/app/pull/7",
+		CreatedAt: *at(1), UpdatedAt: *at(2), Milestone: "v1", Labels: []string{"zeta", "Alpha"}, Assignees: []string{"bob"},
+		CommentCount: 120, IsDraft: true, Additions: 10, Deletions: 3,
+		AutoMerge: &gh.AutoMerge{EnabledBy: "ann", Method: "SQUASH"}, ReviewRequests: []string{"dee", "o/core"},
+		Reviews: []gh.Review{{Author: "eve", State: "APPROVED"}},
+		Head: gh.Head{Branch: "b", Checks: []gh.Check{
+			{Name: "test", Workflow: "CI", Event: "push", StartedAt: "s", CompletedAt: "c", Status: "COMPLETED", Conclusion: "SUCCESS", URL: "d"},
+			{Name: "ext", State: "PENDING", URL: "t", Description: "waiting"},
+		}}}
+	plain := Item{Number: 8, State: "OPEN", Title: "plain"}
+	save(t, d, app, want, plain)
+	for _, w := range []Item{want, plain} {
+		got, ok, err := d.Item(app, w.Number)
+		if err != nil || !ok {
+			t.Fatalf("Item(%d) = %v, %v", w.Number, ok, err)
+		}
+		if !reflect.DeepEqual(got, w) {
+			t.Errorf("Item(%d) =\n%+v\nwant\n%+v", w.Number, got, w)
+		}
+	}
+	save(t, d, app, Item{Number: 9, State: "OPEN", Title: "labels", Labels: []string{"zeta", "Alpha", "beta"}})
+	work, err := d.OpenWork(app)
+	if err != nil || len(work.Issues) != 2 {
+		t.Fatalf("OpenWork = %+v, %v", work, err)
+	}
+	var names []string
+	for _, l := range work.Issues[1].Labels.Nodes {
+		names = append(names, l.Name)
+	}
+	if want := []string{"Alpha", "beta", "zeta"}; !reflect.DeepEqual(names, want) {
+		t.Errorf("OpenWork labels = %v, want %v", names, want)
+	}
+}
+
 func TestOpenWorkMatchesItems(t *testing.T) {
 	t.Parallel()
 	d := filled(t)

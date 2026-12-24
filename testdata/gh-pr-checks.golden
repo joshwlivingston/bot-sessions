@@ -1,0 +1,17 @@
+$ pr checks 30
+test	pass	1m30s	https://github.com/o/r/actions/runs/1/job/1	
+lint	skipping	0	https://github.com/o/r/actions/runs/1/job/2	
+exit 0
+$ pr checks feat/nine
+test	pass	1m30s	https://github.com/o/r/actions/runs/1/job/1	
+lint	skipping	0	https://github.com/o/r/actions/runs/1/job/2	
+exit 0
+$ pr checks 31
+vet	fail	2m0s	https://github.com/o/r/actions/runs/2/job/3	
+test	pass	1m0s	https://github.com/o/r/actions/runs/2/job/4	
+deploy	fail	0	https://github.com/o/r/actions/runs/2/job/5	
+exit 1
+$ pr checks 26
+build	pending	0	https://github.com/o/r/actions/runs/3/job/7	
+test	pending	0	https://github.com/o/r/actions/runs/3/job/6	
+exit 8

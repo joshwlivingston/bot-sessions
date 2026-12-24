@@ -1,0 +1,14 @@
+$ pr list
+31	Draft nine	me:feat/draft	DRAFT	2026-01-02T03:01:00Z
+30	Fix nine	feat/nine	OPEN	2026-01-02T03:00:00Z
+26	Older open	feat/reopened	OPEN	2026-01-02T00:01:00Z
+25	Status	feat/status	OPEN	0001-01-01T00:00:00Z
+24	App	feat/app	OPEN	0001-01-01T00:00:00Z
+$ pr list -s closed
+29	Old nine	feat/nine	CLOSED	2026-01-02T02:00:00Z
+28	Merged	feat/old	MERGED	2026-01-02T01:00:00Z
+27	Newer closed	feat/reopened	CLOSED	2026-01-02T00:02:00Z
+$ pr list --state merged
+28	Merged	feat/old	MERGED	2026-01-02T01:00:00Z
+$ pr list --limit 1
+31	Draft nine	me:feat/draft	DRAFT	2026-01-02T03:01:00Z

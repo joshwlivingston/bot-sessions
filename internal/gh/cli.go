@@ -56,13 +56,18 @@ type Head struct {
 type Check struct {
 	Name string
 	// Workflow is a check run's Actions workflow, or "" outside Actions.
-	Workflow   string
-	StartedAt  string
-	Status     string
-	Conclusion string
-	State      string
+	Workflow string
+	// Event is the event that started a check run's workflow, such as push.
+	Event       string
+	StartedAt   string
+	CompletedAt string
+	Status      string
+	Conclusion  string
+	State       string
 	// URL is the check's details page.
 	URL string
+	// Description is a commit status's description.
+	Description string
 }
 
 // RunID is the Actions run that a check run belongs to, read from its URL,
