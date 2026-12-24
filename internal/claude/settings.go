@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,13 +38,33 @@ func (Claude) Settings(l agent.Launch) (agent.Start, error) {
 	h.Stop = append(h.Stop, program+" session-hook")
 	h.Prompt = []string{program + " session-hook"}
 	argv := WithSettings(l.Argv, h)
+	var conversation string
+	// An issue's session names its conversation, so bot-sessions resume
+	// can continue it. The flag follows --settings and its value.
+	switch {
+	case l.Resume != "":
+		conversation = l.Resume
+		argv = slices.Insert(argv, 3, "--resume", conversation)
+	case l.Step != nil && l.Step.HasIssue():
+		conversation = newSessionID()
+		argv = slices.Insert(argv, 3, "--session-id", conversation)
+	}
 	argv = slices.Insert(argv, 1, "--mcp-config", MCPConfig(l.Self, "approval", "serve", l.Endpoint))
 	if _, ok := l.Step.(session.Setup); ok {
 		// --disallowedTools takes every word up to the next flag, so it goes
 		// before --settings instead of before the prompt.
 		argv = slices.Insert(argv, 1, setupDeniedTools...)
 	}
-	return agent.Start{Argv: argv}, nil
+	return agent.Start{Argv: argv, Conversation: conversation}, nil
+}
+
+// newSessionID returns a random UUID, the form that --session-id takes.
+func newSessionID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 // setupDeniedTools is the Claude Code flag that turns off the file-editing

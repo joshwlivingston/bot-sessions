@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -670,5 +671,28 @@ func TestEndPutsBackAnEndedWorktreeThatFailsToGo(t *testing.T) {
 	}
 	if ended := e.endedWorktrees(e.dir, nil); ended[14] != wt {
 		t.Errorf("endedWorktrees = %v, want #14 in %s", ended, wt)
+	}
+}
+
+func TestEndSavesTheBranchAndCommitOfTheConversation(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, e, 14)
+	wrapper := startSleeper(t)
+	setWrapper(t, e, wt, wrapper.pid, wrapper.started)
+	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
+	head := strings.TrimSpace(mustGit(t, wt, "rev-parse", "HEAD"))
+	if err := e.updateConversations(func(c map[int]conversation) { c[14] = conversation{Mode: "plan", Worktree: wt, ID: "id-14"} }); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runEndCode(t, e, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	want := map[int]conversation{14: {Mode: "plan", Worktree: wt, ID: "id-14", Branch: "feat/x", Commit: head}}
+	if got, err := e.loadConversations(); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("conversations = %+v, %v, want %+v", got, err, want)
 	}
 }

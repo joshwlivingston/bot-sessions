@@ -46,12 +46,13 @@ func newSessionCmd(e *env) *cobra.Command {
 	flags.StringVar(&opts.promptFile, "prompt-file", "", "the file that holds the first prompt, which draft mode needs")
 	flags.BoolVar(&opts.replace, "replace", false, "end the session recorded in this worktree before the agent starts")
 	flags.StringVar(&opts.fresh, "fresh", "", "with --replace, recreate the worktree at this commit and delete the issue's plan files")
+	flags.StringVar(&opts.resume, "resume", "", "continue the agent's conversation with this ID instead of starting one")
 	flags.StringVar(&opts.Model, "model", "", "the agent's model, which the session's record keeps")
 	flags.StringVar(&opts.Effort, "effort", "", "the agent's effort, which the session's record keeps")
 	return cmd
 }
 
-const sessionSynopsis = "bot-sessions session [--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH] -- claude|codex ARGS..."
+const sessionSynopsis = "bot-sessions session [--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH | --resume ID] | --mode draft --prompt-file PATH] -- claude|codex ARGS..."
 
 // modeEnv holds the session's mode, which the approval hook reads.
 const modeEnv = session.ModeEnv
@@ -75,6 +76,11 @@ func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) 
 		valid = false
 	case known && !st.HasIssue():
 		valid = opts.Issue == 0 && opts.promptFile != "" && !opts.replace
+	}
+	// A resumed session continues an issue's conversation, which needs
+	// neither a first prompt nor a new worktree.
+	if opts.resume != "" && (!known || !st.HasIssue() || opts.promptFile != "" || opts.fresh != "") {
+		valid = false
 	}
 	if !valid || len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: "+sessionSynopsis)
@@ -228,6 +234,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 		Token:        approvals.Token(),
 		Mode:         opts.Mode,
 		Argv:         argv,
+		Resume:       opts.resume,
 		Step:         opts.Step(),
 		InPlace:      opts.InPlace(),
 		Rules:        rules,
@@ -254,7 +261,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 		if err := approvals.StartShared(start.ServerPID); err != nil {
 			return err
 		}
-		if argv, leave, err = start.Open(); err != nil {
+		if argv, start.Conversation, leave, err = start.Open(); err != nil {
 			return fmt.Errorf("starting the %s thread: %w", a.Name(), err)
 		}
 	}
@@ -287,6 +294,11 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 		return errors.Join(err, killErr)
 	}
 	started = true
+	if rec.HasIssue() && start.Conversation != "" {
+		if err := e.recordConversation(rec, start.Conversation); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions session: warning: bot-sessions resume %d can't continue this session: %v\n", rec.Issue, err)
+		}
+	}
 	if opts.promptFile != "" {
 		os.Remove(e.path(opts.promptFile))
 	}

@@ -134,6 +134,13 @@ bot-sessions attach N
 
 This command shows issue N's session in your terminal.
 
+## Resume a session
+```sh
+bot-sessions resume N
+```
+
+This command continues issue N's latest session and its conversation, after `bot-sessions end N` or a restart of your machine.
+
 ## Prompts in a session
 
 A Claude Code session that bot-sessions starts can ask you for a decision in four ways:

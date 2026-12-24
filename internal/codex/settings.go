@@ -480,7 +480,7 @@ func (Codex) Settings(l agent.Launch) (agent.Start, error) {
 			option, _, _ := strings.Cut(o.profile[0], "=")
 			return agent.Start{}, fmt.Errorf("the Codex option %s conflicts with remote control, which every bot-sessions Codex session with a step runs, because Codex's app server refuses a profile", option)
 		}
-		if _, ok := firstPrompt(l.Argv); !ok {
+		if _, ok := firstPrompt(l.Argv); !ok && l.Resume == "" {
 			return agent.Start{}, errors.New("a Codex session with a step needs a first prompt, because Codex can't resume a thread before its first message")
 		}
 	}

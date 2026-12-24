@@ -816,7 +816,7 @@ func TestTUIArgs(t *testing.T) {
 	t.Parallel()
 	argv := []string{"codex", "--approve-for-me", "-c", "tui.terminal_title=[]", "--no-daemon", "--model", "test", "-c", "x=1", "--enable=y", "plan 1"}
 	want := []string{"codex", "resume", "--remote", "unix://", "--search", "-c", "tui.terminal_title=[]"}
-	if got := tuiArgs(slices.Insert(slices.Clone(argv), 1, "--search")); !slices.Equal(got, want) {
+	if got := tuiArgs("codex", slices.Insert(slices.Clone(argv[1:len(argv)-1]), 0, "--search")); !slices.Equal(got, want) {
 		t.Errorf("tuiArgs = %q, want %q", got, want)
 	}
 	if got := modelOption(argv[1 : len(argv)-1]); got != "test" {
@@ -825,7 +825,7 @@ func TestTUIArgs(t *testing.T) {
 	if got := modelOption([]string{"-c", "model=x", "-m=o3"}); got != "o3" {
 		t.Errorf("modelOption of -m=o3 = %q, want o3", got)
 	}
-	if got := tuiArgs([]string{"codex", "--approve-for-me", "plan 1"}); !slices.Equal(got, want[:4]) {
+	if got := tuiArgs("codex", []string{"--approve-for-me"}); !slices.Equal(got, want[:4]) {
 		t.Errorf("tuiArgs of an unnamed session = %q, want %q", got, want[:4])
 	}
 	control := embedded([]string{"codex", "--approve-for-me", "plan 1"}, []string{"-c", "x=1"})

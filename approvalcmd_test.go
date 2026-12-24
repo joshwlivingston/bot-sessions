@@ -142,6 +142,7 @@ func TestApprovalDeclarations(t *testing.T) {
 		"end":           {HandOff: true},
 		"plan":          {HandOff: true},
 		"restart":       {HandOff: true},
+		"resume":        {},
 		"replan":        {HandOff: true},
 		"review":        {HandOff: true},
 		"approve":       {},
