@@ -8,9 +8,10 @@ Every `gh issue` and `gh pr` command names the repository with `--repo {upstream
 
 The agent writes issues and pull requests, and pushes with `bot-sessions submit N`. The maintainer merges, unless `merge` runs automatically.
 
-- The agent may run read-only commands, such as `bot-sessions info` and `bot-sessions search`, at any time. Both read the local copy of GitHub. A `gh api` call with `-f` or `-F` and without a method is a POST.
+- The agent may run read-only commands, such as `bot-sessions info` and `bot-sessions search`, at any time. Both read the local copy of GitHub.
 - When Claude Code refuses a call because nobody answered its prompt, or because its auto permission mode blocked the call, name the command and the reason in chat. Then ask whether to run it with a [question that keeps the turn going](#questions-that-keep-the-turn-going), and wait for the answer. Don't rewrite the command to get around the block.
 - The agent may run `bot-sessions gh issue edit`, `bot-sessions gh issue comment`, `bot-sessions gh issue close`, `bot-sessions gh pr create`, `bot-sessions gh pr edit` and `bot-sessions gh pr comment` with the run tool, as [Drafts and writes](#drafts-and-writes) describes. In a session that `bot-sessions draft` opened, it may also run `bot-sessions issue` with the run tool. The run tool refuses `bot-sessions issue` in every other session.
+    - A `gh api` call with `-f` or `-F` and without `--method` is a POST, and runs as a write.
     - Keep each body in a file outside the repository.
     - Show a comment's exact text first. Show a revised comment's diff too.
     - After writing, read it back with `bot-sessions info <n>` and report what it shows.
