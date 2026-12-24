@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -596,5 +597,26 @@ func TestPruneClosesEndedDraftSessions(t *testing.T) {
 	}
 	if records, err := e.loadSessions(); err != nil || len(records) != 2 {
 		t.Errorf("records = %+v, %v, want draft-1 and #14", records, err)
+	}
+}
+
+func TestPruneRemovesTheWorktreeOfAnEndedSession(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	// The session's multiplexer session ends without bot-sessions.
+	if err := fakeRunnerOf(t, e).update(func([]runner.Info) []runner.Info { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	wt := worktreeOf(t, e, 14)
+	code, stdout, stderr := runPruneCode(t, e)
+	if want := "removing the worktree of the ended session in " + wt + "\nremoved " + wt + "\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("%s stays: %v", wt, err)
 	}
 }

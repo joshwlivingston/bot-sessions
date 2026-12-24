@@ -164,6 +164,29 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 	return true, e.dropRecord(rec.Worktree)
 }
 
+// removeEnded removes the worktree of an ended session, which lacks a
+// record. It asks before removing uncommitted or unpushed work, as
+// closeSession does.
+func (e *env) removeEnded(root, worktree string, confirm func(string) bool, stdout io.Writer) error {
+	work, err := e.unsavedWork(worktree)
+	if err != nil {
+		return err
+	}
+	args := []string{"worktree", "remove"}
+	if work != "" {
+		if !confirm(fmt.Sprintf("%s has %s. Remove it anyway?", worktree, work)) {
+			fmt.Fprintf(stdout, "kept %s, which has %s\n", worktree, work)
+			return nil
+		}
+		args = append(args, "--force")
+	}
+	if out, err := e.git.Cmd(root, append(args, worktree)...).CombinedOutput(); err != nil {
+		return fmt.Errorf("git worktree remove %s: %v: %s", worktree, err, strings.TrimSpace(string(out)))
+	}
+	fmt.Fprintf(stdout, "removed %s\n", worktree)
+	return nil
+}
+
 // handOver ends a running session and keeps its worktree, so another
 // session can open there. The claim makes the session's wrapper leave the
 // worktree alone when Claude Code exits.

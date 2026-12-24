@@ -246,9 +246,17 @@ func (e *env) end(targets []endTarget, stdout io.Writer) error {
 				errs = append(errs, err)
 			}
 		}
-		if !found {
-			fmt.Fprintf(stdout, "%s has no recorded session\n", t.name())
+		if found {
+			continue
 		}
+		if wt, ok := e.endedWorktrees(root, records)[t.issue]; ok && t.label == "" {
+			fmt.Fprintf(stdout, "removing the worktree of #%d's ended session\n", t.issue)
+			if err := e.removeEnded(root, wt, confirm, stdout); err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		fmt.Fprintf(stdout, "%s has no recorded session\n", t.name())
 	}
 	return errors.Join(errs...)
 }

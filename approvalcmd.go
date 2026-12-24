@@ -183,7 +183,7 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 		if err != nil {
 			return t, name, flags, err
 		}
-		_, sessionLabels := e.pruneCandidates(records, states)
+		_, _, sessionLabels := e.pruneCandidates(root, records, states)
 		t.Labels = pruneLabels(sessionLabels, entries)
 		t.Details = strings.Join(t.Labels, "\n")
 		return t, name, flags, nil

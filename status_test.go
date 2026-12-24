@@ -2373,3 +2373,26 @@ func TestStatusWatchFailedRefreshWaitsForNextChange(t *testing.T) {
 		t.Errorf("loads = %d, want 2: the first and the one after the change", loads)
 	}
 }
+
+// endedRepo has a running plan session for #2, which #1 blocks, and the
+// worktrees of #3's and #4's ended sessions. Only #3's holds a commit that
+// no remote branch holds.
+func endedRepo(t *testing.T) *env {
+	t.Helper()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	setRepo(t, e, []gh.Issue{issue(1), issue(2, blockedBy(ref(1, "OPEN"))), issue(3), issue(4)}, nil)
+	addRecord(t, e, session.Session{Issue: 2, Mode: "plan", Worktree: dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()})
+	worktrees := filepath.Join(dir, ".bot-sessions", "worktrees")
+	for _, n := range []string{"issue-3", "issue-4"} {
+		mustGit(t, dir, "worktree", "add", "-q", "--detach", filepath.Join(worktrees, n))
+	}
+	commitAll(t, filepath.Join(worktrees, "issue-3"), "unpushed work")
+	return e
+}
+
+func TestStatusEndedSessions(t *testing.T) {
+	t.Parallel()
+	assertGolden(t, "status-ended", runStatusOK(t, endedRepo(t)))
+	assertGolden(t, "status-ended.md", runStatusOK(t, endedRepo(t), "--md"))
+}
