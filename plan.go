@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -64,16 +65,15 @@ func (e *env) checkLabeled(issues []int, stderr io.Writer) bool {
 	}
 	root, remote, err := e.endRemote()
 	var unlabeled []int
-	var repo string
 	if err == nil {
-		unlabeled, repo, err = e.fetchUnlabeled(e, root, remote, issues)
+		unlabeled, _, err = e.fetchUnlabeled(e, root, remote, issues)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions plan: %v\n", err)
 		return false
 	}
 	for _, n := range unlabeled {
-		fmt.Fprintf(stderr, "bot-sessions plan: #%d lacks the %s label; add it with: gh issue edit %d --repo %s --add-label %s\n", n, gh.ReadyLabel, n, repo, gh.ReadyLabel)
+		fmt.Fprintf(stderr, "bot-sessions plan: #%d lacks the %s label; add it with: %s\n", n, gh.ReadyLabel, e.selfCommand("ready", strconv.Itoa(n)))
 	}
 	return len(unlabeled) == 0
 }

@@ -217,7 +217,7 @@ func TestPlanStopsAtUnlabeledIssue(t *testing.T) {
 		prompts string
 	}{
 		{"labeled", []string{"12"}, 0, "", "plan 12"},
-		{"unlabeled", []string{"12", "14"}, 1, "bot-sessions plan: #14 lacks the bot-sessions label; add it with: gh issue edit 14 --repo o/r --add-label bot-sessions\n", ""},
+		{"unlabeled", []string{"12", "14"}, 1, "bot-sessions plan: #14 lacks the bot-sessions label; add it with: bot-sessions ready 14\n", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := testEnv(t, newStartRepo(t))

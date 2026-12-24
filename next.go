@@ -69,7 +69,7 @@ const nextHelp = selectionArgsHelp + " " + prClosesHelp + ` N may also be a draf
   7. A plan session is recorded, and its plan is approved or saved: it runs bot-sessions build N.
   8. A session is recorded: it prints that the session is still in progress.
   9. The issue has open blockers or open sub-issues: it prints them.
-  10. The issue lacks the bot-sessions label: it prints that the issue lacks the label.
+  10. The issue lacks the bot-sessions label: it prints the bot-sessions ready command that adds the label.
   11. The issue's plan is approved or saved after the issue's last change: it runs bot-sessions build N.
   12. Otherwise, it runs bot-sessions plan N.
 
@@ -232,7 +232,7 @@ func (e *env) nextStep(n int, f stageFacts) step {
 	case len(f.subs) > 0:
 		return step{note: fmt.Sprintf("#%d has open sub-issues: %s", n, refs(f.subs))}
 	case !f.labeled:
-		return step{note: fmt.Sprintf("#%d lacks the %s label", n, gh.ReadyLabel)}
+		return step{note: fmt.Sprintf("#%d lacks the %s label; add it with %s", n, gh.ReadyLabel, e.selfCommand("ready", num))}
 	case f.planReady:
 		return step{args: []string{"build", num}}
 	}
