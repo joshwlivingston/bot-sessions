@@ -161,6 +161,7 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 			_ = e.release(rec.Worktree)
 			return false, err
 		}
+		e.keepWorktreeState(rec.Worktree, stdout)
 		args := []string{"worktree", "remove"}
 		if approved {
 			args = append(args, "--force")
@@ -200,6 +201,7 @@ func (e *env) removeEnded(root, worktree string, confirm func(string) bool, stdo
 		}
 		args = append(args, "--force")
 	}
+	e.keepWorktreeState(worktree, stdout)
 	used := false
 	moved := worktree + removingSuffix
 	err = e.updateSessions(func(records []session.Session) ([]session.Session, error) {

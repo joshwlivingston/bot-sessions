@@ -254,7 +254,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 		if err := approvals.StartShared(start.ServerPID); err != nil {
 			return err
 		}
-		if argv, leave, err = start.Open(); err != nil {
+		if argv, start.Conversation, leave, err = start.Open(); err != nil {
 			return fmt.Errorf("starting the %s thread: %w", a.Name(), err)
 		}
 	}
@@ -287,6 +287,11 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 		return errors.Join(err, killErr)
 	}
 	started = true
+	if rec.HasIssue() && start.Conversation != "" {
+		if err := e.recordConversation(rec, start.Conversation); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions session: warning: bot-sessions resume %d can't continue this session: %v\n", rec.Issue, err)
+		}
+	}
 	if opts.promptFile != "" {
 		os.Remove(e.path(opts.promptFile))
 	}

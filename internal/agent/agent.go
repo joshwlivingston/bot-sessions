@@ -204,9 +204,13 @@ type Start struct {
 	// session, or 0. The session's approvals trust it.
 	ServerPID int
 	// Open starts the session's thread in the shared server, and returns
-	// the command line that the wrapper runs in the session's tab, and
-	// leave, which the wrapper calls after that command exits.
-	Open func() (argv []string, leave func(), err error)
+	// the command line that the wrapper runs in the session's tab, the
+	// thread's ID, and leave, which the wrapper calls after that command
+	// exits.
+	Open func() (argv []string, conversation string, leave func(), err error)
+	// Conversation is the agent's ID for the session's conversation, or ""
+	// when Open returns it or the session lacks an issue.
+	Conversation string
 }
 
 // Requirement holds an agent's version command, the oldest version that

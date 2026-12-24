@@ -118,7 +118,8 @@ func TestMain(m *testing.M) {
 	case "main":
 		// The test binary runs as bot-sessions, and as a Claude Code that
 		// sleeps when its first argument is sleep. A session puts
-		// --mcp-config <json> and --settings <json> before the arguments
+		// --mcp-config <json>, --settings <json> and, for an issue's
+		// session, --session-id <id> before the arguments
 		// it passes on. A check for sleep anywhere would match the
 		// wrapper's own arguments.
 		args := os.Args[1:]
@@ -126,6 +127,9 @@ func TestMain(m *testing.M) {
 			args = args[2:]
 		}
 		if len(args) > 2 && args[0] == "--settings" {
+			args = args[2:]
+		}
+		if len(args) > 2 && args[0] == "--session-id" {
 			args = args[2:]
 		}
 		if len(args) > 0 && args[0] == "sleep" {

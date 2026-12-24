@@ -606,6 +606,8 @@ func TestCodexSession(t *testing.T) {
 				extra = append([]string{"--no-daemon"}, extra...)
 			}
 			args := sessionArgs(e.dir, sessionSelf, s, extra...)
+			head := strings.TrimSpace(mustGit(t, wt, "rev-parse", "HEAD"))
+			outer := *e
 			e.moveTo(wt)
 			var stderr strings.Builder
 			if code := e.run(args[1:], io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
@@ -664,6 +666,13 @@ func TestCodexSession(t *testing.T) {
 			}
 			if want := []string{"initialize", "initialized", "thread/start", "turn/start", "turn/interrupt", "thread/unsubscribe"}; !slices.Equal(methods, want) {
 				t.Errorf("calls %q, want %q", methods, want)
+			}
+			want := map[int]conversation{14: {Agent: "codex", Mode: tc.mode, Worktree: wt, ID: "thread-1", Commit: head}}
+			if tc.mode == "draft" {
+				want = map[int]conversation{}
+			}
+			if got, err := outer.loadConversations(); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("conversations = %+v, %v, want %+v", got, err, want)
 			}
 			if wd := readFile(t, file+".cwd"); !e.samePath(wd, wt) {
 				t.Fatalf("working directory %q, want %q", wd, wt)
@@ -2072,10 +2081,15 @@ type sessionHooks struct {
 	}
 }
 
-// parseSessionArgv checks that got starts with --mcp-config and --settings and ends with the
-// arguments that start passed, and returns the settings.
+// parseSessionArgv checks that got starts with --mcp-config, --settings
+// and --session-id and ends with the arguments that start passed, and
+// returns the settings.
 func parseSessionArgv(t *testing.T, got []string) sessionHooks {
 	t.Helper()
+	if len(got) < 6 || got[4] != "--session-id" {
+		t.Fatalf("args = %q, want --session-id after --settings", got)
+	}
+	got = slices.Delete(slices.Clone(got), 4, 6)
 	if len(got) != 7 || got[0] != "--mcp-config" || got[2] != "--settings" || !slices.Equal(got[4:], []string{"--name", "x", "build 14"}) {
 		t.Fatalf("args = %q, want --mcp-config and --settings JSON, then the start arguments", got)
 	}
@@ -2786,5 +2800,40 @@ func TestSessionClosesInsideItsMultiplexerSession(t *testing.T) {
 			}
 			release()
 		})
+	}
+}
+
+func TestSessionRecordsItsConversation(t *testing.T) {
+	var e *env
+	var wt, head string
+	got, _, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", "plan"}, func(env *env, dir string) {
+		// The session moves env into the worktree, which it removes.
+		outer := *env
+		e, wt, head = &outer, dir, strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	})
+	i := slices.Index(got, "--session-id")
+	if i < 0 || i+1 >= len(got) {
+		t.Fatalf("args = %q, want --session-id with a value", got)
+	}
+	conversations, err := e.loadConversations()
+	want := map[int]conversation{14: {Mode: "plan", Worktree: wt, ID: got[i+1], Commit: head}}
+	if err != nil || !reflect.DeepEqual(conversations, want) {
+		t.Errorf("conversations = %+v, %v, want %+v", conversations, err, want)
+	}
+}
+
+func TestDraftSessionRecordsNoConversation(t *testing.T) {
+	var e *env
+	file := filepath.Join(t.TempDir(), "draft-1.md")
+	writeFile(t, file, "message")
+	got, _, _ := runWrappedSession(t, []string{"--mode", "draft", "--prompt-file", file}, func(env *env, _ string) {
+		outer := *env
+		e = &outer
+	})
+	if slices.Contains(got, "--session-id") {
+		t.Errorf("args = %q, want them without --session-id", got)
+	}
+	if conversations, err := e.loadConversations(); err != nil || len(conversations) != 0 {
+		t.Errorf("conversations = %+v, %v, want none", conversations, err)
 	}
 }

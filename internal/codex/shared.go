@@ -70,12 +70,12 @@ func sharedStart(l agent.Launch, set flagSet) (agent.Start, error) {
 	}
 	tui := tuiArgs(l.Argv)
 	prompt, _ := firstPrompt(l.Argv)
-	return agent.Start{ServerPID: pid, Open: func() ([]string, func(), error) {
+	return agent.Start{ServerPID: pid, Open: func() ([]string, string, func(), error) {
 		t, err := openThread(l.Worktree, l.Root, prompt, config)
 		if err != nil {
-			return nil, nil, err
+			return nil, "", nil, err
 		}
-		return slices.Insert(slices.Clone(tui), 2, t.id), t.leave, nil
+		return slices.Insert(slices.Clone(tui), 2, t.id), t.id, t.leave, nil
 	}}, nil
 }
 
