@@ -136,6 +136,7 @@ func TestApprovalDeclarations(t *testing.T) {
 		"setup":         {NoApproval: true},
 		"status":        {NoApproval: true},
 		"test":          {NoApproval: true},
+		"tui":           {NoApproval: true},
 		"wait":          {NoApproval: true},
 		"build":         {HandOff: true},
 		"":              {HandOff: true},

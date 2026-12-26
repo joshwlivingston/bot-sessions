@@ -1,0 +1,14 @@
+watch running sessions in a terminal
+
+Run bot-sessions tui in a terminal to see every main worktree. Use bot-sessions -C DIR tui to see only sessions from DIR's main worktree.
+
+Use the Up and Down arrows to select a session. Press q to quit and leave the sessions running.
+
+Usage:
+  bot-sessions tui
+
+Flags:
+  -h, --help   help for tui
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

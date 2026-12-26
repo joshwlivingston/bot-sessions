@@ -1,0 +1,162 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/keys"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
+)
+
+func tuiInfo(root, name string, n int, mode string) runner.Info {
+	s := session.Session{Issue: n, Mode: mode, Worktree: filepath.Join(root, name), WrapperPID: os.Getpid(), Started: time.Now()}
+	options := s.Options()
+	options[runner.RootOption] = root
+	return runner.Info{Name: name, Options: options}
+}
+
+func testTUI(t *testing.T) (*tui, *fakeRunner) {
+	t.Helper()
+	e := testEnv(t, t.TempDir())
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	f := fakeRunnerOf(t, e)
+	f.file = func() (string, error) { return path, nil }
+	e.termWidth = func(io.Writer) int { return 80 }
+	e.termHeight = func(io.Writer) int { return 24 }
+	v, err := e.newTUI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v, f
+}
+
+func TestTUIList(t *testing.T) {
+	v, f := testTUI(t)
+	root := newRepo(t)
+	other := filepath.Join(t.TempDir(), filepath.Base(root))
+	failed := tuiInfo(root, "failed", 4, "build")
+	failed.Options["error"] = "failed to start"
+	ended := tuiInfo(root, "ended", 5, "review")
+	ended.Options["wrapper-pid"] = "-1"
+	dead := tuiInfo(root, "dead", 6, "build")
+	dead.Dead = true
+	f.add(t, tuiInfo(other, "other", 7, "review"), tuiInfo(root, "app", 7, "plan"), tuiInfo(root, "draft-2", 0, "draft"),
+		tuiInfo("", "unrelated", 9, "build"), failed, ended, dead)
+	rows, err := v.list()
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("listed %+v, %v", rows, err)
+	}
+	v.refresh(rows)
+	frame := v.frame(512, 24)
+	for _, want := range []string{root, other, "#7 plan", "#7 review", "draft-2 draft"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("%q lacks %q", frame, want)
+		}
+	}
+	mustGit(t, root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "init")
+	wt := filepath.Join(t.TempDir(), "linked")
+	mustGit(t, root, "worktree", "add", "--detach", wt, "HEAD")
+	v.e.dir, v.e.callerDirs = wt, []string{wt}
+	local, err := v.e.newTUI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err = local.list()
+	if err != nil || len(rows) != 2 || rows[0].name != "app" || rows[1].name != "draft-2" {
+		t.Fatalf("listed from linked worktree: %+v, %v", rows, err)
+	}
+}
+
+func TestTUISelection(t *testing.T) {
+	v, f := testTUI(t)
+	f.add(t, tuiInfo("app", "a", 1, "plan"), tuiInfo("app", "b", 2, "build"), tuiInfo("app", "c", 3, "review"))
+	rows, err := v.list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.refresh(rows)
+	v.move(1)
+	v.screen = "  first\nsecond\n\n"
+	v.refresh(rows[1:])
+	if got := v.frame(80, 12); !strings.Contains(got, "> #2 build") || !strings.HasSuffix(got, "  first\r\nsecond") {
+		t.Errorf("selection after refresh: %q", got)
+	}
+	v.move(1)
+	v.screen = "old\nnew line"
+	if got := v.frame(7, 3); got != "> #3 re\r\nList | \r\ne" {
+		t.Errorf("small frame: %q", got)
+	}
+	v.refresh(nil)
+	if got := v.frame(80, 12); !strings.Contains(got, "No running sessions.") || strings.Contains(got, "new line") {
+		t.Errorf("empty frame: %q", got)
+	}
+}
+
+type tuiOutput struct {
+	data    bytes.Buffer
+	onFrame func(string)
+}
+
+func (out *tuiOutput) Write(p []byte) (int, error) {
+	if frame, ok := strings.CutPrefix(string(p), clearScreen); ok {
+		out.onFrame(frame)
+	}
+	return out.data.Write(p)
+}
+
+func TestTUIWatch(t *testing.T) {
+	v, f := testTUI(t)
+	f.add(t, tuiInfo("app", "a", 1, "plan"), tuiInfo("app", "b", 2, "build"))
+	unblock := make(chan struct{})
+	defer close(unblock)
+	count := 0
+	f.capture = func(name string) (string, error) {
+		if name == "a" {
+			<-unblock
+			return "late", nil
+		}
+		count++
+		if count == 1 {
+			return "first", nil
+		}
+		return "second", nil
+	}
+	input := make(chan keys.Key, 2)
+	var frames []string
+	out := &tuiOutput{onFrame: func(frame string) {
+		frames = append(frames, frame)
+		if len(frames) == 1 {
+			input <- keys.Down
+		}
+		if strings.Contains(frame, "second") {
+			input <- keys.Quit
+		}
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := v.watch(ctx, out, input); err != nil {
+		t.Fatal(err)
+	}
+	got := out.data.String()
+	if !strings.Contains(got, "first") || !strings.Contains(got, "second") || !strings.HasSuffix(got, leaveAltScreen) || !strings.HasPrefix(got, enterAltScreen) || ctx.Err() != nil {
+		t.Errorf("watch output: %q", got)
+	}
+	if len(f.calls) != 0 || len(f.all(t)) != 2 {
+		t.Errorf("quit changed sessions: %v", f.calls)
+	}
+}
+
+func TestTUIRequiresTerminal(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	var stderr bytes.Buffer
+	if code := e.run([]string{"tui"}, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "run this command in a terminal") {
+		t.Errorf("exit %d: %s", code, stderr.String())
+	}
+}

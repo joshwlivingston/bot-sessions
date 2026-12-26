@@ -111,6 +111,7 @@ Available Commands:
                 draft
   test          run a repository's tests on a branch or
                 commit
+  tui           watch running sessions in a terminal
   wait          wait until a session is ready for the next
                 step
 

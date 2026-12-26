@@ -586,6 +586,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newStatusCmd(e),
 		newSubmitCmd(e),
 		newTestCmd(e),
+		newTUICmd(e),
 		newWaitCmd(e),
 	)
 	addNextFlags(root, e)
