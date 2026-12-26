@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -25,7 +27,7 @@ func newTUICmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:         "tui",
 		Short:       summary,
-		Long:        summary + "\n\nRun bot-sessions tui in a terminal to see every main worktree. Use bot-sessions -C DIR tui to see only sessions from DIR's main worktree.\n\nUse the Up and Down arrows to select a session. Press q to quit and leave the sessions running.\n\nPress i to type in the selected session. Every key goes to the session until you press Ctrl+] to return to the list.",
+		Long:        summary + "\n\nRun bot-sessions tui in a terminal to see every main worktree. Use bot-sessions -C DIR tui to see only sessions from DIR's main worktree.\n\nUse the Up and Down arrows to select a session. Press q to quit and leave the sessions running.\n\nPress n to select the next session marked waiting. Press a number shown on the permission menu or Esc to answer. Use typing mode to enter a Codex confirmation code.\n\nPress i to type in the selected session. Every key goes to the session until you press Ctrl+] to return to the list.",
 		Annotations: withoutApproval(nil),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			if len(args) != 0 {
@@ -67,18 +69,21 @@ type paneID struct {
 type tuiRow struct {
 	paneID
 	root, heading, label string
+	agent, answers       string
 }
 
 type tui struct {
-	e       *env
-	r       runner.Runner
-	root    string
-	rows    []tuiRow
-	index   int
-	screen  string
-	typing  bool
-	discard bool
-	escape  string
+	e         *env
+	r         runner.Runner
+	root      string
+	rows      []tuiRow
+	index     int
+	screen    string
+	typing    bool
+	discard   bool
+	escape    string
+	escScreen string
+	revision  uint64
 }
 
 func (e *env) newTUI() (*tui, error) {
@@ -117,7 +122,7 @@ func (v *tui) list() ([]tuiRow, error) {
 		}
 		rows = append(rows, tuiRow{
 			paneID: paneID{s.Name, s.Started.UTC()}, root: root, heading: base,
-			label: strings.TrimSpace(s.Label() + " " + s.Mode),
+			agent: recordedAgent(s.Agent), label: strings.TrimSpace(s.Label() + " " + s.Mode),
 		})
 	}
 	for i, row := range rows {
@@ -143,6 +148,13 @@ func (v *tui) selected() paneID {
 
 func (v *tui) refresh(rows []tuiRow) {
 	old := v.selected()
+	answers := map[paneID]string{}
+	for _, row := range v.rows {
+		answers[row.paneID] = row.answers
+	}
+	for i, row := range rows {
+		rows[i].answers = answers[row.paneID]
+	}
 	v.rows = rows
 	v.index = max(0, min(v.index, len(rows)-1))
 	for i, row := range rows {
@@ -217,7 +229,11 @@ func (v *tui) frame(width, height int) string {
 			prefix = "> "
 			cursor = len(lines)
 		}
-		lines = append(lines, prefix+row.label)
+		label := row.label
+		if row.answers != "" {
+			label += " [waiting]"
+		}
+		lines = append(lines, prefix+label)
 	}
 	if len(lines) == 0 {
 		lines = append(lines, "No running sessions.")
@@ -237,7 +253,7 @@ func (v *tui) frame(width, height int) string {
 	} else if v.typing {
 		lines = append(lines, "Typing | Ctrl+] list")
 	} else {
-		lines = append(lines, "List | Up/Down select | i type | q quit")
+		lines = append(lines, "List | Up/Down select | n waiting | number/Esc answer | i type | q quit")
 	}
 	var frame, pane []string
 	for _, line := range lines[:min(height, len(lines))] {
@@ -248,6 +264,42 @@ func (v *tui) frame(width, height int) string {
 	}
 	frame = append(frame, pane[max(0, len(pane)-(height-len(frame))):]...)
 	return strings.Join(frame, "\r\n")
+}
+
+func (v *tui) observe(id paneID, text string) {
+	for i, row := range v.rows {
+		if row.paneID != id {
+			continue
+		}
+		switch row.agent {
+		case claude.Program:
+			v.rows[i].answers = claude.PermissionKeys(text)
+		case codex.Program:
+			v.rows[i].answers = codex.PermissionKeys(text)
+		}
+		if i == v.index {
+			v.screen = text
+		}
+		return
+	}
+}
+
+func (v *tui) nextWaiting() {
+	for n := 1; n < len(v.rows); n++ {
+		i := (v.index + n) % len(v.rows)
+		if v.rows[i].answers != "" {
+			v.move(i - v.index)
+			return
+		}
+	}
+}
+
+func (v *tui) answer(key string) error {
+	if v.screen == "" || len(v.rows) == 0 || !strings.Contains(v.rows[v.index].answers, key) {
+		return nil
+	}
+	_, err := v.send(key)
+	return err
 }
 
 func (v *tui) send(text string) (bool, error) {
@@ -264,6 +316,19 @@ func (v *tui) send(text string) (bool, error) {
 	if !slices.ContainsFunc(rows, func(row tuiRow) bool { return row.paneID == id }) {
 		v.refresh(rows)
 		return false, nil
+	}
+	if !v.typing {
+		fresh, err := v.r.Capture(id.name)
+		v.revision++
+		if err != nil {
+			v.observe(id, "Pane unavailable.")
+			return false, nil
+		}
+		if fresh != v.screen {
+			v.observe(id, fresh)
+			return false, nil
+		}
+		v.rows[v.index].answers = ""
 	}
 	return true, v.r.Send(id.name, []byte(text))
 }
@@ -316,6 +381,11 @@ func (v *tui) handle(data string) (quit bool, err error) {
 			return true, nil
 		case 0x1b:
 			v.escape = "\x1b"
+			v.escScreen = v.screen
+		case 'n':
+			v.nextWaiting()
+		case '1', '2', '3', '4', '5', '6', '7', '8', '9':
+			return false, v.answer(string(b))
 		case 'i':
 			v.typing = len(v.rows) > 0
 		}
@@ -346,12 +416,14 @@ func (v *tui) watch(ctx context.Context, out io.Writer, input <-chan string) err
 		}()
 	}
 	type capture struct {
-		id   paneID
-		text string
+		id       paneID
+		text     string
+		revision uint64
 	}
 	captures := make(chan capture, 2)
 	busy := map[paneID]bool{}
-	pending := false
+	var pending []paneID
+	var esc <-chan time.Time
 	poll()
 	last := ""
 	for {
@@ -367,13 +439,26 @@ func (v *tui) watch(ctx context.Context, out io.Writer, input <-chan string) err
 				return list.err
 			}
 			v.refresh(list.rows)
-			pending = true
+			if len(pending) == 0 {
+				for _, row := range v.rows {
+					if !busy[row.paneID] {
+						pending = append(pending, row.paneID)
+					}
+				}
+			}
 		case result := <-captures:
 			delete(busy, result.id)
-			if result.id == v.selected() {
-				v.screen = result.text
-				pending = false
+			if result.revision == v.revision {
+				v.observe(result.id, result.text)
 			}
+		case <-esc:
+			esc = nil
+			if v.escape == "\x1b" && v.escScreen == v.screen {
+				if err := v.answer("\x1b"); err != nil {
+					return err
+				}
+			}
+			v.escape = ""
 		case data, ok := <-input:
 			if !ok {
 				return nil
@@ -381,18 +466,30 @@ func (v *tui) watch(ctx context.Context, out io.Writer, input <-chan string) err
 			if quit, err := v.handle(data); quit || err != nil {
 				return err
 			}
+			esc = nil
+			if v.escape == "\x1b" {
+				esc = time.After(100 * time.Millisecond)
+			}
 		}
-		id := v.selected()
-		pending = pending || old != id
-		if pending && id.name != "" && !busy[id] && len(busy) < cap(captures) {
-			pending = false
+		// Navigation gets the next free slot, even during a background scan.
+		if id := v.selected(); id.name != "" && !busy[id] && (old != id || slices.Contains(pending, id)) {
+			pending = slices.DeleteFunc(pending, func(p paneID) bool { return p == id })
+			pending = append([]paneID{id}, pending...)
+		}
+		for len(pending) > 0 && len(busy) < cap(captures) {
+			id := pending[0]
+			pending = pending[1:]
+			if !slices.ContainsFunc(v.rows, func(row tuiRow) bool { return row.paneID == id }) {
+				continue
+			}
+			revision := v.revision
 			busy[id] = true
 			go func() {
 				text, err := v.r.Capture(id.name)
 				if err != nil {
 					text = "Pane unavailable."
 				}
-				captures <- capture{id, text}
+				captures <- capture{id, text, revision}
 			}()
 		}
 		frame := v.frame(v.e.termWidth(out), v.e.termHeight(out))

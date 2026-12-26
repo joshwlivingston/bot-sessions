@@ -349,6 +349,91 @@ func TestTUISendFailure(t *testing.T) {
 	}
 }
 
+const claudeMenu = "Do you want to proceed?\n❯ 1. Yes\n  2. No\nEsc to cancel"
+
+func TestTUIPermissions(t *testing.T) {
+	v, f := testTUI(t)
+	b := tuiInfo("beta", "b", 2, "build")
+	b.Options["agent"] = "codex"
+	f.add(t, tuiInfo("alpha", "a", 1, "plan"), b, tuiInfo("beta", "c", 3, "plan"))
+	rows, err := v.list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.refresh(rows)
+	key := func(data string) {
+		t.Helper()
+		if quit, err := v.handle(data); err != nil || quit {
+			t.Fatalf("%q: quit %t, %v", data, quit, err)
+		}
+	}
+	key("n")
+	if v.selected().name != "a" {
+		t.Error("n moved without a prompt")
+	}
+	const form = "Type approve SAMPLE to run this command once.\nenter to submit · esc to cancel"
+	v.observe(rows[0].paneID, claudeMenu)
+	v.observe(rows[1].paneID, form)
+	if got := v.frame(80, 24); strings.Count(got, "[waiting]") != 2 {
+		t.Error(got)
+	}
+	key("n")
+	if v.selected().name != "b" {
+		t.Fatalf("n selected %s", v.selected().name)
+	}
+	v.observe(v.selected(), form)
+	key("1")
+	key("n")
+	if v.selected().name != "a" {
+		t.Fatal("n failed to wrap")
+	}
+	v.observe(v.selected(), claudeMenu)
+	key("9")
+	f.capture = func(string) (string, error) { return "New command\n" + claudeMenu, nil }
+	key("1")
+	if len(f.calls) != 0 {
+		t.Fatalf("form, unmatched digit or stale prompt sent %q", f.calls)
+	}
+	key("2")
+	if len(f.calls) != 1 || f.calls[0] != "send a 2" {
+		t.Fatalf("answers %q", f.calls)
+	}
+	v.observe(v.selected(), claudeMenu)
+	f.capture = func(string) (string, error) { return "", errors.New("gone") }
+	key("1")
+	if len(f.calls) != 1 || strings.Contains(v.frame(80, 24), "#1 plan [waiting]") {
+		t.Errorf("failed capture: calls %q, frame %q", f.calls, v.frame(80, 24))
+	}
+}
+
+func TestTUIEsc(t *testing.T) {
+	v, f := testTUI(t)
+	f.add(t, tuiInfo("alpha", "a", 1, "plan"), tuiInfo("beta", "b", 2, "plan"))
+	f.capture = func(string) (string, error) { return claudeMenu, nil }
+	input := make(chan string, 3)
+	stage := 0
+	out := &tuiOutput{onFrame: func(frame string) {
+		switch {
+		case stage == 0 && strings.Count(frame, "[waiting]") == 2:
+			stage++
+			input <- "\x1b"
+			input <- "["
+			input <- "B"
+		case stage == 1 && strings.Contains(frame, "> #2 plan") && strings.Contains(frame, claudeMenu[:10]):
+			stage++
+			input <- "\x1b"
+		case stage == 2 && !strings.Contains(frame, "#2 plan [waiting]"):
+			stage++
+			input <- "q"
+		}
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := v.watch(ctx, out, input); err != nil || stage != 3 || len(f.calls) != 1 || f.calls[0] != "send b \x1b" {
+		t.Errorf("stage %d, calls %q, %v: %q", stage, f.calls, err, out.data.String())
+	}
+}
+
 func TestTUIRequiresTerminal(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	var stderr bytes.Buffer
