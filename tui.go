@@ -83,7 +83,7 @@ type tui struct {
 	discard   bool
 	escape    string
 	escScreen string
-	revision  uint64
+	capturing map[paneID]bool
 }
 
 func (e *env) newTUI() (*tui, error) {
@@ -294,12 +294,12 @@ func (v *tui) nextWaiting() {
 	}
 }
 
-func (v *tui) answer(key string) error {
+func (v *tui) answer(key string) (bool, error) {
 	if v.screen == "" || len(v.rows) == 0 || !strings.Contains(v.rows[v.index].answers, key) {
-		return nil
+		return false, nil
 	}
 	_, err := v.send(key)
-	return err
+	return true, err
 }
 
 func (v *tui) send(text string) (bool, error) {
@@ -319,7 +319,9 @@ func (v *tui) send(text string) (bool, error) {
 	}
 	if !v.typing {
 		fresh, err := v.r.Capture(id.name)
-		v.revision++
+		if _, busy := v.capturing[id]; busy {
+			v.capturing[id] = false
+		}
 		if err != nil {
 			v.observe(id, "Pane unavailable.")
 			return false, nil
@@ -385,7 +387,9 @@ func (v *tui) handle(data string) (quit bool, err error) {
 		case 'n':
 			v.nextWaiting()
 		case '1', '2', '3', '4', '5', '6', '7', '8', '9':
-			return false, v.answer(string(b))
+			if offered, err := v.answer(string(b)); offered {
+				return false, err
+			}
 		case 'i':
 			v.typing = len(v.rows) > 0
 		}
@@ -416,18 +420,19 @@ func (v *tui) watch(ctx context.Context, out io.Writer, input <-chan string) err
 		}()
 	}
 	type capture struct {
-		id       paneID
-		text     string
-		revision uint64
+		id   paneID
+		text string
 	}
 	captures := make(chan capture, 2)
-	busy := map[paneID]bool{}
+	// A false entry drops a capture that began before a prompt recheck.
+	v.capturing = map[paneID]bool{}
 	var pending []paneID
 	var esc <-chan time.Time
 	poll()
 	last := ""
 	for {
 		old := v.selected()
+		refreshSelected := false
 		select {
 		case <-ctx.Done():
 			return nil
@@ -439,22 +444,23 @@ func (v *tui) watch(ctx context.Context, out io.Writer, input <-chan string) err
 				return list.err
 			}
 			v.refresh(list.rows)
+			refreshSelected = true
 			if len(pending) == 0 {
 				for _, row := range v.rows {
-					if !busy[row.paneID] {
+					if _, busy := v.capturing[row.paneID]; !busy && row.paneID != v.selected() {
 						pending = append(pending, row.paneID)
 					}
 				}
 			}
 		case result := <-captures:
-			delete(busy, result.id)
-			if result.revision == v.revision {
+			if v.capturing[result.id] {
 				v.observe(result.id, result.text)
 			}
+			delete(v.capturing, result.id)
 		case <-esc:
 			esc = nil
 			if v.escape == "\x1b" && v.escScreen == v.screen {
-				if err := v.answer("\x1b"); err != nil {
+				if _, err := v.answer("\x1b"); err != nil {
 					return err
 				}
 			}
@@ -472,24 +478,24 @@ func (v *tui) watch(ctx context.Context, out io.Writer, input <-chan string) err
 			}
 		}
 		// Navigation gets the next free slot, even during a background scan.
-		if id := v.selected(); id.name != "" && !busy[id] && (old != id || slices.Contains(pending, id)) {
-			pending = slices.DeleteFunc(pending, func(p paneID) bool { return p == id })
-			pending = append([]paneID{id}, pending...)
+		selected := v.selected()
+		if _, busy := v.capturing[selected]; selected.name != "" && !busy && (old != selected || refreshSelected) {
+			pending = slices.DeleteFunc(pending, func(p paneID) bool { return p == selected })
+			pending = append([]paneID{selected}, pending...)
 		}
-		for len(pending) > 0 && len(busy) < cap(captures) {
+		for len(pending) > 0 && len(v.capturing) < cap(captures) {
 			id := pending[0]
 			pending = pending[1:]
 			if !slices.ContainsFunc(v.rows, func(row tuiRow) bool { return row.paneID == id }) {
 				continue
 			}
-			revision := v.revision
-			busy[id] = true
+			v.capturing[id] = true
 			go func() {
 				text, err := v.r.Capture(id.name)
 				if err != nil {
 					text = "Pane unavailable."
 				}
-				captures <- capture{id, text, revision}
+				captures <- capture{id, text}
 			}()
 		}
 		frame := v.frame(v.e.termWidth(out), v.e.termHeight(out))

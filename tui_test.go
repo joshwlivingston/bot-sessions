@@ -388,9 +388,11 @@ func TestTUIPermissions(t *testing.T) {
 		t.Fatal("n failed to wrap")
 	}
 	v.observe(v.selected(), claudeMenu)
-	key("9")
+	if quit, err := v.handle("9q"); err != nil || !quit {
+		t.Errorf("unmatched digit followed by q: quit %t, %v", quit, err)
+	}
 	f.capture = func(string) (string, error) { return "New command\n" + claudeMenu, nil }
-	key("1")
+	key("12")
 	if len(f.calls) != 0 {
 		t.Fatalf("form, unmatched digit or stale prompt sent %q", f.calls)
 	}
@@ -403,6 +405,84 @@ func TestTUIPermissions(t *testing.T) {
 	key("1")
 	if len(f.calls) != 1 || strings.Contains(v.frame(80, 24), "#1 plan [waiting]") {
 		t.Errorf("failed capture: calls %q, frame %q", f.calls, v.frame(80, 24))
+	}
+}
+
+func TestTUISelectedRefreshDuringScan(t *testing.T) {
+	v, f := testTUI(t)
+	f.add(t, tuiInfo("app", "a", 1, "plan"), tuiInfo("app", "b", 2, "plan"), tuiInfo("app", "c", 3, "plan"), tuiInfo("app", "d", 4, "plan"))
+	hold := make(chan struct{})
+	defer close(hold)
+	allowOne := make(chan struct{})
+	release := sync.OnceFunc(func() { close(allowOne) })
+	defer release()
+	timer := time.AfterFunc(900*time.Millisecond, release)
+	defer timer.Stop()
+	first := true
+	f.capture = func(name string) (string, error) {
+		switch name {
+		case "a":
+			if first {
+				first = false
+				return "first", nil
+			}
+			return "updated", nil
+		case "b":
+			<-allowOne
+		default:
+			<-hold
+		}
+		return "", nil
+	}
+	input := make(chan string, 1)
+	out := &tuiOutput{onFrame: func(frame string) {
+		if strings.Contains(frame, "updated") {
+			input <- "q"
+		}
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := v.watch(ctx, out, input); err != nil || ctx.Err() != nil || !strings.Contains(out.data.String(), "updated") {
+		t.Errorf("refresh during scan: %v, %q", err, out.data.String())
+	}
+}
+
+func TestTUIPromptDuringAnswer(t *testing.T) {
+	v, f := testTUI(t)
+	f.add(t, tuiInfo("app", "a", 1, "plan"), tuiInfo("app", "b", 2, "plan"))
+	unblock := make(chan struct{})
+	release := sync.OnceFunc(func() { close(unblock) })
+	defer release()
+	first := true
+	f.capture = func(name string) (string, error) {
+		if name == "b" {
+			<-unblock
+			if !first {
+				return "", nil
+			}
+			first = false
+		}
+		return claudeMenu, nil
+	}
+	stage := 0
+	input := make(chan string, 1)
+	out := &tuiOutput{onFrame: func(frame string) {
+		switch {
+		case stage == 0 && strings.Contains(frame, "#1 plan [waiting]"):
+			input <- "1"
+			stage++
+		case stage == 1 && !strings.Contains(frame, "#1 plan [waiting]"):
+			release()
+			stage++
+		case stage == 2 && strings.Contains(frame, "#2 plan [waiting]"):
+			stage++
+			input <- "q"
+		}
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := v.watch(ctx, out, input); err != nil || stage != 3 || len(f.calls) != 1 || f.calls[0] != "send a 1" {
+		t.Errorf("stage %d, %v, %v: %q", stage, f.calls, err, out.data.String())
 	}
 }
 

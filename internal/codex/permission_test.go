@@ -17,6 +17,8 @@ func TestPermissionKeys(t *testing.T) {
 	for _, tc := range []struct{ screen, keys string }{
 		{menu, "12\x1b"},
 		{form, "\x1b"},
+		{form + "\nAnother question?\n› Type your answer\nenter to submit · esc to cancel", ""},
+		{"Type approve\nSAMPLE\n› Type your answer\nenter to submit · esc to cancel", "\x1b"},
 		{form + "\n› Write a change", ""},
 		{menu + "\nDone.", ""},
 		{"› 1. Red\n2. Blue\nPress enter to confirm or esc to cancel", ""},
