@@ -24,6 +24,7 @@ func TestPermissionKeys(t *testing.T) {
 		{"› 1. Red\n2. Blue\nPress enter to confirm or esc to cancel", ""},
 		{"1. Yes\n2. No\nPress enter to confirm or esc to cancel", ""},
 		{"A question\nenter to submit · esc to cancel", ""},
+		{"Another question?\n› Type approve SAMPLE\nenter to submit · esc to cancel", ""},
 	} {
 		if got := PermissionKeys(tc.screen); got != tc.keys {
 			t.Errorf("%q: keys %q, want %q", tc.screen, got, tc.keys)

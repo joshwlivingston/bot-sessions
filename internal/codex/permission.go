@@ -9,7 +9,7 @@ import (
 
 var permissionFooter = regexp.MustCompile(`(?i)(?:^|\n)\s*(?:press\s+)?enter\s+to\s+(confirm|submit)[^\n]*?\s+esc\s+to\s+cancel(?:\s+or\s+\S+\s+to\s+open\s+thread)?$`)
 
-var confirmationField = regexp.MustCompile(`Type\s+approve\s+[A-Za-z2-7]{6}\s*(?:[›❯>][^\n]*|Type your answer)?\s*\z`)
+var confirmationField = regexp.MustCompile(`(?m)^[ \t]*Type\s+approve\s+[A-Za-z2-7]{6}\s*(?:[›❯>][^\n]*|Type your answer)?\s*\z`)
 
 func PermissionKeys(screen string) string {
 	screen = strings.TrimSpace(screen)

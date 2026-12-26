@@ -416,8 +416,6 @@ func TestTUISelectedRefreshDuringScan(t *testing.T) {
 	allowOne := make(chan struct{})
 	release := sync.OnceFunc(func() { close(allowOne) })
 	defer release()
-	timer := time.AfterFunc(900*time.Millisecond, release)
-	defer timer.Stop()
 	first := true
 	f.capture = func(name string) (string, error) {
 		switch name {
@@ -436,8 +434,15 @@ func TestTUISelectedRefreshDuringScan(t *testing.T) {
 	}
 	input := make(chan string, 1)
 	out := &tuiOutput{onFrame: func(frame string) {
-		if strings.Contains(frame, "updated") {
+		switch {
+		case strings.Contains(frame, "updated"):
 			input <- "q"
+		case strings.Contains(frame, "#2 build"):
+			release()
+		case strings.Contains(frame, "first"):
+			if err := f.Set("b", map[string]string{"mode": "build"}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
