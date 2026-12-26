@@ -16,7 +16,7 @@ import (
 // BOT_SESSIONS_HELPER.
 func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == "pane-input" {
-		restore, err := keys.Raw(os.Stdin)
+		input, restore, err := keys.Forward(os.Stdin)
 		if err != nil {
 			fmt.Println(err)
 			os.Exit(1)
@@ -24,15 +24,11 @@ func TestMain(m *testing.M) {
 		defer restore()
 		fmt.Println("ready")
 		var received []byte
-		buf := make([]byte, 64)
-		for {
-			n, err := os.Stdin.Read(buf)
-			if err != nil {
-				return
-			}
-			received = append(received, buf[:n]...)
+		for data := range input {
+			received = append(received, data...)
 			fmt.Printf("  bytes %x\n", received)
 		}
+		return
 	}
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":

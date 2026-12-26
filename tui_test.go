@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -128,15 +128,15 @@ func TestTUIWatch(t *testing.T) {
 		}
 		return "second", nil
 	}
-	input := make(chan keys.Key, 2)
+	input := make(chan string, 2)
 	var frames []string
 	out := &tuiOutput{onFrame: func(frame string) {
 		frames = append(frames, frame)
 		if len(frames) == 1 {
-			input <- keys.Down
+			input <- "\x1b[B"
 		}
 		if strings.Contains(frame, "second") {
-			input <- keys.Quit
+			input <- "q"
 		}
 	}}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -150,6 +150,75 @@ func TestTUIWatch(t *testing.T) {
 	}
 	if len(f.calls) != 0 || len(f.all(t)) != 2 {
 		t.Errorf("quit changed sessions: %v", f.calls)
+	}
+}
+
+func TestTUITyping(t *testing.T) {
+	v, f := testTUI(t)
+	f.add(t, tuiInfo("app", "a", 1, "plan"), tuiInfo("app", "b", 2, "build"))
+	rows, err := v.list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.refresh(rows)
+	for _, data := range []string{"\x1b", "[", "Bi", "é\r\n\x03\x1a1q", "\x1b", "[A\x1b"} {
+		if quit, err := v.handle(data); quit || err != nil {
+			t.Fatalf("%q: quit %v, %v", data, quit, err)
+		}
+	}
+	if got := v.frame(80, 12); !strings.Contains(got, "Typing | Ctrl+] list") || !strings.Contains(got, "> #2 build") {
+		t.Error(got)
+	}
+	if quit, err := v.handle("\x1dq"); !quit || err != nil || v.typing {
+		t.Errorf("Ctrl+] q: quit %v, typing %v, %v", quit, v.typing, err)
+	}
+	var sent string
+	for _, call := range f.calls {
+		data, ok := strings.CutPrefix(call, "send b ")
+		if !ok {
+			t.Fatalf("unexpected call %q", call)
+		}
+		sent += data
+	}
+	if sent != "é\r\n\x03\x1a1q\x1b[A\x1b" {
+		t.Errorf("sent %q", sent)
+	}
+}
+
+func TestTUITypingReplacement(t *testing.T) {
+	v, f := testTUI(t)
+	info := tuiInfo("app", "a", 1, "plan")
+	f.add(t, info)
+	rows, err := v.list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.refresh(rows)
+	if _, err := v.handle("i"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Set("a", map[string]string{"started": time.Now().Add(time.Second).Format(time.RFC3339Nano)}); err != nil {
+		t.Fatal(err)
+	}
+	if quit, err := v.handle("input\x1dq"); quit || err != nil || v.typing || len(f.calls) != 0 {
+		t.Errorf("replacement: quit %v, typing %v, calls %q, %v", quit, v.typing, f.calls, err)
+	}
+}
+
+func TestTUISendFailure(t *testing.T) {
+	v, f := testTUI(t)
+	f.add(t, tuiInfo("app", "a", 1, "plan"))
+	f.sendErr = errors.New("pane closed")
+	input := make(chan string, 1)
+	out := &tuiOutput{onFrame: func(frame string) {
+		if strings.Contains(frame, "> #1 plan") {
+			input <- "ix"
+		}
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := v.watch(ctx, out, input); !errors.Is(err, f.sendErr) || !strings.HasSuffix(out.data.String(), leaveAltScreen) {
+		t.Errorf("send error: %v, output: %q", err, out.data.String())
 	}
 }
 

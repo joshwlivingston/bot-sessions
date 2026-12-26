@@ -12,12 +12,20 @@ import (
 // a function that restores its old mode. ISIG stays on, and Ctrl+C still
 // raises an interrupt.
 func Raw(f *os.File) (restore func(), err error) {
+	return raw(f, false)
+}
+
+func raw(f *os.File, forward bool) (restore func(), err error) {
 	var old syscall.Termios
 	if err := ioctl(f, getTermios, &old); err != nil {
 		return nil, err
 	}
 	raw := old
 	raw.Lflag &^= syscall.ICANON | syscall.ECHO
+	if forward {
+		raw.Lflag &^= syscall.ISIG | syscall.IEXTEN
+		raw.Iflag &^= syscall.ICRNL | syscall.INLCR | syscall.IGNCR | syscall.IXON | syscall.IXOFF | syscall.ISTRIP | syscall.PARMRK | syscall.BRKINT
+	}
 	raw.Cc[syscall.VMIN] = 1
 	raw.Cc[syscall.VTIME] = 0
 	if err := ioctl(f, setTermios, &raw); err != nil {

@@ -313,9 +313,6 @@ func TestMultiplexer(t *testing.T) {
 	if err := m.Send(target, []byte(input)); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "windows" {
-		input = strings.ReplaceAll(input, "\r", "\n")
-	}
 	waitFor(target, fmt.Sprintf("  bytes %x", input))
 	if screen, err := m.Capture(other); err != nil || !strings.Contains(screen, "ready") || strings.Contains(screen, "bytes") {
 		t.Errorf("other pane = %q, %v, want only ready", screen, err)

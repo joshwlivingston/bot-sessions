@@ -24,7 +24,7 @@ func newTUICmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:         "tui",
 		Short:       summary,
-		Long:        summary + "\n\nRun bot-sessions tui in a terminal to see every main worktree. Use bot-sessions -C DIR tui to see only sessions from DIR's main worktree.\n\nUse the Up and Down arrows to select a session. Press q to quit and leave the sessions running.",
+		Long:        summary + "\n\nRun bot-sessions tui in a terminal to see every main worktree. Use bot-sessions -C DIR tui to see only sessions from DIR's main worktree.\n\nUse the Up and Down arrows to select a session. Press q to quit and leave the sessions running.\n\nPress i to type in the selected session. Every key goes to the session until you press Ctrl+] to return to the list.",
 		Annotations: withoutApproval(nil),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			if len(args) != 0 {
@@ -50,12 +50,12 @@ func (e *env) runTUI(out io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	restore, err := keys.Raw(os.Stdin)
+	input, restore, err := keys.Forward(os.Stdin)
 	if err != nil {
 		return err
 	}
 	defer restore()
-	return v.watch(ctx, out, keys.Read(os.Stdin))
+	return v.watch(ctx, out, input)
 }
 
 type paneID struct {
@@ -75,6 +75,8 @@ type tui struct {
 	rows   []tuiRow
 	index  int
 	screen string
+	typing bool
+	escape string
 }
 
 func (e *env) newTUI() (*tui, error) {
@@ -149,6 +151,8 @@ func (v *tui) refresh(rows []tuiRow) {
 	}
 	if v.selected() != old {
 		v.screen = ""
+		v.typing = false
+		v.escape = ""
 	}
 }
 
@@ -190,7 +194,11 @@ func (v *tui) frame(width, height int) string {
 		}
 	}
 	lines = lines[top:min(len(lines), top+limit)]
-	lines = append(lines, "List | Up/Down select | q quit")
+	if v.typing {
+		lines = append(lines, "Typing | Ctrl+] list")
+	} else {
+		lines = append(lines, "List | Up/Down select | i type | q quit")
+	}
 	pane := wrapRows(strings.Split(strings.TrimRight(v.screen, "\n "), "\n"), width)
 	lines = append(lines, pane[max(0, len(pane)-max(0, height-len(lines))):]...)
 	lines = lines[:min(height, len(lines))]
@@ -206,7 +214,71 @@ func (v *tui) frame(width, height int) string {
 	return strings.Join(lines, "\r\n")
 }
 
-func (v *tui) watch(ctx context.Context, out io.Writer, input <-chan keys.Key) error {
+func (v *tui) current() (bool, error) {
+	id := v.selected()
+	rows, err := v.list()
+	if err != nil {
+		return false, err
+	}
+	if !slices.ContainsFunc(rows, func(row tuiRow) bool { return row.paneID == id }) {
+		v.refresh(rows)
+		return false, nil
+	}
+	return true, nil
+}
+
+func (v *tui) handle(data string) (quit bool, err error) {
+	for len(data) > 0 {
+		if v.typing {
+			text, rest, leave := strings.Cut(data, "\x1d")
+			if text != "" {
+				if ok, err := v.current(); !ok {
+					return false, err
+				}
+				if err := v.r.Send(v.selected().name, []byte(text)); err != nil {
+					return false, err
+				}
+			}
+			v.typing = !leave
+			data = rest
+			continue
+		}
+		b := data[0]
+		data = data[1:]
+		if v.escape == "\x1b" && (b == '[' || b == 'O') {
+			v.escape += string(b)
+			continue
+		}
+		if len(v.escape) > 1 && b >= 0x20 {
+			if b < 0x40 {
+				v.escape = "params"
+				continue
+			}
+			if len(v.escape) == 2 {
+				switch b {
+				case 'A':
+					v.move(-1)
+				case 'B':
+					v.move(1)
+				}
+			}
+			v.escape = ""
+			continue
+		}
+		v.escape = ""
+		switch b {
+		case 3, 'q', 'Q':
+			return true, nil
+		case 0x1b:
+			v.escape = "\x1b"
+		case 'i':
+			v.typing = len(v.rows) > 0
+		}
+	}
+	return false, nil
+}
+
+func (v *tui) watch(ctx context.Context, out io.Writer, input <-chan string) error {
 	s := screen{w: out}
 	s.enter()
 	defer s.leave()
@@ -265,15 +337,12 @@ func (v *tui) watch(ctx context.Context, out io.Writer, input <-chan keys.Key) e
 			}
 		case text := <-captures:
 			v.screen, captures = text, nil
-		case key, ok := <-input:
-			if !ok || key == keys.Quit {
+		case data, ok := <-input:
+			if !ok {
 				return nil
 			}
-			switch key {
-			case keys.Up:
-				v.move(-1)
-			case keys.Down:
-				v.move(1)
+			if quit, err := v.handle(data); quit || err != nil {
+				return err
 			}
 		}
 		if old != v.selected() {

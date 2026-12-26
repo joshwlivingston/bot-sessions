@@ -4,6 +4,8 @@ Run bot-sessions tui in a terminal to see every main worktree. Use bot-sessions 
 
 Use the Up and Down arrows to select a session. Press q to quit and leave the sessions running.
 
+Press i to type in the selected session. Every key goes to the session until you press Ctrl+] to return to the list.
+
 Usage:
   bot-sessions tui
 
