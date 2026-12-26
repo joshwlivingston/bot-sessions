@@ -16,6 +16,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
+	"github.com/rivo/uniseg"
 	"github.com/spf13/cobra"
 )
 
@@ -163,6 +164,38 @@ func (v *tui) move(delta int) {
 	}
 }
 
+// A wide character must fit on one row, even when the terminal is narrower
+// than the captured pane. Count grapheme clusters to keep accents together.
+func tuiLines(lines []string, text string, width int, wrap bool) []string {
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text)
+	start, used := 0, 0
+	g := uniseg.NewGraphemes(text)
+	for g.Next() {
+		from, to := g.Positions()
+		cells := g.Width()
+		if used+cells > width {
+			if !wrap {
+				return append(lines, text[start:from])
+			}
+			if used > 0 {
+				lines = append(lines, text[start:from])
+			}
+			start, used = from, 0
+			if cells > width {
+				start = to
+				continue
+			}
+		}
+		used += cells
+	}
+	return append(lines, text[start:])
+}
+
 func (v *tui) frame(width, height int) string {
 	width, height = max(1, width), max(1, height)
 	var lines []string
@@ -199,19 +232,15 @@ func (v *tui) frame(width, height int) string {
 	} else {
 		lines = append(lines, "List | Up/Down select | i type | q quit")
 	}
-	pane := wrapRows(strings.Split(strings.TrimRight(v.screen, "\n "), "\n"), width)
-	lines = append(lines, pane[max(0, len(pane)-max(0, height-len(lines))):]...)
-	lines = lines[:min(height, len(lines))]
-	for i, line := range lines {
-		runes := []rune(strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return ' '
-			}
-			return r
-		}, line))
-		lines[i] = string(runes[:min(width, len(runes))])
+	var frame, pane []string
+	for _, line := range lines[:min(height, len(lines))] {
+		frame = tuiLines(frame, line, width, false)
 	}
-	return strings.Join(lines, "\r\n")
+	for line := range strings.SplitSeq(strings.TrimRight(v.screen, "\n "), "\n") {
+		pane = tuiLines(pane, line, width, true)
+	}
+	frame = append(frame, pane[max(0, len(pane)-(height-len(frame))):]...)
+	return strings.Join(frame, "\r\n")
 }
 
 func (v *tui) current() (bool, error) {
@@ -300,23 +329,13 @@ func (v *tui) watch(ctx context.Context, out io.Writer, input <-chan string) err
 			lists <- listing{rows, err}
 		}()
 	}
-	var captures chan string
-	capture := func() {
-		id := v.selected()
-		if id.name == "" {
-			captures = nil
-			return
-		}
-		// Replacing the channel discards any late result for the old selection.
-		captures = make(chan string, 1)
-		go func(ch chan string) {
-			text, err := v.r.Capture(id.name)
-			if err != nil {
-				text = "Pane unavailable."
-			}
-			ch <- text
-		}(captures)
+	type capture struct {
+		id   paneID
+		text string
 	}
+	captures := make(chan capture, 2)
+	busy := map[paneID]bool{}
+	pending := false
 	poll()
 	last := ""
 	for {
@@ -332,11 +351,13 @@ func (v *tui) watch(ctx context.Context, out io.Writer, input <-chan string) err
 				return list.err
 			}
 			v.refresh(list.rows)
-			if captures == nil && v.selected() == old {
-				capture()
+			pending = true
+		case result := <-captures:
+			delete(busy, result.id)
+			if result.id == v.selected() {
+				v.screen = result.text
+				pending = false
 			}
-		case text := <-captures:
-			v.screen, captures = text, nil
 		case data, ok := <-input:
 			if !ok {
 				return nil
@@ -345,8 +366,18 @@ func (v *tui) watch(ctx context.Context, out io.Writer, input <-chan string) err
 				return err
 			}
 		}
-		if old != v.selected() {
-			capture()
+		id := v.selected()
+		pending = pending || old != id
+		if pending && id.name != "" && !busy[id] && len(busy) < cap(captures) {
+			pending = false
+			busy[id] = true
+			go func() {
+				text, err := v.r.Capture(id.name)
+				if err != nil {
+					text = "Pane unavailable."
+				}
+				captures <- capture{id, text}
+			}()
 		}
 		frame := v.frame(v.e.termWidth(out), v.e.termHeight(out))
 		if frame != last {

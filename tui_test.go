@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -111,11 +112,21 @@ func (out *tuiOutput) Write(p []byte) (int, error) {
 	return out.data.Write(p)
 }
 
+func TestTUIWideText(t *testing.T) {
+	v, _ := testTUI(t)
+	v.rows = []tuiRow{{heading: "日本語", label: "a界b"}}
+	v.screen = "é日本"
+	if got := v.frame(5, 9); got != "日本\r\n> a界\r\nList \r\né日本" {
+		t.Errorf("wide frame: %q", got)
+	}
+}
+
 func TestTUIWatch(t *testing.T) {
 	v, f := testTUI(t)
 	f.add(t, tuiInfo("app", "a", 1, "plan"), tuiInfo("app", "b", 2, "build"))
 	unblock := make(chan struct{})
-	defer close(unblock)
+	release := sync.OnceFunc(func() { close(unblock) })
+	defer release()
 	count := 0
 	f.capture = func(name string) (string, error) {
 		if name == "a" {
@@ -129,11 +140,14 @@ func TestTUIWatch(t *testing.T) {
 		return "second", nil
 	}
 	input := make(chan string, 2)
-	var frames []string
+	moved := false
 	out := &tuiOutput{onFrame: func(frame string) {
-		frames = append(frames, frame)
-		if len(frames) == 1 {
-			input <- "\x1b[B"
+		if !moved && strings.Contains(frame, "> #1 plan") {
+			moved = true
+			input <- strings.Repeat("\x1b[B\x1b[A", 20) + "\x1b[B"
+		}
+		if strings.Contains(frame, "first") {
+			release()
 		}
 		if strings.Contains(frame, "second") {
 			input <- "q"
@@ -145,7 +159,7 @@ func TestTUIWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out.data.String()
-	if !strings.Contains(got, "first") || !strings.Contains(got, "second") || !strings.HasSuffix(got, leaveAltScreen) || !strings.HasPrefix(got, enterAltScreen) || ctx.Err() != nil {
+	if strings.Contains(got, "late") || !strings.Contains(got, "first") || !strings.Contains(got, "second") || !strings.HasSuffix(got, leaveAltScreen) || !strings.HasPrefix(got, enterAltScreen) || ctx.Err() != nil {
 		t.Errorf("watch output: %q", got)
 	}
 	if len(f.calls) != 0 || len(f.all(t)) != 2 {
