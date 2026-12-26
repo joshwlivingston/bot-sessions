@@ -222,8 +222,13 @@ func TestTUICaptureLimit(t *testing.T) {
 			stage++
 			release()
 		case stage == 4 && strings.Contains(frame, "output d"):
-			if name := <-started; name != "d" {
-				t.Errorf("next capture = %s, want d", name)
+			select {
+			case name := <-started:
+				if name != "d" {
+					t.Errorf("next capture = %s, want d", name)
+				}
+			default:
+				t.Error("capture d returned without a start event")
 			}
 			stage++
 			input <- "q"
