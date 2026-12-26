@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"reflect"
@@ -84,6 +85,23 @@ func TestSetKillAttach(t *testing.T) {
 		{"kill-session", "-t", "=app#12"},
 		{"attach-session", "-t", "=app#12"},
 		{"switch-client", "-t", "=app#12"},
+	}
+	if !slices.EqualFunc(*calls, want, slices.Equal[[]string]) {
+		t.Errorf("tmux calls = %q, want %q", *calls, want)
+	}
+}
+
+func TestCaptureAndSend(t *testing.T) {
+	m, calls := recorder("  first\r\n\r\n second\r\n")
+	if got, err := m.Capture("app#1"); err != nil || got != "  first\n\n second\n" {
+		t.Fatalf("Capture = %q, %v", got, err)
+	}
+	if err := m.Send("app#1", []byte("é;\r\x1b[A")); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{
+		{"capture-pane", "-p", "-t", "=app#1"},
+		{"send-keys", "-t", "=app#1", "-H", "c3", "a9", "3b", "0d", "1b", "5b", "41"},
 	}
 	if !slices.EqualFunc(*calls, want, slices.Equal[[]string]) {
 		t.Errorf("tmux calls = %q, want %q", *calls, want)
@@ -240,6 +258,39 @@ func TestMultiplexer(t *testing.T) {
 	}
 	if got := list(); slices.ContainsFunc(got, func(i Info) bool { return i.Name == name }) {
 		t.Errorf("List after Kill = %+v, want %s gone", got, name)
+	}
+
+	target := SessionName(root, "1", nil)
+	other := SessionName(root, "10", nil)
+	waitFor := func(name, text string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			screen, err := m.Capture(name)
+			if err == nil && strings.Contains(screen, text) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("Capture(%s) = %q, %v, want %q", name, screen, err, text)
+			}
+		}
+	}
+	for _, pane := range []string{target, other} {
+		if err := m.Start(Spec{Name: pane, Dir: root, Argv: []string{os.Args[0], "pane-input"}}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = m.Kill(pane) })
+		waitFor(pane, "ready")
+	}
+	input := "é;\r\x1b[A"
+	if err := m.Send(target, []byte(input)); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		input = strings.ReplaceAll(input, "\r", "\n")
+	}
+	waitFor(target, fmt.Sprintf("  bytes %x", input))
+	if screen, err := m.Capture(other); err != nil || !strings.Contains(screen, "ready") || strings.Contains(screen, "bytes") {
+		t.Errorf("other pane = %q, %v, want only ready", screen, err)
 	}
 }
 

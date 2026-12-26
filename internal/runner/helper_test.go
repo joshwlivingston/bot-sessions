@@ -8,11 +8,32 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/keys"
 )
 
 // TestMain lets tests run the test binary as a helper process, chosen by
 // BOT_SESSIONS_HELPER.
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "pane-input" {
+		restore, err := keys.Raw(os.Stdin)
+		if err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		defer restore()
+		fmt.Println("ready")
+		var received []byte
+		buf := make([]byte, 64)
+		for {
+			n, err := os.Stdin.Read(buf)
+			if err != nil {
+				return
+			}
+			received = append(received, buf[:n]...)
+			fmt.Printf("  bytes %x\n", received)
+		}
+	}
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
 		os.Exit(m.Run())
