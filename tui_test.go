@@ -350,6 +350,7 @@ func TestTUISendFailure(t *testing.T) {
 }
 
 const claudeMenu = "Do you want to proceed?\n❯ 1. Yes\n  2. No\nEsc to cancel"
+const codexForm = "Type approve SAMPLE to run this command once.\nType approve SAMPLE\n› Type your answer\nenter to submit · esc to cancel"
 
 func TestTUIPermissions(t *testing.T) {
 	v, f := testTUI(t)
@@ -371,9 +372,8 @@ func TestTUIPermissions(t *testing.T) {
 	if v.selected().name != "a" {
 		t.Error("n moved without a prompt")
 	}
-	const form = "Type approve SAMPLE to run this command once.\nenter to submit · esc to cancel"
 	v.observe(rows[0].paneID, claudeMenu)
-	v.observe(rows[1].paneID, form)
+	v.observe(rows[1].paneID, codexForm)
 	if got := v.frame(80, 24); strings.Count(got, "[waiting]") != 2 {
 		t.Error(got)
 	}
@@ -381,7 +381,7 @@ func TestTUIPermissions(t *testing.T) {
 	if v.selected().name != "b" {
 		t.Fatalf("n selected %s", v.selected().name)
 	}
-	v.observe(v.selected(), form)
+	v.observe(v.selected(), codexForm)
 	key("1")
 	key("n")
 	if v.selected().name != "a" {
@@ -493,8 +493,15 @@ func TestTUIPromptDuringAnswer(t *testing.T) {
 
 func TestTUIEsc(t *testing.T) {
 	v, f := testTUI(t)
-	f.add(t, tuiInfo("alpha", "a", 1, "plan"), tuiInfo("beta", "b", 2, "plan"))
-	f.capture = func(string) (string, error) { return claudeMenu, nil }
+	b := tuiInfo("beta", "b", 2, "plan")
+	b.Options["agent"] = "codex"
+	f.add(t, tuiInfo("alpha", "a", 1, "plan"), b)
+	f.capture = func(name string) (string, error) {
+		if name == "b" {
+			return codexForm, nil
+		}
+		return claudeMenu, nil
+	}
 	input := make(chan string, 3)
 	stage := 0
 	out := &tuiOutput{onFrame: func(frame string) {
@@ -504,7 +511,7 @@ func TestTUIEsc(t *testing.T) {
 			input <- "\x1b"
 			input <- "["
 			input <- "B"
-		case stage == 1 && strings.Contains(frame, "> #2 plan") && strings.Contains(frame, claudeMenu[:10]):
+		case stage == 1 && strings.Contains(frame, "> #2 plan") && strings.Contains(frame, "Type approve SAMPLE"):
 			stage++
 			input <- "\x1b"
 		case stage == 2 && !strings.Contains(frame, "#2 plan [waiting]"):
