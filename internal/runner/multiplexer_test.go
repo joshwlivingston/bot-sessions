@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -105,6 +106,33 @@ func TestCaptureAndSend(t *testing.T) {
 	}
 	if !slices.EqualFunc(*calls, want, slices.Equal[[]string]) {
 		t.Errorf("tmux calls = %q, want %q", *calls, want)
+	}
+}
+
+func TestSendPaste(t *testing.T) {
+	input := []byte(strings.Repeat("ab;\r", 3000) + "end")
+	m, calls := recorder("")
+	if err := m.Send("pane", input); err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	for _, args := range *calls {
+		got.WriteString(strings.Join(args[4:], ""))
+	}
+	if got.String() != fmt.Sprintf("%x", input) {
+		t.Error("the paste changed in transit")
+	}
+	fail := errors.New("pane closed")
+	count := 0
+	m.run = func(...string) ([]byte, error) {
+		count++
+		if count == 2 {
+			return nil, fail
+		}
+		return nil, nil
+	}
+	if err := m.Send("pane", input); !errors.Is(err, fail) || count != 2 {
+		t.Errorf("Send made %d calls and returned %v, want two calls and %v", count, err, fail)
 	}
 }
 
