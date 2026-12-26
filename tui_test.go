@@ -273,20 +273,38 @@ func TestTUITypingReplacement(t *testing.T) {
 	}
 }
 
+type duringSend struct {
+	runner.Runner
+	launch func()
+}
+
+func (r duringSend) Send(name string, data []byte) error {
+	r.launch()
+	return r.Runner.Send(name, data)
+}
+
 func TestTUILaunchDuringSend(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	started := fakeStart(t, e, "linux")
-	unlock, err := e.lockPaneNames()
+	v, f := testTUI(t)
+	v.e.copyDir = e.copyDir
+	e.lockTimeout = 0
+	f.add(t, tuiInfo("app", "a", 1, "plan"))
+	rows, err := v.list()
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.lockTimeout = 0
-	code, _, stderr := runPlanCode(e, "12")
-	unlock()
-	if code == 0 || !strings.Contains(stderr, "is still locked") || len(*started) != 0 {
-		t.Errorf("launch during input: exit %d, %q, starts %v", code, stderr, *started)
+	v.refresh(rows)
+	v.r = duringSend{f, func() {
+		code, _, stderr := runPlanCode(e, "12")
+		if code == 0 || !strings.Contains(stderr, "is still locked") || len(*started) != 0 {
+			t.Errorf("launch during input: exit %d, %q, starts %v", code, stderr, *started)
+		}
+	}}
+	if _, err := v.handle("ix"); err != nil || len(f.calls) != 1 {
+		t.Fatalf("send: %v, %v", f.calls, err)
 	}
-	if code, _, stderr = runPlanCode(e, "12"); code != 0 || len(*started) != 1 {
+	if code, _, stderr := runPlanCode(e, "12"); code != 0 || len(*started) != 1 {
 		t.Errorf("launch after input: exit %d, %q", code, stderr)
 	}
 }
