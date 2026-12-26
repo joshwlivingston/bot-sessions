@@ -131,12 +131,16 @@ func TestTUIWatch(t *testing.T) {
 	unblock := make(chan struct{})
 	release := sync.OnceFunc(func() { close(unblock) })
 	defer release()
+	selected := make(chan struct{})
+	show := sync.OnceFunc(func() { close(selected) })
+	defer show()
 	count := 0
 	f.capture = func(name string) (string, error) {
 		if name == "a" {
 			<-unblock
 			return "late", nil
 		}
+		<-selected
 		count++
 		if count == 1 {
 			return "first", nil
@@ -149,6 +153,9 @@ func TestTUIWatch(t *testing.T) {
 		if !moved && strings.Contains(frame, "> #1 plan") {
 			moved = true
 			input <- strings.Repeat("\x1b[B\x1b[A", 20) + "\x1b[B"
+		}
+		if strings.Contains(frame, "> #2 build") {
+			show()
 		}
 		if strings.Contains(frame, "first") {
 			release()
@@ -173,14 +180,20 @@ func TestTUIWatch(t *testing.T) {
 
 func TestTUICaptureLimit(t *testing.T) {
 	v, f := testTUI(t)
-	f.add(t, tuiInfo("app", "a", 1, "plan"), tuiInfo("app", "b", 2, "plan"), tuiInfo("app", "c", 3, "plan"))
+	f.add(t, tuiInfo("app", "a", 1, "plan"), tuiInfo("app", "b", 2, "plan"), tuiInfo("app", "c", 3, "plan"), tuiInfo("app", "d", 4, "plan"))
+	hold := make(chan struct{})
+	defer close(hold)
 	block := make(chan struct{})
 	release := sync.OnceFunc(func() { close(block) })
 	defer release()
 	started := make(chan string, 10)
 	f.capture = func(name string) (string, error) {
 		started <- name
-		<-block
+		if name == "a" {
+			<-hold
+		} else {
+			<-block
+		}
 		return "output " + name, nil
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -199,8 +212,8 @@ func TestTUICaptureLimit(t *testing.T) {
 			input <- "\x1b[B"
 		case stage == 2 && strings.Contains(frame, "> #3 plan"):
 			stage++
-			input <- "i"
-		case stage == 3 && strings.Contains(frame, "Typing"):
+			input <- "\x1b[B"
+		case stage == 3 && strings.Contains(frame, "> #4 plan"):
 			select {
 			case name := <-started:
 				t.Errorf("third capture %s started while two were blocked", name)
@@ -208,9 +221,12 @@ func TestTUICaptureLimit(t *testing.T) {
 			}
 			stage++
 			release()
-		case stage == 4 && strings.Contains(frame, "output c"):
+		case stage == 4 && strings.Contains(frame, "output d"):
+			if name := <-started; name != "d" {
+				t.Errorf("next capture = %s, want d", name)
+			}
 			stage++
-			input <- "\x1dq"
+			input <- "q"
 		}
 	}}
 	if err := v.watch(ctx, out, input); err != nil || stage != 5 {
