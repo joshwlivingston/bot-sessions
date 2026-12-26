@@ -70,14 +70,15 @@ type tuiRow struct {
 }
 
 type tui struct {
-	e      *env
-	r      runner.Runner
-	root   string
-	rows   []tuiRow
-	index  int
-	screen string
-	typing bool
-	escape string
+	e       *env
+	r       runner.Runner
+	root    string
+	rows    []tuiRow
+	index   int
+	screen  string
+	typing  bool
+	discard bool
+	escape  string
 }
 
 func (e *env) newTUI() (*tui, error) {
@@ -152,6 +153,7 @@ func (v *tui) refresh(rows []tuiRow) {
 	}
 	if v.selected() != old {
 		v.screen = ""
+		v.discard = v.discard || v.typing
 		v.typing = false
 		v.escape = ""
 	}
@@ -227,7 +229,9 @@ func (v *tui) frame(width, height int) string {
 		}
 	}
 	lines = lines[top:min(len(lines), top+limit)]
-	if v.typing {
+	if v.discard {
+		lines = append(lines, "Session ended | Ctrl+] list")
+	} else if v.typing {
 		lines = append(lines, "Typing | Ctrl+] list")
 	} else {
 		lines = append(lines, "List | Up/Down select | i type | q quit")
@@ -243,7 +247,12 @@ func (v *tui) frame(width, height int) string {
 	return strings.Join(frame, "\r\n")
 }
 
-func (v *tui) current() (bool, error) {
+func (v *tui) send(text string) (bool, error) {
+	unlock, err := v.e.lockPaneNames()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	id := v.selected()
 	rows, err := v.list()
 	if err != nil {
@@ -253,19 +262,23 @@ func (v *tui) current() (bool, error) {
 		v.refresh(rows)
 		return false, nil
 	}
-	return true, nil
+	return true, v.r.Send(id.name, []byte(text))
 }
 
 func (v *tui) handle(data string) (quit bool, err error) {
 	for len(data) > 0 {
+		if v.discard {
+			_, rest, leave := strings.Cut(data, "\x1d")
+			data, v.discard = rest, !leave
+			continue
+		}
 		if v.typing {
 			text, rest, leave := strings.Cut(data, "\x1d")
 			if text != "" {
-				if ok, err := v.current(); !ok {
+				if sent, err := v.send(text); err != nil {
 					return false, err
-				}
-				if err := v.r.Send(v.selected().name, []byte(text)); err != nil {
-					return false, err
+				} else if !sent {
+					continue
 				}
 			}
 			v.typing = !leave

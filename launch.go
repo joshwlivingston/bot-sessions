@@ -226,7 +226,14 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 			spec.Options = session.Session{Agent: s.Agent, Model: s.Model, Effort: s.Effort, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now(), Auto: s.Auto}.Options()
 			spec.Options[runner.RootOption] = root
 		}
-		if err = r.Start(spec); err != nil {
+		unlock, lockErr := e.lockPaneNames()
+		if lockErr != nil {
+			err = lockErr
+			break
+		}
+		err = r.Start(spec)
+		unlock()
+		if err != nil {
 			break
 		}
 		taken = append(taken, runner.Info{Name: spec.Name})

@@ -214,8 +214,29 @@ func TestTUITypingReplacement(t *testing.T) {
 	if err := f.Set("a", map[string]string{"started": time.Now().Add(time.Second).Format(time.RFC3339Nano)}); err != nil {
 		t.Fatal(err)
 	}
-	if quit, err := v.handle("input\x1dq"); quit || err != nil || v.typing || len(f.calls) != 0 {
+	if quit, err := v.handle("input"); quit || err != nil || v.typing || len(f.calls) != 0 {
 		t.Errorf("replacement: quit %v, typing %v, calls %q, %v", quit, v.typing, f.calls, err)
+	}
+	if quit, err := v.handle("input again\x1dq"); !quit || err != nil || v.typing || len(f.calls) != 0 {
+		t.Errorf("remaining paste: quit %v, typing %v, calls %q, %v", quit, v.typing, f.calls, err)
+	}
+}
+
+func TestTUILaunchDuringSend(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	started := fakeStart(t, e, "linux")
+	unlock, err := e.lockPaneNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.lockTimeout = 0
+	code, _, stderr := runPlanCode(e, "12")
+	unlock()
+	if code == 0 || !strings.Contains(stderr, "is still locked") || len(*started) != 0 {
+		t.Errorf("launch during input: exit %d, %q, starts %v", code, stderr, *started)
+	}
+	if code, _, stderr = runPlanCode(e, "12"); code != 0 || len(*started) != 1 {
+		t.Errorf("launch after input: exit %d, %q", code, stderr)
 	}
 }
 
@@ -224,8 +245,10 @@ func TestTUISendFailure(t *testing.T) {
 	f.add(t, tuiInfo("app", "a", 1, "plan"))
 	f.sendErr = errors.New("pane closed")
 	input := make(chan string, 1)
+	queued := false
 	out := &tuiOutput{onFrame: func(frame string) {
-		if strings.Contains(frame, "> #1 plan") {
+		if !queued && strings.Contains(frame, "> #1 plan") {
+			queued = true
 			input <- "ix"
 		}
 	}}

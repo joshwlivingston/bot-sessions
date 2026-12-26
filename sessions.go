@@ -245,6 +245,19 @@ func (e *env) loadSessionsAndQueue() (records []session.Session, q queueState, e
 	return records, q, err
 }
 
+// A new pane can reuse a name across repositories. Keep launches out of
+// the gap between checking the session's start time and sending its last byte.
+func (e *env) lockPaneNames() (func(), error) {
+	dir, err := e.copyDir()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	return e.lockSessions(dir)
+}
+
 // lockSessions waits for the lock file's lock. The file stays in place, and
 // the system frees the lock when its holder exits, so a crash never leaves
 // the records locked.
