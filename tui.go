@@ -195,6 +195,9 @@ func tuiLines(lines []string, text string, width int, wrap bool) []string {
 		}
 		used += cells
 	}
+	if start > 0 && start == len(text) {
+		return lines
+	}
 	return append(lines, text[start:])
 }
 

@@ -119,6 +119,10 @@ func TestTUIWideText(t *testing.T) {
 	if got := v.frame(5, 9); got != "日本\r\n> a界\r\nList \r\né日本" {
 		t.Errorf("wide frame: %q", got)
 	}
+	v.screen = "a界"
+	if got := v.frame(1, 3); !strings.HasSuffix(got, "\r\na") {
+		t.Errorf("one cell: %q", got)
+	}
 }
 
 func TestTUIWatch(t *testing.T) {
@@ -164,6 +168,53 @@ func TestTUIWatch(t *testing.T) {
 	}
 	if len(f.calls) != 0 || len(f.all(t)) != 2 {
 		t.Errorf("quit changed sessions: %v", f.calls)
+	}
+}
+
+func TestTUICaptureLimit(t *testing.T) {
+	v, f := testTUI(t)
+	f.add(t, tuiInfo("app", "a", 1, "plan"), tuiInfo("app", "b", 2, "plan"), tuiInfo("app", "c", 3, "plan"))
+	block := make(chan struct{})
+	release := sync.OnceFunc(func() { close(block) })
+	defer release()
+	started := make(chan string, 10)
+	f.capture = func(name string) (string, error) {
+		started <- name
+		<-block
+		return "output " + name, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	input := make(chan string, 1)
+	stage := 0
+	out := &tuiOutput{onFrame: func(frame string) {
+		switch {
+		case stage < 2 && strings.Contains(frame, []string{"> #1 plan", "> #2 plan"}[stage]):
+			select {
+			case <-started:
+			case <-ctx.Done():
+				return
+			}
+			stage++
+			input <- "\x1b[B"
+		case stage == 2 && strings.Contains(frame, "> #3 plan"):
+			stage++
+			input <- "i"
+		case stage == 3 && strings.Contains(frame, "Typing"):
+			select {
+			case name := <-started:
+				t.Errorf("third capture %s started while two were blocked", name)
+			case <-time.After(50 * time.Millisecond):
+			}
+			stage++
+			release()
+		case stage == 4 && strings.Contains(frame, "output c"):
+			stage++
+			input <- "\x1dq"
+		}
+	}}
+	if err := v.watch(ctx, out, input); err != nil || stage != 5 {
+		t.Errorf("stage %d: %v, %q", stage, err, out.data.String())
 	}
 }
 
