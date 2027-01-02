@@ -107,6 +107,9 @@ func (s Session) Record(raw []byte) (int, error) {
 	if err != nil {
 		return 0, unavailable
 	}
+	if err = r.fits(); err != nil {
+		return 0, err
+	}
 	db, err := s.open()
 	if err != nil {
 		return 0, err

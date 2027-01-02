@@ -168,7 +168,7 @@ func TestBranchBuild(t *testing.T) {
 		}
 		return
 	}
-	b, err := NewBroker(stub{name: "claude"}, "build", "", os.Args[0], testCommands)
+	b, err := NewBroker(stub{name: "claude"}, "build", 0, "", os.Args[0], testCommands)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestHelperProcess(t *testing.T) {
 		return
 	}
 	dir := t.TempDir()
-	b, err := NewBroker(helped, "build", "", os.Args[0], testCommands)
+	b, err := NewBroker(helped, "build", 0, "", os.Args[0], testCommands)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -653,7 +653,7 @@ func TestSharedBroker(t *testing.T) {
 		} else if _, err := fmt.Sscan(os.Getenv("BOT_SESSIONS_SHARED_SERVER"), &server); err != nil {
 			t.Fatal(err)
 		}
-		b, err := NewBroker(helped, "build", "", os.Args[0], testCommands)
+		b, err := NewBroker(helped, "build", 820, dir, os.Args[0], testCommands)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -702,7 +702,7 @@ func TestSharedBroker(t *testing.T) {
 		fmt.Println(key)
 		_, _ = io.Copy(io.Discard, os.Stdin)
 	case "helper":
-		c, _, err := Dial(agents, Request{Role: "helper"}, os.Getenv(runner.AgentEnv), false)
+		c, scope, err := Dial(agents, Request{Role: "helper"}, os.Getenv(runner.AgentEnv), false)
 		if os.Getenv("BOT_SESSIONS_SHARED_WANT") == "refused" {
 			if err != ErrApproval {
 				t.Fatalf("helper: %v, want ErrApproval", err)
@@ -711,6 +711,9 @@ func TestSharedBroker(t *testing.T) {
 		}
 		if err != nil {
 			t.Fatalf("helper: %v", err)
+		}
+		if scope.Issue != 820 || scope.Worktree != dir || scope.Mode != "build" {
+			t.Fatalf("scope: %+v", scope)
 		}
 		defer c.Close()
 		_ = c.SetDeadline(time.Time{})

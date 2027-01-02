@@ -62,6 +62,7 @@ type Broker struct {
 	owner, wrapper, agentProc   runner.Process
 	agent                       agent.Agent
 	mode, self, worktree, token string
+	issue                       int
 	shared                      bool
 	commands                    approval.Commands
 	mu                          sync.Mutex
@@ -75,7 +76,7 @@ type Broker struct {
 // NewBroker starts listening for a's session in mode, whose worktree is
 // worktree. self is the bot-sessions program that runs an approved command,
 // and commands are its approval declarations.
-func NewBroker(a agent.Agent, mode, worktree, self string, commands approval.Commands) (*Broker, error) {
+func NewBroker(a agent.Agent, mode string, issue int, worktree, self string, commands approval.Commands) (*Broker, error) {
 	p, err := runner.Self()
 	if err != nil {
 		return nil, err
@@ -84,7 +85,7 @@ func NewBroker(a agent.Agent, mode, worktree, self string, commands approval.Com
 	if err != nil {
 		return nil, err
 	}
-	return &Broker{Listener: l, owner: p, wrapper: p, agent: a, mode: mode, worktree: worktree, self: self, token: rand.Text(), commands: commands, tickets: map[string]*ticket{}, broken: make(chan struct{})}, nil
+	return &Broker{Listener: l, owner: p, wrapper: p, agent: a, mode: mode, issue: issue, worktree: worktree, self: self, token: rand.Text(), commands: commands, tickets: map[string]*ticket{}, broken: make(chan struct{})}, nil
 }
 
 // Token is the token that a shared broker requires in each request.
@@ -186,6 +187,7 @@ type Request struct {
 // registered. Worktree is the session's worktree, which a direct broker
 // leaves empty because its session lacks a record.
 type Response struct {
+	Issue                     int `json:",omitempty"`
 	OK                        bool
 	Mode, Ref, Self, Worktree string
 	Action                    *approval.Action
@@ -239,7 +241,7 @@ func (b *Broker) handle(c net.Conn) {
 		b.mu.Unlock()
 		defer func() { b.mu.Lock(); b.helper = nil; clear(b.tickets); b.mu.Unlock() }()
 		_ = c.SetDeadline(time.Time{})
-		if enc.Encode(Response{OK: true, Mode: b.mode}) != nil {
+		if enc.Encode(Response{OK: true, Mode: b.mode, Issue: b.issue, Worktree: b.worktree}) != nil {
 			return
 		}
 		for {

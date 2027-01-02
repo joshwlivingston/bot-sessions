@@ -55,6 +55,7 @@ func Helper(ctx context.Context, agents []agent.Agent, key string, s *Server) er
 	var mu sync.Mutex
 	enc, dec := json.NewEncoder(c), json.NewDecoder(c)
 	s.Mode = r.Mode
+	s.issue, s.worktree = r.Issue, r.Worktree
 	s.Authorize = func(g broker.Grant) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
