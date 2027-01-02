@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,12 @@ func TestMain(m *testing.M) { os.Exit(gittest.Run(m.Run)) }
 func repository(t *testing.T) Session {
 	t.Helper()
 	dir := t.TempDir()
+	if runtime.GOOS != "windows" {
+		dir = filepath.Join(dir, "repo?name")
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.WriteFile(filepath.Join(dir, "orders.go"), []byte("Get A:1\nList A:1\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -56,6 +63,9 @@ func TestIsolation(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	if _, err := os.Stat(filepath.Join(s.Worktree, ".git", "bot-sessions", "history.db")); err != nil {
+		t.Fatal(err)
+	}
 	other := s
 	other.Issue++
 	if _, err := other.Record([]byte(strings.TrimSuffix(assumption, "}") + `,"conflicts_with":1}`)); err == nil {
@@ -112,7 +122,7 @@ func TestSourcesAndCorrections(t *testing.T) {
 		var err error
 		switch want {
 		case "changed":
-			err = os.WriteFile(path, []byte("changed\n"), 0600)
+			err = os.WriteFile(path, []byte(strings.Repeat("x", 65536)+"\nlast"), 0600)
 		case "missing":
 			err = os.Remove(path)
 		case "unreadable":

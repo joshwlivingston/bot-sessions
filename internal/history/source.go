@@ -60,19 +60,30 @@ func (s Session) source(e object) (string, string) {
 		return "", "unreadable"
 	}
 	defer f.Close()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return "", "unreadable"
+	digest := sha256.New()
+	lines, partial := 0, false
+	buf := make([]byte, 32768)
+	for {
+		n, err := f.Read(buf)
+		if n > 0 {
+			digest.Write(buf[:n])
+			lines += bytes.Count(buf[:n], []byte{'\n'})
+			partial = buf[n-1] != '\n'
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", "unreadable"
+		}
 	}
-	lines := bytes.Count(data, []byte{'\n'})
-	if len(data) > 0 && data[len(data)-1] != '\n' {
+	if partial {
 		lines++
 	}
 	if e["last"].(int) > lines {
 		return "", "changed"
 	}
-	digest := sha256.Sum256(data)
-	return hex.EncodeToString(digest[:]), ""
+	return hex.EncodeToString(digest.Sum(nil)), ""
 }
 
 func (s Session) capture(m object) ([]string, error) {

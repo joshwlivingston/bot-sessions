@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,7 +43,8 @@ func (s Session) open() (*sql.DB, error) {
 	if os.MkdirAll(dir, 0700) != nil {
 		return nil, unavailable
 	}
-	db, err := sql.Open("sqlite", filepath.Join(dir, "history.db")+"?_pragma=busy_timeout(5000)")
+	path := url.URL{Path: filepath.ToSlash(filepath.Join(dir, "history.db"))}
+	db, err := sql.Open("sqlite", "file:"+path.EscapedPath()+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, unavailable
 	}
