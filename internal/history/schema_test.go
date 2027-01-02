@@ -67,3 +67,25 @@ func TestBounds(t *testing.T) {
 	}
 	reject(t, strings.Replace(s, `"a"]`, `"aa"]`, 1))
 }
+
+func TestFiltersAndCorrections(t *testing.T) {
+	for _, s := range []string{`{"kind":"finding","after":1}`, `{"id":2,"link_after":3}`, `{"topic":"orders","path":"a"}`} {
+		if _, err := parse([]byte(s), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range []string{`{}`, `{"after":1}`, `{"topic":"x","link_after":1}`, `{"id":1,"after":1,"link_after":1}`, `{"id":1,"issue":2}`, `{"topic":"` + strings.Repeat("x", 49) + `"}`} {
+		if _, err := parse([]byte(s), true); err == nil {
+			t.Fatal(s)
+		}
+	}
+	prefix := strings.TrimSuffix(assumption, "}") + ","
+	for _, suffix := range []string{`"conflicts_with":1}`, `"replaces":1,"reason":"new data"}`} {
+		if _, err := parse([]byte(prefix+suffix), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, suffix := range []string{`"replaces":1}`, `"reason":"x"}`, `"replaces":1,"reason":"x","conflicts_with":2}`} {
+		reject(t, prefix+suffix)
+	}
+}
