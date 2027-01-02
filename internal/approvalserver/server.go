@@ -45,6 +45,8 @@ type Runner func(ctx context.Context, dir string, args []string) (code int, outp
 
 // Server is the bot-sessions MCP server of one session.
 type Server struct {
+	issue    int
+	worktree string
 	// Mode is the session's mode, or "" for a session that bot-sessions
 	// didn't open.
 	Mode     string
@@ -86,6 +88,9 @@ func (s *Server) MCP() *mcp.Server {
 	server.AddTool(&mcp.Tool{Name: "rules", Description: "Loads the session's rules. The session's start hook calls it.", InputSchema: json.RawMessage(`{"type":"object"}`)}, s.rules)
 	server.AddTool(&mcp.Tool{Name: "check", Description: "Checks the chat before the run tool runs. A hook calls it.", InputSchema: json.RawMessage(`{"type":"object"}`)}, s.check)
 	server.AddTool(&mcp.Tool{Name: RunTool, Description: RunDescription(s.Commands), InputSchema: runSchema}, s.run)
+	if s.issue > 0 && s.worktree != "" {
+		s.historyTools(server)
+	}
 	return server
 }
 

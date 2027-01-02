@@ -216,7 +216,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 	if err != nil {
 		return fmt.Errorf("loading session rules: %w", err)
 	}
-	approvals, err := broker.NewBroker(a, opts.Mode, worktree, self, approvalCommands())
+	approvals, err := broker.NewBroker(a, rec.Mode, rec.Issue, worktree, self, approvalCommands())
 	if err != nil {
 		return err
 	}
