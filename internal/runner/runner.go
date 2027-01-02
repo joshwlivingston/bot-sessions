@@ -14,6 +14,8 @@ type Runner interface {
 	// Set sets user options on the multiplexer session named name. An empty
 	// value unsets its option.
 	Set(name string, options map[string]string) error
+	Capture(name string) (string, error)
+	Send(name string, input []byte) error
 	// Interrupt sends Ctrl+C to the multiplexer session named name, and a
 	// second one while pid still runs.
 	Interrupt(name string, pid int, started time.Time) error

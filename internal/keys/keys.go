@@ -5,7 +5,32 @@ package keys
 import (
 	"bufio"
 	"io"
+	"os"
 )
+
+// Forward keeps control keys and terminal sequences intact for another pane.
+// Like Read, it owns the input until the process exits.
+func Forward(f *os.File) (<-chan string, func(), error) {
+	restore, err := raw(f, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := make(chan string)
+	go func() {
+		defer close(out)
+		read := inputReader(f)
+		for {
+			data, err := read()
+			if data != "" {
+				out <- data
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return out, restore, nil
+}
 
 // Key is a key that scrolls, picks or ends a view.
 type Key int

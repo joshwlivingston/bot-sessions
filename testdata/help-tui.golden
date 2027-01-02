@@ -1,0 +1,18 @@
+watch running sessions in a terminal
+
+Run bot-sessions tui in a terminal to see every main worktree. Use bot-sessions -C DIR tui to see only sessions from DIR's main worktree.
+
+Use the Up and Down arrows to select a session. Press q to quit and leave the sessions running.
+
+Press n to select the next session marked waiting. Press a number shown on the permission menu or Esc to answer. Use typing mode to enter a Codex confirmation code.
+
+Press i to type in the selected session. Every key goes to the session until you press Ctrl+] to return to the list.
+
+Usage:
+  bot-sessions tui
+
+Flags:
+  -h, --help   help for tui
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

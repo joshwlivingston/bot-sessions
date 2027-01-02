@@ -44,6 +44,8 @@ type fakeRunner struct {
 	// listErr, when set, is the error of every List, and attachErr of
 	// every Attach.
 	listErr, attachErr error
+	capture            func(string) (string, error)
+	sendErr            error
 	mu                 sync.Mutex
 	// calls records the Interrupt, Kill and Attach calls, such as
 	// "kill app#12".
@@ -209,6 +211,18 @@ func (f *fakeRunner) Set(name string, options map[string]string) error {
 		err = fmt.Errorf("tmux set-option: can't find session: %s", name)
 	}
 	return err
+}
+
+func (f *fakeRunner) Capture(name string) (string, error) {
+	if f.capture != nil {
+		return f.capture(name)
+	}
+	return "", nil
+}
+
+func (f *fakeRunner) Send(name string, input []byte) error {
+	f.record("send " + name + " " + string(input))
+	return f.sendErr
 }
 
 func (f *fakeRunner) Interrupt(name string, pid int, _ time.Time) error {

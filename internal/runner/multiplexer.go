@@ -254,6 +254,29 @@ func samePath(a, b string) bool {
 	return a == b
 }
 
+func (m Multiplexer) Capture(name string) (string, error) {
+	out, err := m.tmux("capture-pane", "-p", "-t", "="+name)
+	if err != nil {
+		return "", err
+	}
+	return strings.ReplaceAll(string(out), "\r\n", "\n"), nil
+}
+
+func (m Multiplexer) Send(name string, input []byte) error {
+	// Hex keeps punctuation out of tmux's command parser. Bound each
+	// command line even when the terminal delivers a large paste.
+	for batch := range slices.Chunk(input, 1024) {
+		args := []string{"send-keys", "-t", "=" + name, "-H"}
+		for _, b := range batch {
+			args = append(args, fmt.Sprintf("%02x", b))
+		}
+		if _, err := m.tmux(args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Interrupt sends Ctrl+C to the session named name. Claude Code exits on
 // the second Ctrl+C, which goes only while pid still runs: once Claude Code
 // exits, its wrapper runs git, which a second Ctrl+C would end.
@@ -269,7 +292,7 @@ func (m Multiplexer) Interrupt(name string, pid int, started time.Time) error {
 				return nil
 			}
 		}
-		if _, err := m.tmux("send-keys", "-t", "="+name, "-H", "03"); err != nil {
+		if err := m.Send(name, []byte{3}); err != nil {
 			return err
 		}
 	}
