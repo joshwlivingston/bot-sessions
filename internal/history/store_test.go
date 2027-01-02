@@ -86,6 +86,11 @@ func TestIsolation(t *testing.T) {
 
 func TestSourcesAndCorrections(t *testing.T) {
 	s := repository(t)
+	path := filepath.Join(s.Worktree, "orders.go")
+	data := []byte(strings.Repeat("x", 65536) + "\nlast")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
 	both := strings.Replace(finding, `}]}`, `},{"method":"List","path":"orders.go","first":2,"last":2,"observed":"B:1"}]}`, 1)
 	replace := func(raw string) string { return strings.TrimSuffix(raw, "}") + `,"replaces":1,"reason":"rechecked"}` }
 	if _, err := s.Record([]byte(both)); err != nil {
@@ -117,12 +122,12 @@ func TestSourcesAndCorrections(t *testing.T) {
 	if !rs[0].Superseded || len(rs[0].Related) != 3 || rs[3].Related[0] != 1 {
 		t.Fatal(rs)
 	}
-	path := filepath.Join(s.Worktree, "orders.go")
 	for _, want := range []string{"current", "changed", "missing", "unreadable"} {
 		var err error
 		switch want {
 		case "changed":
-			err = os.WriteFile(path, []byte(strings.Repeat("x", 65536)+"\nlast"), 0600)
+			data[0] = 'y'
+			err = os.WriteFile(path, data, 0600)
 		case "missing":
 			err = os.Remove(path)
 		case "unreadable":
@@ -133,7 +138,7 @@ func TestSourcesAndCorrections(t *testing.T) {
 		}
 		r := read(t, s)[0]
 		r.inspect(s)
-		if r.Sources[0] != want {
+		if r.Sources[0] != want || r.Sources[1] != want {
 			t.Fatal(r.Sources)
 		}
 	}
